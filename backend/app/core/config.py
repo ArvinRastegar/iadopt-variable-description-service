@@ -173,6 +173,11 @@ class Settings(BaseSettings):
     nanopub_publish_server: str = Field(
         default="https://registry.petapico.org/np/", validation_alias="NANOPUB_PUBLISH_SERVER"
     )
+    # Where the network says which version of a variable is current and whether it was retracted (D-059): the
+    # Knowledge Pixels query service; the router redirects to an instance that is up.
+    nanopub_query_url: str = Field(
+        default="https://router.knowledgepixels.com/query/", validation_alias="NANOPUB_QUERY_URL"
+    )
     nanopub_license_uri: str = Field(
         default="https://creativecommons.org/licenses/by/4.0/", validation_alias="NANOPUB_LICENSE_URI"
     )

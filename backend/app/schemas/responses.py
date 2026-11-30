@@ -290,6 +290,141 @@ class RecordPublication(BaseModel):
     published_at: str
 
 
+class NetworkStatus(BaseModel):
+    """What the nanopub network says about a published variable (D-059).
+
+    Attributes:
+        status: ``current``; ``waiting`` (this service published it moments ago and the network does not show it
+            yet); ``missing`` (published longer ago, and the network still does not show it); ``retracting`` (this
+            service retracted it moments ago and the network does not show the retraction yet); ``retracted``;
+            ``forked`` (two or more current versions); or ``unknown`` (the network could not be asked).
+        head: The current version when there is exactly one.
+        heads: Every current version when there are several.
+        updated_elsewhere: Whether the current version is one this service did not publish.
+    """
+
+    status: str
+    head: Optional[str] = None
+    heads: List[str] = Field(default_factory=list)
+    updated_elsewhere: bool = False
+
+
+class NetworkProblemInfo(BaseModel):
+    """Why the nanopub network could not answer.
+
+    Attributes:
+        service: ``query`` or ``registry``.
+        reason: ``unreachable``, ``timeout``, ``rejected``, ``bad_answer``, ``missing`` or ``not_found``.
+        message: A sentence for the person.
+    """
+
+    service: str
+    reason: str
+    message: str
+
+
+class PublicationVersion(BaseModel):
+    """One nanopublication a record published, as this service recorded it.
+
+    Attributes:
+        nanopub_uri: The nanopublication's URI.
+        published_at: When it was published (ISO-8601 UTC).
+        orcid: The ORCID iD it names as creator, if recorded.
+        version: The record's version it published.
+    """
+
+    nanopub_uri: str
+    published_at: str
+    orcid: Optional[str] = None
+    version: int
+
+
+class PublishedVariableSummary(BaseModel):
+    """One of an account's published variables.
+
+    Attributes:
+        record_id: The record the variable belongs to.
+        label: The variable's label, from the version this service last published.
+        variable_uri: The variable's IRI.
+        publications: Its publications from this service, oldest first.
+        network: What the network says about it.
+    """
+
+    record_id: str
+    label: Optional[str]
+    variable_uri: Optional[str]
+    publications: List[PublicationVersion]
+    network: NetworkStatus
+
+
+class PublicationsResponse(BaseModel):
+    """Body of ``GET /api/publications``: the signed-in account's published variables.
+
+    Attributes:
+        publications: Most recently published first.
+        network_problem: Set when the network could not be asked; each variable's status is then ``unknown``.
+        checked_at: When the answer was put together (ISO-8601 UTC).
+    """
+
+    publications: List[PublishedVariableSummary]
+    network_problem: Optional[NetworkProblemInfo] = None
+    checked_at: str
+
+
+class ResolvedPublicationResponse(BaseModel):
+    """Body of ``POST /api/publications/resolve``: what a link names and what the person may do with it.
+
+    Attributes:
+        nanopub_uri: The nanopublication the link names.
+        status: ``current``, ``waiting``, ``retracted`` or ``forked`` (see :class:`NetworkStatus`).
+        head: The current version when there is exactly one.
+        relation: ``yours`` (a variable of this account's), ``another_account`` (published here by another
+            account), ``unowned`` (signed by this service, in no account) or ``another_key`` (signed with another
+            key, as in Nanodash: this service can only copy it).
+        record_id: The account's record, when the variable is ``yours``.
+        variable_uri: The variable's IRI.
+        label: The variable's label.
+        turtle: The current version's description as Turtle (the version the link names, once retracted), for a copy.
+    """
+
+    nanopub_uri: str
+    status: str
+    head: Optional[str] = None
+    relation: str
+    record_id: Optional[str] = None
+    variable_uri: Optional[str] = None
+    label: Optional[str] = None
+    turtle: str
+
+
+class ContinuePublicationResponse(BaseModel):
+    """Body of ``GET /api/publications/{record_id}/latest``: what the workspace needs to make a new version.
+
+    Attributes:
+        record_id: The record.
+        version: The record's latest version number.
+        stored_turtle: That version's Turtle, as this service stored it.
+        turtle: The current version's description, as the network holds it.
+        head: The current version's nanopublication, which a new version replaces.
+        status: ``current``, or ``waiting`` when the network does not show the latest publication yet.
+        variable_uri: The variable's IRI, which a new version keeps.
+        label: The variable's label.
+        marked_version: The version most recently marked as best.
+        mark_holds: Whether that mark still covers the latest version.
+    """
+
+    record_id: str
+    version: int
+    stored_turtle: str
+    turtle: str
+    head: str
+    status: str
+    variable_uri: Optional[str]
+    label: Optional[str]
+    marked_version: Optional[int]
+    mark_holds: bool
+
+
 class RecordSummaryResponse(BaseModel):
     """Body of ``GET /api/records/{record_id}``.
 

@@ -4,9 +4,9 @@
 ``owner bind|rebind`` and ``legacy show|link|fold|purge-passwords``
 (``components/accounts-roles.md``, sections 5 and 8), ``owner password``
 (``components/owner-sign-in.md``, section 6), ``oidc check``
-(``components/keycloak-deployment.md``, section 5). Each is safe beside a running backend. Exit
-codes: 0 on success, 1 on a refusal or failure (with the error's name and message), 2 on a usage
-error.
+(``components/keycloak-deployment.md``, section 5), ``publications adopt`` (D-059). Each is safe
+beside a running backend. Exit codes: 0 on success, 1 on a refusal or failure (with the error's
+name and message), 2 on a usage error.
 """
 
 from __future__ import annotations
@@ -19,11 +19,12 @@ import sys
 from typing import Any, Callable, Dict, Optional, Sequence
 from urllib.parse import urlsplit
 
-from . import storage
+from . import adoption, storage
 from .accounts import MAX_OWNER_PASSWORD_CHARS, MIN_OWNER_PASSWORD_CHARS, CommandRefused
-from .core.dependencies import account_store, auth_store
+from .core.dependencies import account_store, auth_store, record_store
 from .core.logging import configure_logging
 from .oidc import check as oidc_check
+from .services.nanopub_network import NetworkProblem
 
 Command = Callable[[argparse.Namespace], Optional[int]]
 
@@ -209,6 +210,55 @@ def _oidc_check(arguments: argparse.Namespace) -> int:
 
 
 # ------------------------------------------------------------------------------------------------
+# publications
+# ------------------------------------------------------------------------------------------------
+
+
+def _publications_adopt(arguments: argparse.Namespace) -> int:
+    """Attach this service's variables that no record holds to one account; only with ``--apply``.
+
+    The network is read and nothing is published. Without ``--apply`` the command prints what it would attach
+    and writes nothing.
+    """
+    account = account_store.describe(username=arguments.username, account_id=arguments.account)
+    try:
+        found = adoption.adoptable(record_store)
+    except NetworkProblem as problem:
+        print(f"NetworkProblem: {problem.message} Nothing was changed.", file=sys.stderr)
+        return 1
+    except RuntimeError as e:  # signing is not configured, so this service's key is not known
+        print(f"RuntimeError: {e} Nothing was changed.", file=sys.stderr)
+        return 1
+    if not found:
+        print("Every variable this service signed is in a record. Nothing to attach.")
+        return 0
+    for item in found:
+        print(f"{item.published_at or 'unknown time'}  {item.nanopub_uri}  {item.label or '(no label)'}")
+    whom = f"{account['username']} (account {account['account']})"
+    if not arguments.apply:
+        print(f"{len(found)} variables would go under {whom}. Nothing was changed; pass --apply to attach them.")
+        return 0
+    attached = 0
+    for item in found:
+        try:
+            record_id = record_store.adopt(
+                user_id=int(account["account"]),
+                nanopub_uri=item.nanopub_uri,
+                turtle=item.turtle,
+                published_at=item.published_at,
+                orcid=item.creator_orcid,
+                variable_uri=item.variable_uri,
+            )
+        except ValueError as e:  # a record took it meanwhile, or its Turtle cannot be recorded
+            print(f"Skipped {item.nanopub_uri}: {e}", file=sys.stderr)
+            continue
+        _audit("publications.adopted", account_id=account["account"], record_id=record_id, nanopub_uri=item.nanopub_uri)
+        attached += 1
+    print(f"Attached {attached} of {len(found)} variables to {whom}.")
+    return 0 if attached == len(found) else 1
+
+
+# ------------------------------------------------------------------------------------------------
 # Parsing and printing
 # ------------------------------------------------------------------------------------------------
 
@@ -267,6 +317,19 @@ def _parser() -> argparse.ArgumentParser:
         metavar="URL",
         help="also see that this callback is refused; may be given several times",
     )
+
+    publications = _group(groups, "publications", "Variables this service published (D-059).")
+    adopt = _command(
+        publications,
+        "adopt",
+        _publications_adopt,
+        "Attach the variables this service signed that no record holds to one account; reads the network, "
+        "publishes nothing, writes only with --apply.",
+    )
+    whose = adopt.add_mutually_exclusive_group(required=True)
+    whose.add_argument("--account", type=int, metavar="ID")
+    whose.add_argument("--username", metavar="NAME")
+    adopt.add_argument("--apply", action="store_true", help="without it nothing is changed")
     return parser
 
 

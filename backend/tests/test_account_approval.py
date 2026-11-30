@@ -35,6 +35,7 @@ from app.accounts import AccountStore
 from app.core import config as core_config
 from app.routers import decompose as decompose_router
 from app.routers import nanopub as nanopub_router
+from app.routers import publications as publications_router
 from app.services.llm import stream_event
 
 C = Capability
@@ -147,6 +148,7 @@ class Rules:
             patch.object(nanopub_router, "get_nanopub_profile", side_effect=unexpected) as profile,
             patch.object(nanopub_router, "Nanopub", side_effect=unexpected) as nanopub,
             patch.object(nanopub_router, "build_retraction_nanopub", side_effect=unexpected) as retraction,
+            patch.object(publications_router, "build_retraction_nanopub", side_effect=unexpected) as own_retraction,
         ):
             for path, body in (
                 ("/api/decompose", {"definition": "air temperature"}),
@@ -154,16 +156,20 @@ class Rules:
                 ("/api/records", {"turtle": DRAFT}),
                 ("/api/records/0123456789abcdef/events", {"type": "mark_best", "version": 0, "unchecked_components": 0}),
                 ("/api/nanopub/publish", {"ttl": DRAFT, "creator_orcid_id": ORCID, "record_id": "0123456789abcdef"}),
-                ("/api/nanopub/retract", {"nanopub_uri": NANOPUB, "creator_orcid_id": ORCID}),
+                # D-059: an account retracts its own variable by record; a pasted reference is an admin's.
+                ("/api/publications/0123456789abcdef/retract", {"creator_orcid_id": ORCID}),
             ):
                 with self.subTest(path):
                     response = client.post(path, json=body)
                     message = ASK if path.endswith("/retract") else FIRST
                     self.assertEqual((response.status_code, response.json()), (403, {"detail": message, "reason": "approval_required"}))
                     self.assertNotIn("retry-after", response.headers)
-            for mock in (pipeline, stream, profile, nanopub, retraction):
+            for mock in (pipeline, stream, profile, nanopub, retraction, own_retraction):
                 mock.assert_not_called()
         self.assertEqual([self.rows(f"SELECT * FROM {table}") for table in tables], before)
+        # Waiting or not, only an admin retracts by a pasted reference.
+        refused = client.post("/api/nanopub/retract", json={"nanopub_uri": NANOPUB, "creator_orcid_id": ORCID})
+        self.assertEqual((refused.status_code, refused.json()["reason"]), (403, "admin_required"))
 
     def test_an_account_waits_and_still_has_its_session_and_its_orcid_ids(self):
         ada, _ = self.waiting()
@@ -193,7 +199,7 @@ class Rules:
             self.assertEqual(ada.post(f"/api/records/{record_id}/events", json={**body, "client": CLIENT}).status_code, 201)
         published = self.publish(ada, record_id)
         self.assertEqual(published.status_code, 200, published.text)
-        self.assertEqual(self.retract(ada).status_code, 200)
+        self.assertEqual(self.retract(ada, record_id).status_code, 200)
         self.assertEqual(len(self.rows("SELECT * FROM record_items WHERE user_id = ?", account_id)), 7)
         self.assertEqual(self.rows("SELECT * FROM decomposition_uses"), [])
 

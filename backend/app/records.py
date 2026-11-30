@@ -37,12 +37,12 @@ import sqlite3
 import threading
 from contextlib import AbstractContextManager
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from fastapi import HTTPException, Request
 from rdflib import BNode, Graph, URIRef
 from rdflib.compare import to_canonical_graph
-from rdflib.namespace import DCTERMS, PROV, RDF, RDFS
+from rdflib.namespace import DCTERMS, PROV, RDF, RDFS, SKOS
 
 from . import storage
 from .auth import AuthStore, utc_iso, utc_now
@@ -92,6 +92,12 @@ from its parts, so a system's label is presentation, not part of the core."""
 
 CORE_VARIABLE = URIRef("urn:iadopt:record:variable")
 """Stands in for the variable's IRI in a core fingerprint, which minting a new IRI must not change."""
+
+ADOPTED_NOTE = "Attached to this account after it was published (python -m app.cli publications adopt)."
+"""The note on the first step of a record made for a nanopublication published before records existed (D-059)."""
+
+ADOPTED_USER_AGENT = "python -m app.cli publications adopt"
+"""The browser string of the client context such a record's steps point at."""
 
 def _check_size(graph: Graph) -> None:
     """Refuse graphs too large to fingerprint quickly.
@@ -184,6 +190,22 @@ def _published_variable(publication: sqlite3.Row) -> Optional[str]:
         return None
     variables = {subject for subject in graph.subjects(RDF.type, IADOPT_VARIABLE) if isinstance(subject, URIRef)}
     return str(next(iter(variables))) if len(variables) == 1 else None
+
+
+def variable_label(turtle: str) -> Optional[str]:
+    """The label of the one variable a Turtle describes (``skos:prefLabel``, else ``rdfs:label``), if any."""
+    try:
+        graph = Graph().parse(data=turtle, format="turtle")
+    except Exception:  # a version's Turtle parsed when it was recorded; this is only a safeguard
+        return None
+    variables = [subject for subject in graph.subjects(RDF.type, IADOPT_VARIABLE) if isinstance(subject, URIRef)]
+    if len(variables) != 1:
+        return None
+    for predicate in (SKOS.prefLabel, RDFS.label):
+        value = graph.value(variables[0], predicate)
+        if value is not None and str(value).strip():
+            return str(value).strip()
+    return None
 
 
 def fingerprints(graph: Graph) -> Tuple[str, str]:
@@ -695,8 +717,10 @@ class RecordStore:
 
         Returns:
             ``{"item_id", "marked_version_id", "sha256", "core_sha256"}`` for :meth:`record_publish`, and
-            ``variable_uri`` (the IRI the record's first publication introduced) and ``supersedes`` (its latest
-            nanopublication), both ``None`` before its first publication.
+            ``variable_uri`` (the IRI the record's first publication introduced), ``supersedes`` (its latest
+            nanopublication as this service recorded it) and ``supersedes_published_at`` (when), all ``None``
+            before its first publication. Which version the network holds as current is the publish route's to
+            ask (D-059): this store only knows what it published.
 
         Raises:
             HTTPException: 404 when the record does not exist for this user; 409 when no
@@ -709,7 +733,7 @@ class RecordStore:
             marked = self._latest_mark(conn, item_id)
             publications = conn.execute(
                 """
-                SELECT e.variable_uri, e.nanopub_uri, c.turtle
+                SELECT e.variable_uri, e.nanopub_uri, e.occurred_at, c.turtle
                   FROM record_events e
                   JOIN record_versions v ON v.id = e.version_id
                   JOIN record_contents c ON c.sha256 = v.content_sha256
@@ -736,7 +760,238 @@ class RecordStore:
             "core_sha256": core,
             "variable_uri": _published_variable(publications[0]) if publications else None,
             "supersedes": str(publications[-1]["nanopub_uri"]) if publications else None,
+            "supersedes_published_at": str(publications[-1]["occurred_at"]) if publications else None,
         }
+
+    # ------------------------------------------------------------------ #
+    # Publications (D-059): this store keeps who owns them; the network says what is current
+    # ------------------------------------------------------------------ #
+
+    def published_chains(self, *, user: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """The account's records that published, most recently published first.
+
+        Each has its record id, the variable's IRI (as its first publication introduced it), its label (from the
+        version it last published) and its publications, oldest first. Whether a version is current, replaced or
+        retracted is the network's to say.
+
+        Args:
+            user: The signed-in user.
+        """
+        with self._transaction() as conn:
+            rows = conn.execute(
+                """
+                SELECT i.public_id, e.nanopub_uri, e.orcid, e.variable_uri, e.occurred_at, v.number AS version, c.turtle
+                  FROM record_items i
+                  JOIN record_events e ON e.item_id = i.id
+                  JOIN record_versions v ON v.id = e.version_id
+                  JOIN record_contents c ON c.sha256 = v.content_sha256
+                 WHERE i.user_id = ? AND e.type = 'publish' AND e.nanopub_uri IS NOT NULL
+                 ORDER BY i.id, e.seq
+                """,
+                (int(user["id"]),),
+            ).fetchall()
+        grouped: Dict[str, List[sqlite3.Row]] = {}
+        for row in rows:
+            grouped.setdefault(str(row["public_id"]), []).append(row)
+        chains: List[Dict[str, Any]] = [
+            {
+                "record_id": record_id,
+                "variable_uri": _published_variable(publications[0]),
+                "label": variable_label(str(publications[-1]["turtle"])),
+                "publications": [
+                    {
+                        "nanopub_uri": str(row["nanopub_uri"]),
+                        "published_at": str(row["occurred_at"]),
+                        "orcid": row["orcid"] or None,
+                        "version": int(row["version"]),
+                    }
+                    for row in publications
+                ],
+            }
+            for record_id, publications in grouped.items()
+        ]
+        chains.sort(key=lambda chain: str(chain["publications"][-1]["published_at"]), reverse=True)
+        return chains
+
+    def owner_of(self, nanopub_uris: Sequence[str]) -> Optional[Dict[str, Any]]:
+        """The record that published any of these nanopublications, with the account it belongs to, if any.
+
+        Args:
+            nanopub_uris: Nanopublications of one chain of versions.
+
+        Returns:
+            ``{"record_id", "user_id"}``, or ``None`` when no record published any of them.
+        """
+        uris = [uri for uri in dict.fromkeys(nanopub_uris) if uri]
+        if not uris:
+            return None
+        placeholders = ", ".join("?" for _ in uris)
+        with self._transaction() as conn:
+            row = conn.execute(
+                f"""
+                SELECT i.public_id, i.user_id
+                  FROM record_events e
+                  JOIN record_items i ON i.id = e.item_id
+                 WHERE e.type = 'publish' AND e.nanopub_uri IN ({placeholders})
+                 ORDER BY e.id
+                 LIMIT 1
+                """,
+                uris,
+            ).fetchone()
+        return {"record_id": str(row["public_id"]), "user_id": int(row["user_id"])} if row else None
+
+    def retracted_recently(self, nanopub_uri: str, *, within_seconds: float) -> bool:
+        """Whether this service retracted this nanopublication lately, by the audit log of its retraction routes.
+
+        A retraction takes a while to show on the network (D-059). Until it does, the network still holds the
+        nanopublication as current, and a new version of it would bring the variable back; this says to wait.
+
+        Args:
+            nanopub_uri: The nanopublication.
+            within_seconds: How far back a retraction counts.
+        """
+        since = utc_iso(utc_now() - timedelta(seconds=within_seconds))
+        pattern = "%" + nanopub_uri.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        with self._transaction() as conn:
+            row = conn.execute(
+                """
+                SELECT 1 FROM audit_events
+                 WHERE action = 'nanopub.retract' AND status_code = 200 AND created_at >= ?
+                   AND metadata LIKE ? ESCAPE '\\'
+                 LIMIT 1
+                """,
+                (since, pattern),
+            ).fetchone()
+        return row is not None
+
+    def continue_state(self, *, user: Dict[str, Any], record_id: str) -> Dict[str, Any]:
+        """What the workspace needs to carry on with one of the account's own published records.
+
+        Args:
+            user: The signed-in user; only the record's owner can carry on with it.
+            record_id: The record's id.
+
+        Returns:
+            ``record_id``; the record's latest ``version`` and its ``turtle``; ``marked_version``, the version most
+            recently marked as best, and ``mark_holds``, whether that mark still covers the latest version (they
+            differ in nanopublication metadata at most); ``variable_uri``; and ``publications``, oldest first, each
+            with ``nanopub_uri``, ``published_at`` and ``version``.
+
+        Raises:
+            HTTPException: 404 when the record is not this account's, or has never published.
+        """
+        with self._transaction() as conn:
+            item = self._owned_item(conn, user, record_id)
+            item_id = int(item["id"])
+            latest = conn.execute(
+                """
+                SELECT v.number, c.turtle, c.core_sha256
+                  FROM record_versions v
+                  JOIN record_contents c ON c.sha256 = v.content_sha256
+                 WHERE v.item_id = ?
+                 ORDER BY v.number DESC
+                 LIMIT 1
+                """,
+                (item_id,),
+            ).fetchone()
+            mark = self._latest_mark(conn, item_id)
+            publications = conn.execute(
+                """
+                SELECT e.nanopub_uri, e.occurred_at, e.variable_uri, v.number AS version, c.turtle
+                  FROM record_events e
+                  JOIN record_versions v ON v.id = e.version_id
+                  JOIN record_contents c ON c.sha256 = v.content_sha256
+                 WHERE e.item_id = ? AND e.type = 'publish' AND e.nanopub_uri IS NOT NULL
+                 ORDER BY e.seq
+                """,
+                (item_id,),
+            ).fetchall()
+        if latest is None or not publications:
+            raise HTTPException(status_code=404, detail="This record has no publication to carry on from.")
+        return {
+            "record_id": str(item["public_id"]),
+            "version": int(latest["number"]),
+            "turtle": str(latest["turtle"]),
+            "marked_version": int(mark["number"]) if mark else None,
+            "mark_holds": bool(mark and mark["core_sha256"] == latest["core_sha256"]),
+            "variable_uri": _published_variable(publications[0]),
+            "publications": [
+                {"nanopub_uri": str(row["nanopub_uri"]), "published_at": str(row["occurred_at"]), "version": int(row["version"])}
+                for row in publications
+            ],
+        }
+
+    def adopt(
+        self,
+        *,
+        user_id: int,
+        nanopub_uri: str,
+        turtle: str,
+        published_at: Optional[str],
+        orcid: Optional[str],
+        variable_uri: Optional[str],
+    ) -> str:
+        """Give an account a record for a nanopublication this service published before records existed.
+
+        The record starts from the nanopublication's assertion (an ``import`` step, version 0, whose note is
+        :data:`ADOPTED_NOTE`) and names the nanopublication in a ``publish`` step. Both steps carry the time it was
+        published and point at a client context named :data:`ADOPTED_USER_AGENT`, so the record says it was attached
+        afterwards. Nothing is published.
+
+        Args:
+            user_id: The account the record belongs to.
+            nanopub_uri: The nanopublication, as the network holds it now (the current version of its chain).
+            turtle: Its assertion as Turtle.
+            published_at: When it was published (its ``dct:created``), if known.
+            orcid: Whom it is attributed to, if known.
+            variable_uri: The variable it introduced.
+
+        Returns:
+            The new record's id.
+
+        Raises:
+            ValueError: If the Turtle is not valid Turtle, or a record already holds this nanopublication.
+        """
+        content = fingerprints(parse_turtle(turtle))
+        when: Optional[datetime] = None
+        if published_at:
+            try:
+                when = datetime.fromisoformat(published_at.replace("Z", "+00:00"))
+            except ValueError:
+                when = None
+        occurred_at = _client_time(when)
+        with self._lock, self._transaction(immediate=True) as conn:
+            held = conn.execute(
+                "SELECT 1 FROM record_events WHERE type = 'publish' AND nanopub_uri = ?", (nanopub_uri,)
+            ).fetchone()
+            if held:
+                raise ValueError(f"A record already holds {nanopub_uri}.")
+            item_id, public_id = self._insert_item(conn, user_id=user_id, origin="import", definition=None)
+            version_id = self._insert_version(
+                conn, item_id=item_id, number=0, kind="imported", content=content, turtle=turtle, parent_id=None
+            )
+            context_id = self._adopted_context_id(conn, user_id=user_id)
+            self._insert_event(
+                conn,
+                item_id=item_id,
+                type_="import",
+                version_id=version_id,
+                occurred_at=occurred_at,
+                context_id=context_id,
+                note=ADOPTED_NOTE,
+            )
+            self._insert_event(
+                conn,
+                item_id=item_id,
+                type_="publish",
+                version_id=version_id,
+                occurred_at=occurred_at,
+                context_id=context_id,
+                nanopub_uri=nanopub_uri,
+                orcid=orcid or "",
+                variable_uri=variable_uri,
+            )
+        return public_id
 
     # ------------------------------------------------------------------ #
     # Helpers
@@ -851,6 +1106,25 @@ class RecordStore:
             _compact_json(client.get("device")),
             _compact_json(client.get("screen")),
         )
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO client_contexts (user_id, ip_address, user_agent, device, screen, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (*values, utc_iso()),
+        )
+        row = conn.execute(
+            """
+            SELECT id FROM client_contexts
+             WHERE user_id = ? AND ip_address = ? AND user_agent = ? AND device = ? AND screen = ?
+            """,
+            values,
+        ).fetchone()
+        return int(row["id"])
+
+    def _adopted_context_id(self, conn: sqlite3.Connection, *, user_id: int) -> int:
+        """Return the client context of steps the adopt command wrote for this account, adding it once."""
+        values = (user_id, "", ADOPTED_USER_AGENT, "", "")
         conn.execute(
             """
             INSERT OR IGNORE INTO client_contexts (user_id, ip_address, user_agent, device, screen, created_at)

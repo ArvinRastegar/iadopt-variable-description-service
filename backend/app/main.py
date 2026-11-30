@@ -34,7 +34,7 @@ from .core.logging import configure_logging
 from .guards import BodyBoundMiddleware, RequestRefused, request_refused_response
 from .oidc import settings as sign_in_settings
 from .pipeline import warmup_assets
-from .routers import admin, auth, decompose, nanopub, records, system
+from .routers import admin, auth, decompose, nanopub, publications, records, system
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +101,7 @@ def create_app() -> FastAPI:
     application.include_router(decompose.router)
     application.include_router(nanopub.router)
     application.include_router(records.router)
+    application.include_router(publications.router)
 
     return application
 

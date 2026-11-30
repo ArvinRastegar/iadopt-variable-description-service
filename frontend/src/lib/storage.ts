@@ -3,7 +3,10 @@
  * throw (private windows, blocked site data), and the app must keep working without it.
  */
 
-/** Kept from the previous frontend so publications saved by it still show up. */
+/**
+ * Where the previous pages kept the publications of one browser. The account's list comes from the service now
+ * (D-059); the key is only removed, by "Sign out and clear this browser".
+ */
 export const PUBLISHED_NANOPUBS_KEY = 'iadopt-published-nanopubs';
 export const WORKSPACE_DRAFT_KEY = 'iadopt-workspace-draft';
 export const THEME_KEY = 'iadopt-theme';
@@ -41,59 +44,4 @@ export function writeString(key: string, value: string | null): void {
   } catch {
     // See writeJson.
   }
-}
-
-/* ------------------------- Published nanopublications ------------------------- */
-
-/**
- * One nanopublication published from this browser. The first five fields are the shape the
- * previous frontend stored; the retraction fields are new and optional.
- */
-export interface PublishedNanopub {
-  variableIdentifier: string;
-  variableUri: string;
-  nanopubUrl: string;
-  publishedTo: string;
-  savedAt: string;
-  label?: string;
-  creatorOrcid?: string;
-  retractedAt?: string;
-  retractionUrl?: string;
-}
-
-export function readPublished(): PublishedNanopub[] {
-  const value = readJson<unknown>(PUBLISHED_NANOPUBS_KEY, []);
-  if (!Array.isArray(value)) return [];
-  return value.filter(
-    (entry): entry is PublishedNanopub =>
-      Boolean(entry) && typeof entry === 'object' && typeof (entry as PublishedNanopub).nanopubUrl === 'string',
-  );
-}
-
-export function writePublished(entries: PublishedNanopub[]): void {
-  writeJson(PUBLISHED_NANOPUBS_KEY, entries);
-}
-
-/**
- * Store a new publication first in the list, replacing an older entry with the same URL.
- * `current` is the list the page shows; it stays complete when storage cannot be read.
- */
-export function rememberPublished(entry: PublishedNanopub, current: PublishedNanopub[] = readPublished()): PublishedNanopub[] {
-  const entries = [entry, ...current.filter((item) => item.nanopubUrl !== entry.nanopubUrl)];
-  writePublished(entries);
-  return entries;
-}
-
-/** Mark a publication as retracted, keeping it in the list so its history stays visible. */
-export function markRetracted(
-  nanopubUrls: string[],
-  retraction: { retractionUrl: string; retractedAt: string },
-  current: PublishedNanopub[] = readPublished(),
-): PublishedNanopub[] {
-  const targets = new Set(nanopubUrls.filter(Boolean));
-  const entries = current.map((item) =>
-    targets.has(item.nanopubUrl) ? { ...item, ...retraction } : item,
-  );
-  writePublished(entries);
-  return entries;
 }

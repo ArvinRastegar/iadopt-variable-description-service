@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test } from 'vitest';
 import { Parser } from 'n3';
 
 import { findHighlights } from '../src/lib/iadopt/highlight';
@@ -7,8 +7,8 @@ import { describeLink, listComponents } from '../src/lib/iadopt/model';
 import { addableToVariable, addConstraint, applyEdit, canDelete, deleteComponent, shapeOf } from '../src/lib/iadopt/editing';
 import { readNdjson } from '../src/lib/ndjson';
 import { safeRedirect } from '../src/lib/safeRedirect';
-import { markRetracted, readPublished, rememberPublished, PUBLISHED_NANOPUBS_KEY } from '../src/lib/storage';
-import { normalizeModelOptions } from '../src/shared/api';
+import { ApiError, fetchLatestPublication, fetchPublications, NetworkError, normalizeModelOptions, type PublishedVariable } from '../src/shared/api';
+import { NETWORK_RETRY_MS, nextRefresh, WAITING_REFRESH_MS } from '../src/app/state/publicationRefresh';
 import extract from '../src/lib/extract.js';
 import { Entity, Variable } from '../src/model/models.js';
 import toTurtle from '../src/model/toTurtle.js';
@@ -127,50 +127,71 @@ describe('safeRedirect', () => {
   });
 });
 
-describe('published nanopublications in storage', () => {
-  const store = new Map<string, string>();
-  beforeEach(() => {
-    store.clear();
-    (globalThis as { window?: unknown }).window = {
-      localStorage: {
-        getItem: (key: string) => store.get(key) ?? null,
-        setItem: (key: string, value: string) => store.set(key, value),
-        removeItem: (key: string) => store.delete(key),
-      },
-    };
-  });
+describe('the network apart from the service (D-059)', () => {
+  const realFetch = globalThis.fetch;
+  const answer = (status: number, body: unknown, type = 'application/json') => {
+    globalThis.fetch = (async () => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: { 'Content-Type': type } })) as typeof fetch;
+  };
   afterEach(() => {
-    delete (globalThis as { window?: unknown }).window;
+    globalThis.fetch = realFetch;
   });
 
-  test('reads entries saved by the previous frontend and keeps retracted ones', () => {
-    // The exact shape the previous frontend stored.
-    store.set(PUBLISHED_NANOPUBS_KEY, JSON.stringify([
-      { variableIdentifier: 'old', variableUri: '', nanopubUrl: 'https://w3id.org/np/RAold', publishedTo: '', savedAt: '2026-10-01T00:00:00Z' },
-    ]));
-    rememberPublished({ variableIdentifier: 'new', variableUri: '', nanopubUrl: 'https://w3id.org/np/RAnew', publishedTo: '', savedAt: '2026-10-23T00:00:00Z' });
-    expect(readPublished().map((entry) => entry.variableIdentifier)).toEqual(['new', 'old']);
+  test('a network problem is a NetworkError with what failed, and a refusal says why', async () => {
+    answer(502, { detail: { message: 'The nanopublication network isn’t answering.', source: 'nanopub_network', service: 'query', reason: 'unreachable' } });
+    const problem = await fetchPublications().catch((error: unknown) => error);
+    expect(problem).toBeInstanceOf(NetworkError);
+    expect(problem).toMatchObject({ status: 502, service: 'query', reason: 'unreachable', message: 'The nanopublication network isn’t answering.' });
 
-    markRetracted(['https://w3id.org/np/RAold'], { retractionUrl: 'https://w3id.org/np/RAretraction', retractedAt: '2026-10-23T01:00:00Z' });
-    const old = readPublished().find((entry) => entry.variableIdentifier === 'old');
-    expect(old?.retractionUrl).toBe('https://w3id.org/np/RAretraction');
-    expect(readPublished()).toHaveLength(2);
+    answer(409, { detail: { message: 'A newer version of this variable was published since you opened it.', reason: 'newer_version' } });
+    const refusal = await fetchLatestPublication('0123456789abcdef').catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(ApiError);
+    expect(refusal).not.toBeInstanceOf(NetworkError);
+    expect(refusal).toMatchObject({ status: 409, reason: 'newer_version', message: 'A newer version of this variable was published since you opened it.' });
   });
 
-  test('keeps the list on the page complete when storage cannot be read', () => {
-    const shown = [{ variableIdentifier: 'a', variableUri: '', nanopubUrl: 'https://w3id.org/np/RAa', publishedTo: '', savedAt: '2026-10-23T00:00:00Z' }];
-    Object.defineProperty(globalThis.window, 'localStorage', { configurable: true, get: () => { throw new Error('blocked'); } });
-    const next = rememberPublished({ variableIdentifier: 'b', variableUri: '', nanopubUrl: 'https://w3id.org/np/RAb', publishedTo: '', savedAt: '2026-10-24T00:00:00Z' }, shown);
-    expect(next.map((entry) => entry.variableIdentifier)).toEqual(['b', 'a']);
-    const retracted = markRetracted(['https://w3id.org/np/RAa'], { retractionUrl: 'https://w3id.org/np/RAr', retractedAt: '2026-10-24T01:00:00Z' }, next);
-    expect(retracted.map((entry) => entry.retractionUrl ?? null)).toEqual([null, 'https://w3id.org/np/RAr']);
+  test("the proxy's own bad gateway page is this service's error, not the network's", async () => {
+    answer(502, '<html><body>502 Bad Gateway</body></html>', 'text/html');
+    const error = await fetchPublications().catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).not.toBeInstanceOf(NetworkError);
+  });
+});
+
+describe('the publications list asks again by itself (D-059)', () => {
+  const MINUTE = 60_000;
+  const variable = (record: string, status: string, nanopub = `https://w3id.org/np/RA${record.repeat(43)}`): PublishedVariable => ({
+    record_id: record,
+    label: null,
+    variable_uri: null,
+    publications: [{ nanopub_uri: nanopub, published_at: '2026-11-29T10:00:00+00:00', orcid: null, version: 0 }],
+    network: { status, head: null, heads: [], updated_elsewhere: false } as PublishedVariable['network'],
   });
 
-  test('survives broken or foreign storage content', () => {
-    store.set(PUBLISHED_NANOPUBS_KEY, '{not json');
-    expect(readPublished()).toEqual([]);
-    store.set(PUBLISHED_NANOPUBS_KEY, JSON.stringify([{ nope: true }, null]));
-    expect(readPublished()).toEqual([]);
+  test('a publication or retraction on its way is asked about for 15 minutes of its own', () => {
+    const seen = new Map<string, number>();
+    expect(nextRefresh([variable('a', 'current')], seen, null, 0)).toBeNull();
+    expect(nextRefresh([variable('a', 'waiting')], seen, null, 0)).toBe(WAITING_REFRESH_MS);
+    // Answers that failed meanwhile leave the list as it was; asked again, it is still on its way.
+    expect(nextRefresh([variable('a', 'waiting')], seen, null, 14 * MINUTE)).toBe(WAITING_REFRESH_MS);
+    expect(nextRefresh([variable('a', 'waiting')], seen, null, 16 * MINUTE)).toBeNull();
+    // A newer publication gets its own 15 minutes, not what is left of the one before.
+    expect(nextRefresh([variable('a', 'waiting'), variable('b', 'waiting')], seen, null, 16 * MINUTE)).toBe(WAITING_REFRESH_MS);
+    // A retraction of the same variable is on its way anew.
+    expect(nextRefresh([variable('a', 'retracting')], seen, null, 17 * MINUTE)).toBe(WAITING_REFRESH_MS);
+    // What arrived is forgotten.
+    expect(nextRefresh([variable('a', 'retracted')], seen, null, 18 * MINUTE)).toBeNull();
+    expect(seen.size).toBe(0);
+  });
+
+  test('while the network does not answer, the list is asked again for 15 minutes', () => {
+    const seen = new Map<string, number>();
+    const unknown = [variable('a', 'unknown')];
+    expect(nextRefresh(unknown, seen, 0, 0)).toBe(NETWORK_RETRY_MS);
+    expect(nextRefresh(unknown, seen, 0, 15 * MINUTE)).toBe(NETWORK_RETRY_MS);
+    expect(nextRefresh(unknown, seen, 0, 16 * MINUTE)).toBeNull();
+    // Something on its way is asked about sooner.
+    expect(nextRefresh([variable('b', 'waiting')], seen, 0, MINUTE)).toBe(WAITING_REFRESH_MS);
+    expect(nextRefresh(null, new Map(), null, 0)).toBeNull();
   });
 });
 

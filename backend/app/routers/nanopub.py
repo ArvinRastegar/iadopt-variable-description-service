@@ -2,13 +2,16 @@
 
 Publish and retract write IRREVERSIBLY to the public nanopub registry; the heavy
 lifting (signing, metadata, key-ownership guard) lives in ``services.nanopub_service``.
+A new version of a published variable replaces the version the network holds as current
+(D-059), and the network's problems answer 502/504 marked as the network's.
 """
 
 from __future__ import annotations
 
 import time
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
+import requests
 from fastapi import APIRouter, Depends, HTTPException, Request
 from nanopub import Nanopub, NanopubConf
 from rdflib import Graph, Literal, URIRef
@@ -26,6 +29,8 @@ from ..schemas import (
     normalize_orcid,
 )
 from ..schemas.requests import PublishNanopubRequest, RetractNanopubRequest
+from ..services import nanopub_network
+from ..services.nanopub_network import NetworkHTTPException, NetworkProblem
 from ..services.nanopub_service import (
     NEW_VARIABLE_URI,
     add_nanopub_metadata,
@@ -41,6 +46,7 @@ from ..services.nanopub_service import (
     normalize_target_nanopub_uri,
     with_variable_uri,
 )
+from .publications import UNCONFIRMED, network_head
 
 router = APIRouter()
 logger = get_logger(__name__)
@@ -84,12 +90,17 @@ def publish_nanopub(
     Only the variable's IRI is not the shown one (D-057): the record's first publication gives it
     ``https://w3id.org/iadopt/variable/<artifact code>``, which signing makes from the
     nanopublication's own code, and every later publication from the record keeps that IRI and
-    supersedes the record's latest nanopublication. The response names the IRI as published.
+    supersedes the version the network holds as current (D-059): normally the record's latest
+    nanopublication, or a newer one made elsewhere with this service's key. The response names
+    the IRI as published.
 
     Raises:
-        HTTPException: 400 on an empty/unparseable TTL payload; 409 without an account or
-            when the TTL is not the version marked as best; 500 on a record or publish
-            failure (e.g. missing signing configuration or a registry error).
+        HTTPException: 400 on an empty/unparseable TTL payload; 409 without an account, when
+            the TTL is not the version marked as best, or when the variable was retracted, is
+            forked or has a newer version than ``replaces``; 500 on a record failure or missing
+            signing configuration.
+        NetworkProblem: When the network cannot be asked or does not take the nanopublication;
+            it is answered 502/504, marked as the network's.
     """
     start = time.perf_counter()
     audit_payload = req.model_dump(exclude={"ttl"})
@@ -130,6 +141,36 @@ def publish_nanopub(
         if not req.record_id:
             raise HTTPException(status_code=409, detail="Mark this version as best before publishing.")
         record_target = record_store.publish_target(user=user, record_id=req.record_id, graph=assertion_graph)
+        # A new version replaces the one the network holds as current; a first publication asks nothing.
+        supersedes: Optional[str] = None
+        if req.replaces and not record_target.get("supersedes"):
+            # A new version of a publication this record does not hold would mint a second variable instead.
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "message": "This service has no publication of this record for a new version to replace. "
+                    "Open the variable again from your Publications.",
+                    "reason": "not_published",
+                },
+            )
+        if record_target.get("supersedes"):
+            latest = {
+                "nanopub_uri": record_target["supersedes"],
+                "published_at": record_target.get("supersedes_published_at"),
+            }
+            supersedes = network_head([latest], replaces=req.replaces)["head"]
+    except NetworkProblem as problem:
+        answer = NetworkHTTPException(problem)
+        auth_store.audit_event(
+            action="nanopub.publish",
+            user=user,
+            request=request,
+            status_code=answer.status_code,
+            latency_ms=round((time.perf_counter() - start) * 1000),
+            request_payload=audit_payload,
+            error=problem.message,
+        )
+        raise answer from problem
     except HTTPException as e:
         auth_store.audit_event(
             action="nanopub.publish",
@@ -178,16 +219,26 @@ def publish_nanopub(
             created_at=created_at,
             agent_uri=agent_uri,
             creator_orcid_id=req.creator_orcid_id,
-            supersedes=record_target.get("supersedes"),
+            supersedes=supersedes,
         )
 
         if assertion_label:
             # Carry the assertion label into the nanopub pubinfo so the resulting publication is easier to inspect.
             nanopub.pubinfo.add((nanopub.metadata.namespace[""], RDFS.label, Literal(assertion_label)))
 
-        publish_result = nanopub.publish()
+        try:
+            publish_result = nanopub.publish()
+        except requests.RequestException as error:
+            # The answer is lost, not necessarily the nanopublication: it counts when the registry holds it.
+            if not nanopub_network.arrived(nanopub.source_uri):
+                reason, message = nanopub_network.failure(error, what="publish the nanopublication")
+                if reason != "rejected":
+                    reason, message = "unconfirmed", UNCONFIRMED.format(what="nanopublication")
+                raise NetworkProblem("registry", reason, message) from error
+            publish_result = (str(nanopub.source_uri), settings.nanopub_publish_server, None)
         nanopub_url = str(publish_result[0])
         published_to = str(publish_result[1])
+        nanopub_network.forget([supersedes, record_target.get("supersedes"), nanopub_url])
         published_uri = as_published(str(variable_uri), nanopub_url)
         variable_identifier = as_published(extract_variable_identifier(published_graph, variable_uri), nanopub_url)
 
@@ -224,6 +275,18 @@ def publish_nanopub(
         return response_payload
     except HTTPException:
         raise
+    except NetworkProblem as problem:
+        answer = NetworkHTTPException(problem)
+        auth_store.audit_event(
+            action="nanopub.publish",
+            user=user,
+            request=request,
+            status_code=answer.status_code,
+            latency_ms=round((time.perf_counter() - start) * 1000),
+            request_payload=audit_payload,
+            error=problem.message,
+        )
+        raise answer from problem
     except RuntimeError as e:
         auth_store.audit_event(
             action="nanopub.publish",
@@ -251,7 +314,7 @@ def publish_nanopub(
 @router.post(
     f"{API_PREFIX}/nanopub/retract",
     response_model=RetractNanopubResponse,
-    dependencies=[Depends(require(Capability.RETRACT_OWN))],
+    dependencies=[Depends(require(Capability.RETRACT_ANY))],
     tags=["Nanopub"],
 )
 def retract_nanopub(
@@ -259,15 +322,31 @@ def retract_nanopub(
     request: Request,
     user: Dict[str, Any] = Depends(require_current_user),
 ) -> RetractNanopubResponse:
-    """Publish a signed nanopub retraction for a previously published nanopublication.
+    """Publish a signed nanopub retraction for a pasted reference: an admin's tool (D-059).
+
+    A pasted reference may name anyone's publication, so only ``retract_any`` may use this route;
+    an account retracts its own variables with ``POST /api/publications/{record_id}/retract``.
+    Only a nanopublication signed with this service's key can be retracted at all. A link to a
+    version that a newer one replaced (a variable's IRI names its first version) retracts the
+    chain's current version, as the network says, since retracting a replaced one changes nothing.
 
     Raises:
-        HTTPException: 400 on a bad/unresolvable URI or a key-ownership failure;
-            500 on a retraction publish failure.
+        HTTPException: 400 on a bad/unresolvable URI or a key-ownership failure; 409 when the chain
+            was already retracted; 500 on another retraction failure.
+        NetworkProblem: When the network cannot be asked, does not take the retraction or leaves
+            unknown whether it arrived; it is answered 502/504, marked as the network's.
     """
     start = time.perf_counter()
     try:
         target_nanopub_uri = normalize_target_nanopub_uri(req.nanopub_uri)
+        if nanopub_network.NANOPUB_URI.match(target_nanopub_uri):
+            chain = nanopub_network.chain_states([target_nanopub_uri], fresh=True)[target_nanopub_uri]
+            if chain.status == "retracted":
+                raise HTTPException(
+                    status_code=409, detail={"message": "This variable was already retracted.", "reason": "retracted"}
+                )
+            if chain.status == "current" and chain.head:
+                target_nanopub_uri = chain.head
         profile = get_nanopub_profile()
         assert_retraction_allowed(target_nanopub_uri, profile)
         retraction = build_retraction_nanopub(
@@ -277,7 +356,16 @@ def retract_nanopub(
         )
 
         # Publishing the custom retraction nanopub creates a new nanopub whose assertion retracts the target URI.
-        publish_result = retraction.publish()
+        try:
+            publish_result = retraction.publish()
+        except requests.RequestException as error:
+            if not nanopub_network.arrived(retraction.source_uri):
+                reason, message = nanopub_network.failure(error, what="publish the retraction")
+                if reason != "rejected":
+                    reason, message = "unconfirmed", UNCONFIRMED.format(what="retraction")
+                raise NetworkProblem("registry", reason, message) from error
+            publish_result = (str(retraction.source_uri), settings.nanopub_publish_server, None)
+        nanopub_network.forget([target_nanopub_uri])
         response_payload = RetractNanopubResponse(
             retraction_url=str(publish_result[0]),
             published_to=str(publish_result[1]),
@@ -294,6 +382,29 @@ def retract_nanopub(
             metadata={"target_nanopub_uri": target_nanopub_uri},
         )
         return response_payload
+    except NetworkProblem as problem:
+        answer = NetworkHTTPException(problem)
+        auth_store.audit_event(
+            action="nanopub.retract",
+            user=user,
+            request=request,
+            status_code=answer.status_code,
+            latency_ms=round((time.perf_counter() - start) * 1000),
+            request_payload=req.model_dump(),
+            error=problem.message,
+        )
+        raise answer from problem
+    except HTTPException as refused:
+        auth_store.audit_event(
+            action="nanopub.retract",
+            user=user,
+            request=request,
+            status_code=refused.status_code,
+            latency_ms=round((time.perf_counter() - start) * 1000),
+            request_payload=req.model_dump(),
+            error=str(refused.detail),
+        )
+        raise
     except RuntimeError as e:
         auth_store.audit_event(
             action="nanopub.retract",

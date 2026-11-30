@@ -1,0 +1,292 @@
+import { afterEach, expect, test, vi } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
+import { toast } from 'sonner';
+
+import { applyPreNanopubSettingsToTurtle } from '../src/lib/applyPreNanopubSettingsToTurtle.js';
+
+/*
+ * The account's publications (D-059), through the real interface against a fake backend. The list is the
+ * service's; each status is the nanopublication network's, and the network's problems are shown apart from the
+ * service's own errors. A published variable opens from the list as a new version: the workspace carries on with
+ * its record and the version the network holds, and publishing names the version it replaces. No request reaches a
+ * real API or the network.
+ */
+
+const RECORD = 'bbbbbbbbbbbbbbbb';
+const HEAD = `https://w3id.org/np/RA${'h'.repeat(43)}`;
+const EARLIER = `https://w3id.org/np/RA${'e'.repeat(43)}`;
+const NEWER = `https://w3id.org/np/RA${'n'.repeat(43)}`;
+const IRI = `https://w3id.org/iadopt/variable/RA${'e'.repeat(43)}`;
+const PREPARATION = { conforms_to_uri: 'https://w3id.org/iadopt/ont/Variable', created_with_label: 'I-ADOPT Variable Description Service' };
+
+const DESCRIPTION = (subject: string) => `@prefix iop: <https://w3id.org/iadopt/ont/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+<${subject}> a iop:Variable ;
+    rdfs:label "dissolved oxygen in water" ;
+    iop:hasProperty <http://qudt.org/vocab/quantitykind/MassConcentration> ;
+    iop:hasObjectOfInterest <https://www.wikidata.org/entity/Q629> ;
+    iop:hasMatrix <https://www.wikidata.org/entity/Q283> .
+<http://qudt.org/vocab/quantitykind/MassConcentration> a iop:Property ; rdfs:label "mass concentration" .
+<https://www.wikidata.org/entity/Q629> a iop:Entity ; rdfs:label "oxygen" .
+<https://www.wikidata.org/entity/Q283> a iop:Entity ; rdfs:label "water" .
+`;
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+function entry(status: string, extra: Record<string, unknown> = {}) {
+  return {
+    record_id: RECORD,
+    label: 'dissolved oxygen in water',
+    variable_uri: IRI,
+    publications: [
+      { nanopub_uri: EARLIER, published_at: '2026-11-20T10:00:00+00:00', orcid: 'https://orcid.org/0000-0002-1825-0097', version: 0 },
+      { nanopub_uri: HEAD, published_at: '2026-11-28T10:00:00+00:00', orcid: 'https://orcid.org/0000-0002-1825-0097', version: 2 },
+    ],
+    network: { status, head: status === 'current' ? HEAD : null, heads: [], updated_elsewhere: false },
+    ...extra,
+  };
+}
+
+interface Call {
+  method: string;
+  path: string;
+  body: Record<string, unknown>;
+}
+
+function fakeBackend(answers: {
+  publications: () => Response;
+  latest?: () => Response;
+  resolve?: (body: Record<string, unknown>) => Response | Promise<Response>;
+}) {
+  const calls: Call[] = [];
+  let version = 2;
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit = {}) => {
+    const path = new URL(String(url), window.location.href).pathname;
+    const method = options.method || 'GET';
+    const body = typeof options.body === 'string' ? JSON.parse(options.body) as Record<string, unknown> : {};
+    calls.push({ method, path, body });
+    if (path === '/api/auth/me') return json({ user: { id: 7, username: 'barbara', display_name: 'Barbara', roles: ['user'] }, auth_enabled: true });
+    if (path === '/api/auth/me/orcids') return json({ orcids: [] });
+    if (path === '/api/model-options') return json({ default_model_provider: 'psnc', providers: { psnc: { label: 'PSNC', default_model_name: 'm', model_names: ['m'] } } });
+    if (path === '/api/nanopub/preparation-options') return json(PREPARATION);
+    if (path === '/api/events') return json({ status: 'ok' });
+    if (path === '/api/publications' && method === 'GET') return answers.publications();
+    if (path === `/api/publications/${RECORD}/latest` && answers.latest) return answers.latest();
+    if (path === '/api/publications/resolve' && method === 'POST' && answers.resolve) return answers.resolve(body);
+    if (path === '/api/records' && method === 'POST') return json({ record_id: 'ffffffffffffffff', version: 0 }, 201);
+    if (path === `/api/records/${RECORD}/events` && method === 'POST') {
+      if (typeof body.turtle === 'string') version += 1;
+      return json({ record_id: RECORD, event: 9, version }, 201);
+    }
+    if (path === '/api/nanopub/publish' && method === 'POST') {
+      return json({ nanopub_url: NEWER, published_to: 'test', variable_identifier: IRI, variable_uri: IRI });
+    }
+    throw new Error(`Unexpected API request: ${method} ${path}`);
+  }));
+  return { calls };
+}
+
+let unmount: (() => void) | null = null;
+
+afterEach(() => {
+  toast.dismiss();
+  unmount?.();
+  unmount = null;
+  localStorage.clear();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function mount(hash: string) {
+  localStorage.clear();
+  window.location.hash = hash;
+  const helper = document.createElement('div');
+  helper.id = 'helper';
+  helper.innerHTML = '<svg><text></text></svg>';
+  document.body.append(helper);
+  const container = document.createElement('div');
+  document.body.append(container);
+  const { mountApp } = await import('../src/app/main');
+  const root = mountApp(container);
+  unmount = () => {
+    root.unmount();
+    container.remove();
+    helper.remove();
+  };
+}
+
+test("each status is the network's, and the network's problems are shown apart from the service's", async () => {
+  let answer: 'statuses' | 'network down' | 'service down' = 'statuses';
+  fakeBackend({
+    publications: () => {
+      if (answer === 'service down') return json({ detail: 'Could not read the records.' }, 500);
+      if (answer === 'network down') {
+        return json({
+          publications: [entry('unknown')],
+          network_problem: { service: 'query', reason: 'unreachable', message: 'The nanopublication network isn’t answering, so this service couldn’t check the current versions.' },
+          checked_at: '2026-11-29T10:00:00+00:00',
+        });
+      }
+      return json({
+        publications: [
+          entry('current'),
+          entry('waiting', { record_id: 'cccccccccccccccc', label: 'just published', publications: [{ nanopub_uri: NEWER, published_at: new Date().toISOString(), orcid: null, version: 0 }] }),
+          entry('retracted', { record_id: 'dddddddddddddddd', label: 'withdrawn one' }),
+        ],
+        network_problem: null,
+        checked_at: '2026-11-29T10:00:00+00:00',
+      });
+    },
+  });
+  await mount('#/publications');
+
+  const rows = () => page.getByRole('row');
+  await expect.element(page.getByText('Published', { exact: true }).first()).toBeVisible();
+  await expect.element(page.getByText('Waiting for the network')).toBeVisible();
+  await expect.element(rows().filter({ hasText: 'withdrawn one' }).getByText('Retracted', { exact: true })).toBeVisible();
+  await expect.element(page.getByText('1 earlier version').first()).toBeVisible();
+  // A variable that is current, or on its way, gets a new version or a retraction; a retracted one only a copy.
+  expect(page.getByRole('button', { name: 'New version' }).all()).toHaveLength(2);
+  expect(page.getByRole('button', { name: 'Retract', exact: true }).all()).toHaveLength(2);
+  await expect.element(rows().filter({ hasText: 'withdrawn one' }).getByRole('button', { name: 'Copy as new' })).toBeVisible();
+
+  answer = 'network down';
+  await page.getByRole('button', { name: 'Check again' }).click();
+  await expect.element(page.getByText('From the nanopublication network, not from this service')).toBeVisible();
+  await expect.element(page.getByText(/couldn’t check the current versions/)).toBeVisible();
+  await expect.element(page.getByText('Status unknown')).toBeVisible();
+  expect(page.getByRole('button', { name: 'New version' }).all()).toHaveLength(0);
+
+  answer = 'service down';
+  await page.getByRole('button', { name: 'Check again' }).click();
+  await expect.element(page.getByText('This service couldn’t load your publications')).toBeVisible();
+  await expect.element(page.getByText('Could not read the records.')).toBeVisible();
+  // The network's banner is gone: this service could say nothing about the network.
+  expect(page.getByText('From the nanopublication network, not from this service').all()).toHaveLength(0);
+});
+
+test('a published variable opens from the list as a new version and is published with the version it replaces', async () => {
+  const networkTurtle = await applyPreNanopubSettingsToTurtle(DESCRIPTION(IRI), {
+    conformsToUri: PREPARATION.conforms_to_uri,
+    createdWithLabel: PREPARATION.created_with_label,
+    createdAt: new Date('2026-11-28T10:00:00Z'),
+    keepVariableUri: IRI,
+  });
+  const stored = DESCRIPTION('https://w3id.org/iadopt/variable/20261128T100000-07');
+  const api = fakeBackend({
+    publications: () => json({ publications: [entry('current')], network_problem: null, checked_at: '2026-11-29T10:00:00+00:00' }),
+    latest: () => json({
+      record_id: RECORD,
+      version: 2,
+      stored_turtle: stored,
+      turtle: networkTurtle,
+      head: HEAD,
+      status: 'current',
+      variable_uri: IRI,
+      label: 'dissolved oxygen in water',
+      marked_version: 2,
+      mark_holds: true,
+    }),
+  });
+  await mount('#/publications');
+  await page.getByRole('button', { name: 'New version' }).click();
+
+  // The workspace carries on with the record: the network's version becomes its next version, as metadata.
+  await expect.element(page.getByText(/Opened dissolved oxygen in water/)).toBeVisible();
+  await expect.poll(() => api.calls.filter((call) => call.path === `/api/records/${RECORD}/events`).map((call) => call.body.type)).toEqual(['metadata']);
+  const step = api.calls.find((call) => call.path === `/api/records/${RECORD}/events`);
+  expect(step?.body).toMatchObject({ version: 2, turtle: networkTurtle });
+
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Publish a new version' });
+  await expect.element(dialog.getByText(/kept: this publishes a new version that replaces/)).toBeVisible();
+  await expect.element(dialog.getByText('Nanopublication metadata is in place')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Continue' }).click();
+  await userEvent.fill(dialog.getByLabelText('Your ORCID iD'), '0000-0002-1825-0097');
+  await dialog.getByRole('button', { name: 'Continue' }).click();
+  await expect.element(dialog.getByText(HEAD)).toBeVisible();
+  await dialog.getByRole('checkbox', { name: /I checked the components and links/ }).click();
+  await dialog.getByRole('button', { name: 'Publish nanopublication' }).click();
+
+  await expect.element(page.getByText('The new version is a public nanopublication')).toBeVisible();
+  const [published] = api.calls.filter((call) => call.path === '/api/nanopub/publish');
+  expect(published.body).toMatchObject({ record_id: RECORD, replaces: HEAD });
+  expect(String(published.body.ttl)).toContain(`<${IRI}>`);
+});
+
+async function paste(text: string) {
+  await page.getByRole('button', { name: 'Paste Turtle' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Paste Turtle' });
+  await userEvent.fill(dialog.getByLabelText('Turtle'), text);
+  await dialog.getByRole('button', { name: 'Visualize' }).click();
+}
+
+const YOURS = {
+  nanopub_uri: HEAD,
+  status: 'current',
+  head: HEAD,
+  relation: 'yours',
+  record_id: RECORD,
+  variable_uri: IRI,
+  label: 'dissolved oxygen in water',
+  turtle: DESCRIPTION(IRI),
+};
+
+test('Turtle naming one of your published variables becomes its new version as you opened it', async () => {
+  const opened = DESCRIPTION(IRI).replace('rdfs:label "water"', 'rdfs:label "sea water"');
+  const api = fakeBackend({
+    publications: () => json({ publications: [entry('current')], network_problem: null, checked_at: '2026-11-29T10:00:00+00:00' }),
+    resolve: () => json(YOURS),
+    latest: () => json({
+      record_id: RECORD,
+      version: 2,
+      stored_turtle: DESCRIPTION(IRI),
+      turtle: DESCRIPTION(IRI),
+      head: HEAD,
+      status: 'current',
+      variable_uri: IRI,
+      label: 'dissolved oxygen in water',
+      marked_version: 2,
+      mark_holds: true,
+    }),
+  });
+  await mount('#/');
+  await paste(opened);
+
+  const ask = page.getByRole('dialog', { name: 'This is one of your published variables' });
+  await expect.element(ask.getByText(/starts from the Turtle you opened/)).toBeVisible();
+  await ask.getByRole('button', { name: 'Make a new version' }).click();
+
+  // The record carries on, and its next version is the Turtle that was opened, not the one the network holds.
+  await expect.element(page.getByText('Your Turtle is the new version. Check it, mark it as best, then publish it.')).toBeVisible();
+  await expect.element(page.getByRole('complementary', { name: 'Definition and review' }).getByRole('button', { name: /^sea water/ })).toBeVisible();
+  await expect.poll(() => api.calls.filter((call) => call.path === `/api/records/${RECORD}/events`).length).toBe(1);
+  expect(api.calls.find((call) => call.path === `/api/records/${RECORD}/events`)?.body).toMatchObject({ version: 2, turtle: opened });
+  // No second variable was started.
+  expect(api.calls.some((call) => call.path === '/api/records')).toBe(false);
+});
+
+test('a slow check of a published IRI does not replace what was opened meanwhile', async () => {
+  let answer: (response: Response) => void = () => {};
+  const api = fakeBackend({
+    publications: () => json({ publications: [], network_problem: null, checked_at: '2026-11-29T10:00:00+00:00' }),
+    resolve: () => new Promise<Response>((resolve) => { answer = resolve; }),
+  });
+  await mount('#/');
+  await paste(DESCRIPTION(IRI));
+  await expect.element(page.getByText('Checking whether this is one of your published variables…')).toBeVisible();
+
+  // Meanwhile other Turtle is opened; it opens at once.
+  const other = DESCRIPTION('https://example.org/variables/1').replace('rdfs:label "water"', 'rdfs:label "river water"');
+  await paste(other);
+  const review = page.getByRole('complementary', { name: 'Definition and review' });
+  await expect.element(review.getByRole('button', { name: /^river water/ })).toBeVisible();
+
+  // The first check answers late, as another account's variable, which would open as Turtle of its own: what was
+  // opened meanwhile stays, and no record starts for the first Turtle.
+  answer(json({ ...YOURS, relation: 'another_account', record_id: null }));
+  await expect.poll(() => page.getByText('Checking whether this is one of your published variables…').all().length).toBe(0);
+  await new Promise((settled) => setTimeout(settled, 500));
+  await expect.element(review.getByRole('button', { name: /^river water/ })).toBeVisible();
+  expect(api.calls.filter((call) => call.path === '/api/records').map((call) => call.body.turtle)).toEqual([other]);
+});

@@ -185,8 +185,9 @@ The I-ADOPT model, Turtle parsing, the diagram layout engine (from the
 [I-ADOPT Visualizer](https://doi.org/10.5281/zenodo.18097903) by Sirko Schindler) and the
 nanopublication helpers stay in `src/lib` and `src/model`. The diagram reuses that layout engine
 and only draws it in the new style; SVG and PNG exports embed the fonts and use the light colours.
-Drafts, review checks and the list of publications are kept in the browser's local storage
-(publications under the same key as before).
+Drafts and review checks are kept in the browser's local storage. The list of publications is the
+account's and comes from the backend, so it is the same on every device (see
+[Publications](#publications-new-versions-and-retraction)).
 
 Working on the frontend, from `frontend/`:
 
@@ -259,6 +260,7 @@ Optional nanopub settings:
 ```
 NANOPUB_PUBLIC_KEY=...
 NANOPUB_LICENSE_URI=https://creativecommons.org/publicdomain/zero/1.0/
+NANOPUB_QUERY_URL=https://router.knowledgepixels.com/query/
 MODEL_NAMES=qwen/qwen3.5-flash-02-23,qwen/qwen3-32b,qwen/qwen3.5-397b-a17b
 PSNC_API_BASE_URL=https://llm.hpc.psnc.pl
 PSNC_MODEL_NAME=Qwen3.8-27B
@@ -269,6 +271,18 @@ TOP_P=1.0
 MAX_TOKENS=16000
 USE_MEASURED_CONFIGURATION=1
 ```
+
+`NANOPUB_QUERY_URL` is where the backend asks the nanopublication network which version of a
+published variable is current and whether it was retracted (D-059): the Knowledge Pixels query
+service, whose router sends each request to an instance that is up. Nanopublications themselves are
+read from `NANOPUB_PUBLISH_SERVER`. The backend needs to reach both; when it cannot, the
+Publications page says the network does not answer.
+
+The two settings belong together: the query service must index the registry the backend publishes
+to. The defaults do (the public registry and the Knowledge Pixels query service). Pointing
+`NANOPUB_PUBLISH_SERVER` at a test registry that the query service does not index makes every new
+publication wait for the network and, after 15 minutes, show as missing; from then on updating or
+retracting it is refused, because the network never shows it.
 
 `PSNC_MODEL_NAME`, `TEMPERATURE`, `TOP_P` and `MAX_TOKENS` above are the **measured
 configuration** (see below). `PSNC_MODEL_NAMES` must keep `Qwen3.8-27B` in the
@@ -339,8 +353,8 @@ My system is measuring air temperature at a height of 1.7m
 
 6. Click **Export** for SVG, PNG or Turtle, or **Publish** to sign and publish a nanopublication:
    the dialog checks the draft, including that this version is the one marked as best, asks for
-   your ORCID iD and asks you to confirm, because publishing is permanent and public. Retract it
-   later under **Publications**.
+   your ORCID iD and asks you to confirm, because publishing is permanent and public. Make new
+   versions of it, or retract it, later under **Publications**, on any device you sign in on.
 
    The variable gets its permanent IRI when it is first published, not before: until then the IRI
    in the Turtle (`https://w3id.org/iadopt/variable/<date and time>-NN`) is only a draft name. The
@@ -353,6 +367,45 @@ My system is measuring air temperature at a height of 1.7m
    newest version; the catalogue picks it up in its nightly run. A record published before this
    change keeps the IRI it published then. A variable imported into a new record gets a new IRI.
    The publish dialog shows the IRI as published.
+
+## Publications, new versions and retraction
+
+The **Publications** page lists the variables your account published, on every device you sign in
+on. This service keeps whose a variable is; the nanopublication network says which version is
+current and whether it was retracted, so every status on the page is the network's (D-059):
+
+* **Published**: the network holds this version as current.
+* **Waiting for the network**, **Retraction on its way**: published or retracted moments ago; the
+  network takes a while to show it, and the page checks again by itself.
+* **Retracted**: withdrawn. Every version stays readable, and **Copy as new** starts a new variable
+  from it; a retracted variable gets no new version.
+* **Two current versions**, **Not shown by the network**: something the network holds that this
+  service did not expect; an admin can sort it out.
+* **Status unknown**: the network did not answer.
+
+When the network does not answer, the page says so in an amber box marked *From the nanopublication
+network, not from this service*; your list still shows, and nothing is lost. A red box is this
+service's own error.
+
+**New version** opens the version the network holds in the workspace, carrying on with its record.
+Change it, mark it as best and publish: the new nanopublication keeps the variable's IRI and
+replaces the version you opened, so Nanodash shows "has a newer version". If someone published a
+newer version meanwhile, publishing is refused and you open the latest one again. **Open a published
+variable** (on the start page and in an empty workspace) does the same from a link: a nanopublication
+link, the variable's IRI, its artifact code or a Nanodash page. Your own variables open as a new
+version; any other variable opens as a copy that becomes a new variable when you publish it. That
+includes variables made in Nanodash: a new version, or a retraction, counts only when the key that
+signed the original signs it too, and this service signs with its own key. Opening or pasting Turtle
+that names one of your published variables asks whether to make a new version of it or a new variable.
+
+**Retract** publishes a retraction of the current version, signed with the service's key. Only the
+account that published a variable can retract it here; an admin can retract any nanopublication this
+service signed by pasting its link on the admin page. Retracting needs an approved account.
+
+Variables this service published before accounts and records existed belong to no account. An
+operator attaches them to one with `python -m app.cli publications adopt --username NAME`, which lists
+them and changes nothing, and then with `--apply`, which gives the account a record for each. It
+reads the network and publishes nothing.
 
 ---
 
@@ -538,7 +591,8 @@ makes admins. In `oidc` the owner still signs in with a password, through **Owne
 sign-in.
 
 "Sign out" ends the session here and then goes to ROHub's sign-out page. "Sign out and clear this
-browser" also deletes the draft, the remembered ORCID iD and the list of publications from it.
+browser" also deletes the draft and the remembered ORCID iD from it; the publications stay with the
+account.
 
 `python -m app.cli oidc check` asks the configured provider whether it is set up for us; `--pkce` also
 sees that the client requires PKCE S256, and `--refused-callback URL` that a callback is refused. It

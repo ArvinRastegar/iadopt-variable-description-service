@@ -24,6 +24,7 @@ from fastapi import Depends, FastAPI
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
+import network_support
 from increment1_support import ISSUER, TempDatabaseTestCase, run_cli, sign_in_as
 from test_records import CLIENT, DRAFT, MATRIX, PIPELINE_RESULT
 
@@ -34,6 +35,7 @@ from app.access.state import access_state
 from app.accounts import AccountStore
 from app.routers import decompose as decompose_router
 from app.routers import nanopub as nanopub_router
+from app.routers import publications as publications_router
 
 C = Capability
 OWN_USE = (C.DECOMPOSE, C.SAVE_AND_REVIEW, C.PUBLISH, C.RETRACT_OWN)
@@ -102,7 +104,12 @@ EXPECTED_ROUTES: Dict[Tuple[str, str], Optional[Capability]] = {
     ("GET", "/api/admin/stats"): C.VIEW_ACTIVITY,
     ("GET", "/api/admin/audit"): C.VIEW_ACTIVITY,
     ("POST", "/api/nanopub/publish"): C.PUBLISH,
-    ("POST", "/api/nanopub/retract"): C.RETRACT_OWN,
+    # D-059: a pasted reference is an admin's; an account retracts its own variables by record.
+    ("POST", "/api/nanopub/retract"): C.RETRACT_ANY,
+    ("GET", "/api/publications"): C.SAVE_AND_REVIEW,
+    ("POST", "/api/publications/resolve"): C.SAVE_AND_REVIEW,
+    ("GET", "/api/publications/{record_id}/latest"): C.SAVE_AND_REVIEW,
+    ("POST", "/api/publications/{record_id}/retract"): C.RETRACT_OWN,
     ("GET", "/api/admin/records/export"): C.EXPORT_RESEARCH,
     ("GET", "/api/admin/users"): C.MANAGE_USERS,
     ("POST", "/api/admin/users"): C.MANAGE_USERS,
@@ -434,16 +441,19 @@ class AccessHttpTestCase(TempDatabaseTestCase):
                 "ttl": DRAFT, "creator_orcid_id": "0000-0002-1825-0097", "record_id": record_id, "client": CLIENT,
             })
 
-    def retract(self, client: TestClient) -> Any:
+    def retract(self, client: TestClient, record_id: str = "0123456789abcdef") -> Any:
+        """Retract the account's own variable (D-059), the network and the signing stubbed."""
         retraction = MagicMock()
         retraction.publish.return_value = ("https://w3id.org/np/RAexampleRetraction", "https://registry.example.org")
+        profile = MagicMock(public_key="KEY")
+        target = MagicMock()
+        target.metadata.public_key = "KEY"
         with (
-            patch.object(nanopub_router, "normalize_target_nanopub_uri", side_effect=lambda uri: uri),
-            patch.object(nanopub_router, "get_nanopub_profile", return_value=MagicMock()),
-            patch.object(nanopub_router, "assert_retraction_allowed"),
-            patch.object(nanopub_router, "build_retraction_nanopub", return_value=retraction),
+            patch.object(publications_router, "get_nanopub_profile", return_value=profile),
+            patch.object(publications_router.nanopub_network, "read_nanopub", return_value=target),
+            patch.object(publications_router, "build_retraction_nanopub", return_value=retraction),
         ):
-            return client.post("/api/nanopub/retract", json={"nanopub_uri": NANOPUB, "creator_orcid_id": "0000-0002-1825-0097"})
+            return client.post(f"/api/publications/{record_id}/retract", json={"creator_orcid_id": "0000-0002-1825-0097"})
 
     def start_record(self, client: TestClient) -> str:
         response = client.post("/api/records", json={"turtle": DRAFT, "client": CLIENT})
@@ -472,7 +482,7 @@ class LegacyAndProviderAccountTests(AccessHttpTestCase):
             self.assertEqual(client.post(f"/api/records/{record_id}/events", json={**body, "client": CLIENT}).status_code, 201)
         published = self.publish(client, record_id)
         self.assertEqual(published.status_code, 200, published.text)
-        self.assertEqual(self.retract(client).status_code, 200)
+        self.assertEqual(self.retract(client, record_id).status_code, 200)
         self.assertEqual(client.post("/api/auth/me/orcids", json={"orcid": ORCID}).status_code, 200)
         self.assertEqual(len(self.rows("SELECT * FROM record_items WHERE user_id = ?", self.bob["id"])), 5)
 
@@ -657,8 +667,10 @@ class RefusedRequestTests(AccessHttpTestCase):
              {"type": "mark_best", "version": 0, "unchecked_components": 0}, 403, "terms_not_accepted"),
             (state(account_id=bob, application="pending"), "POST", "/api/nanopub/publish",
              {"ttl": DRAFT, "creator_orcid_id": "0000-0002-1825-0097", "record_id": record_id}, 403, "approval_required"),
-            (state(account_id=bob, application="rejected"), "POST", "/api/nanopub/retract",
-             {"nanopub_uri": NANOPUB, "creator_orcid_id": "0000-0002-1825-0097"}, 403, "approval_required"),
+            (state(account_id=bob, application="rejected"), "POST", f"/api/publications/{record_id}/retract",
+             {"creator_orcid_id": "0000-0002-1825-0097"}, 403, "approval_required"),
+            (state(account_id=bob), "POST", "/api/nanopub/retract",
+             {"nanopub_uri": NANOPUB, "creator_orcid_id": "0000-0002-1825-0097"}, 403, "admin_required"),
         )
         unexpected = AssertionError("the refused operation ran")
         with (
@@ -667,6 +679,7 @@ class RefusedRequestTests(AccessHttpTestCase):
             patch.object(nanopub_router, "get_nanopub_profile", side_effect=unexpected) as profile,
             patch.object(nanopub_router, "Nanopub", side_effect=unexpected) as nanopub,
             patch.object(nanopub_router, "build_retraction_nanopub", side_effect=unexpected) as retraction,
+            patch.object(publications_router, "build_retraction_nanopub", side_effect=unexpected) as own_retraction,
         ):
             for stubbed, method, path, body, status, reason in cases:
                 with self.subTest(path=path):
@@ -674,8 +687,9 @@ class RefusedRequestTests(AccessHttpTestCase):
                     response = client.request(method, path, json=body)
                     self.assertEqual(response.status_code, status, response.text)
                     self.assertEqual(response.json()["reason"], reason)
-            for mock in (pipeline, stream, profile, nanopub, retraction):
+            for mock in (pipeline, stream, profile, nanopub, retraction, own_retraction):
                 mock.assert_not_called()
+        self.assertEqual(network_support.current().requests, [])  # a refusal asks the network nothing either
         self.assertEqual(self.rows("SELECT * FROM record_items"), records)
         self.assertEqual(self.rows("SELECT * FROM record_events"), events)
         self.assertEqual(self.rows("SELECT id FROM audit_events"), audit)

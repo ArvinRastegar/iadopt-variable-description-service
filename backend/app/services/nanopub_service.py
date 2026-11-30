@@ -286,6 +286,11 @@ def normalize_target_nanopub_uri(raw_value: str) -> str:
         query_id = urllib.parse.parse_qs(parsed.query).get("id", [])
         if query_id and query_id[0]:
             candidate = query_id[0].strip()
+            # A Nanodash page of a variable names the variable's IRI, which ends in its first nanopub's code (D-057).
+            if not candidate.startswith("https://w3id.org/np/"):
+                code_match = re.search(r"(RA[A-Za-z0-9_-]{43})", candidate)
+                if code_match:
+                    candidate = code_match.group(1)
         else:
             trusty_match = re.search(r"(RA[A-Za-z0-9_-]+)", candidate)
             if trusty_match:

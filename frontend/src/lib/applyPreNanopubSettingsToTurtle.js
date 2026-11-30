@@ -459,14 +459,23 @@ function buildIdentifierSuffix( createdTimestamp, randomSuffix ) {
  * `https://w3id.org/iadopt/variable/<datetime>-<NN>`. Such subjects are kept as-is; anything
  * else (example.org, urn:, blank-derived, etc.) is replaced with a freshly minted resolvable URI.
  *
+ * A published variable's own IRI, made from its first nanopublication's artifact code
+ * (`https://w3id.org/iadopt/variable/RA…`, D-057), counts too when it is `keepUri`: the IRI of
+ * the variable a new version is being made of (D-059). Anyone else's published IRI is replaced,
+ * so a copy never claims another variable's identity.
+ *
  * @param   {string}  uri
+ * @param   {?string} [keepUri]
  * @returns {boolean}
  */
-function isResolvableVariableUri( uri ) {
+function isResolvableVariableUri( uri, keepUri = null ) {
   if( !uri.startsWith( IADOPT_VARIABLE_BASE ) ) {
     return false;
   }
   const suffix = uri.slice( IADOPT_VARIABLE_BASE.length );
+  if( keepUri && uri === keepUri && /^RA[A-Za-z0-9_-]{43}$/.test( suffix ) ) {
+    return true;
+  }
   return /^\d{8}T\d{6}-\d{2}$/.test( suffix );
 }
 
@@ -567,8 +576,11 @@ function rewriteTermOccurrences( text, prefixes, fromUri, replacementText ) {
  * Pass `requireCreator: false` to check everything except the creator (the publish flow adds the
  * creator afterwards).
  *
+ * `keepVariableUri` is the IRI of the published variable a new version is made of (D-059); it
+ * counts as resolvable.
+ *
  * @param   {string} inputTurtle
- * @param   {{creatorOrcid?:string, requireCreator?:boolean, conformsToUri:string, createdWithLabel:string}} options
+ * @param   {{creatorOrcid?:string, requireCreator?:boolean, conformsToUri:string, createdWithLabel:string, keepVariableUri?:?string}} options
  * @returns {Promise.<{creatorOrcidUri:?string, variableUri:string}>}
  */
 export async function validatePreNanopubTurtle( inputTurtle, options ) {
@@ -589,7 +601,7 @@ export async function validatePreNanopubTurtle( inputTurtle, options ) {
   const required = [
     {
       // The variable subject must be a resolvable minted w3id URI so the published identifier resolves.
-      valid: isResolvableVariableUri( variableUri ),
+      valid: isResolvableVariableUri( variableUri, options.keepVariableUri ),
       label: 'resolvable variable URI (https://w3id.org/iadopt/variable/<datetime>-NN)',
     },
     {
@@ -846,7 +858,10 @@ function applySystemLabels( turtle, prefixes, rdfsAlias ) {
  * timestamp, no re-minted URI, no system labels.
  *
  * @param   {string} inputTurtle
- * @param   {{creatorOrcid?:string, creatorOnly?:boolean, conformsToUri:string, createdWithLabel:string, createdAt?:Date, randomSuffix?:number}} options
+ * `keepVariableUri` is the IRI of the published variable a new version is made of (D-059): it is
+ * kept, where any other published IRI would get a fresh draft IRI.
+ *
+ * @param   {{creatorOrcid?:string, creatorOnly?:boolean, conformsToUri:string, createdWithLabel:string, createdAt?:Date, randomSuffix?:number, keepVariableUri?:?string}} options
  * @returns {Promise.<string>} the enriched Turtle
  */
 export async function applyPreNanopubSettingsToTurtle( inputTurtle, options ) {
@@ -874,7 +889,7 @@ export async function applyPreNanopubSettingsToTurtle( inputTurtle, options ) {
   // The published variable must carry a resolvable w3id URI. If the pasted subject already is one,
   // keep it; otherwise mint `https://w3id.org/iadopt/variable/<datetime>-<NN>` and rename the old
   // subject everywhere it occurs at the end of the transform.
-  const mintNewUri = !creatorOnly && !isResolvableVariableUri( variableUri );
+  const mintNewUri = !creatorOnly && !isResolvableVariableUri( variableUri, options.keepVariableUri );
   const mintedVariableUri = mintNewUri
     ? `${IADOPT_VARIABLE_BASE}${buildIdentifierSuffix( createdTimestamp, options.randomSuffix )}`
     : variableUri;

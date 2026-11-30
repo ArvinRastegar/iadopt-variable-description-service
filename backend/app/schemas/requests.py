@@ -174,8 +174,39 @@ class PublishNanopubRequest(BaseModel):
         max_length=64,
         description="The record whose version is published; that version must be marked as best.",
     )
+    replaces: Optional[str] = Field(
+        default=None,
+        max_length=200,
+        description=(
+            "For a new version of a published variable: the nanopublication the person opened. Publishing is "
+            "refused when the network holds another one as current (D-059)."
+        ),
+    )
     client: LenientClientInfo = Field(
         default=None, description="Device and screen of the browser, kept with the publication in its record."
+    )
+
+
+class ResolvePublicationRequest(BaseModel):
+    """Input for ``POST /api/publications/resolve``: a link to a published variable.
+
+    Attributes:
+        reference: A ``https://w3id.org/np/RA…`` link, a variable IRI ending in an artifact code, a raw ``RA…``
+            code, or a Nanodash explore link.
+    """
+
+    reference: str = Field(..., min_length=1, max_length=2000, description="A link to a nanopublication or variable")
+
+
+class RetractOwnRequest(BaseModel):
+    """Input for ``POST /api/publications/{record_id}/retract``.
+
+    Attributes:
+        creator_orcid_id: The retracting person's ORCID (required; no server default).
+    """
+
+    creator_orcid_id: NonEmptyStr = Field(
+        ..., description="ORCID of the person retracting (bare id or https://orcid.org/ URI); required."
     )
 
 

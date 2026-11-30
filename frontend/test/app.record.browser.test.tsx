@@ -210,6 +210,8 @@ function fakeBackend({ signedIn = true, user = { id: 7, username: 'reader', disp
       record.events.push('publish');
       return json({ nanopub_url: PUBLISHED, published_to: 'test', variable_identifier: 'variable', variable_uri: 'https://w3id.org/iadopt/variable/x' });
     }
+    // The account's list, which the publish dialog asks for again after publishing (D-059).
+    if (path === '/api/publications' && method === 'GET') return json({ publications: [], network_problem: null, checked_at: '2026-11-29T00:00:00Z' });
     throw new Error(`Unexpected API request: ${method} ${path}`);
   }));
 

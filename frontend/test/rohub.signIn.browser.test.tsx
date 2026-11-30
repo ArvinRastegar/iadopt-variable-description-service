@@ -325,7 +325,7 @@ test('"Sign out and clear this browser" asks, then leaves nothing of the work be
   await menu().click();
   await page.getByRole('menuitem', { name: 'Sign out and clear this browser' }).click();
   const dialog = page.getByRole('dialog', { name: 'Sign out and clear this browser?' });
-  await expect.element(dialog.getByText(/the draft in the workspace, the remembered ORCID iD and the list of publications/)).toBeVisible();
+  await expect.element(dialog.getByText(/the draft in the workspace and the remembered ORCID iD. Your publications stay with your account/)).toBeVisible();
   await expect.element(dialog.getByText(/Other open tabs of this site keep their work/)).toBeVisible();
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   expect(unsafe().filter((call) => call.path === '/api/auth/logout')).toEqual([]);
@@ -345,8 +345,9 @@ test('"Sign out and clear this browser" asks, then leaves nothing of the work be
   await new Promise((resolve) => setTimeout(resolve, 900));
   expect(kept()).toEqual([]);
   expect(sessionStorage.length).toBe(0);
+  // The publications are the account's (D-059): signed out, the page asks to sign in, and lists nothing.
   window.location.hash = '#/publications';
-  await expect.element(page.getByText('No publications yet')).toBeVisible();
+  await expect.element(page.getByText('Sign in to see your publications')).toBeVisible();
 });
 
 test('a change on its way when the browser is cleared brings nothing back', async () => {

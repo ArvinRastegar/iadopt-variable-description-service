@@ -6,9 +6,10 @@ import { Parser } from 'n3';
  * Replaces the previous publicAccess.browser.test.js, which drove the old page's element ids.
  * It checks the same promises on the new interface: public tools work without an account and
  * send nothing, protected actions ask for a sign-in in place and keep the work, a sign-in never
- * repeats a protected action, and the ORCID rules and the retract payload are unchanged. Since
- * D-037 publishing needs the version marked as best, so the publish payload also names the
- * record and the browser's device and screen (app.record.browser.test.tsx covers the record).
+ * repeats a protected action, and the ORCID rules are unchanged. Since D-037 publishing needs the
+ * version marked as best, so the publish payload also names the record and the browser's device
+ * and screen (app.record.browser.test.tsx covers the record). Since D-059 the account's list comes
+ * from the service, nothing of it is kept in the browser, and the owner retracts by record.
  * No request reaches a real API.
  */
 
@@ -52,6 +53,8 @@ test('public tools keep local work while sign-in gates protected actions', async
   let expireTelemetry = false;
   const publishedUrl = `https://w3id.org/np/RA${'b'.repeat(43)}`;
   const retractionUrl = `https://w3id.org/np/RA${'c'.repeat(43)}`;
+  // What the service lists for the account (D-059): nothing until the publication, retracted after the retraction.
+  let published: 'no' | 'current' | 'retracted' = 'no';
 
   vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit = {}) => {
     const path = new URL(String(url), window.location.href).pathname;
@@ -97,9 +100,24 @@ test('public tools keep local work while sign-in gates protected actions', async
       return json({ record_id: recordId, event: 1, version: recordVersion }, 201);
     }
     if (path === '/api/nanopub/publish') {
+      published = 'current';
       return json({ nanopub_url: publishedUrl, published_to: 'test', variable_identifier: 'guest-edited-variable', variable_uri: 'https://w3id.org/iadopt/variable/guest' });
     }
-    if (path === '/api/nanopub/retract') return json({ retraction_url: retractionUrl, published_to: 'test', retracted_nanopub_url: publishedUrl });
+    if (path === '/api/publications' && method === 'GET') {
+      if (!sessionActive) return json({ detail: 'Authentication required.' }, 401);
+      const entries = published === 'no' ? [] : [{
+        record_id: recordId,
+        label: 'Guest edited variable',
+        variable_uri: 'https://w3id.org/iadopt/variable/guest',
+        publications: [{ nanopub_uri: publishedUrl, published_at: '2026-11-29T10:00:00+00:00', orcid: 'https://orcid.org/0000-0002-1825-0097', version: 1 }],
+        network: { status: published, head: published === 'current' ? publishedUrl : null, heads: [], updated_elsewhere: false },
+      }];
+      return json({ publications: entries, network_problem: null, checked_at: '2026-11-29T10:00:01+00:00' });
+    }
+    if (path === `/api/publications/${recordId}/retract` && method === 'POST') {
+      published = 'retracted';
+      return json({ retraction_url: retractionUrl, published_to: 'test', retracted_nanopub_url: publishedUrl });
+    }
     unexpected.push(`${method} ${path}`);
     throw new Error(`Unexpected API request: ${method} ${path}`);
   }));
@@ -112,7 +130,8 @@ test('public tools keep local work while sign-in gates protected actions', async
   });
   const events = () => calls.filter((call) => call.path === '/api/events');
   const recordCalls = () => calls.filter((call) => call.path.startsWith('/api/records'));
-  const protectedCalls = () => calls.filter((call) => ['/api/decompose/stream', '/api/nanopub/publish', '/api/nanopub/retract'].includes(call.path));
+  const protectedCalls = () => calls.filter((call) => ['/api/decompose/stream', '/api/nanopub/publish', `/api/publications/${recordId}/retract`].includes(call.path));
+  const retractCalls = () => calls.filter((call) => call.path === `/api/publications/${recordId}/retract`);
 
   // The layout engine measures text with this element, as on the real page.
   const helper = document.createElement('div');
@@ -253,25 +272,27 @@ test('public tools keep local work while sign-in gates protected actions', async
   const draft = JSON.parse(localStorage.getItem('iadopt-workspace-draft') ?? '{}');
   await expect.poll(() => JSON.parse(localStorage.getItem('iadopt-workspace-draft') ?? '{}').turtle?.trim()).toBe(publishBody.ttl);
   expect(draft).toBeTruthy();
-  expect(JSON.parse(localStorage.getItem(publishedStorageKey) ?? '[]')).toHaveLength(1);
+  // The list is the account's, from the service: nothing of it is kept in this browser (D-059).
+  expect(localStorage.getItem(publishedStorageKey)).toBeNull();
   expect(popup).not.toHaveBeenCalled();
 
   // Retraction has no server default either; it is refused in place without an ORCID.
   await doneDialog.getByRole('button', { name: 'View publications' }).click();
   await page.getByRole('button', { name: 'Retract', exact: true }).click();
-  const sheet = page.getByRole('dialog', { name: 'Retract this nanopublication?' });
+  const sheet = page.getByRole('dialog', { name: 'Retract this variable?' });
   await userEvent.fill(sheet.getByLabelText('Your ORCID iD'), '');
   await sheet.getByRole('button', { name: 'Publish retraction' }).click();
   await expect.element(sheet.getByText('Please put in your ORCID for the retraction.')).toBeVisible();
   await userEvent.fill(sheet.getByLabelText('Your ORCID iD'), '0000-0002-1825-0098');
   await expect.element(sheet.getByText('The ORCID check digit is invalid.')).toBeVisible();
-  expect(calls.filter((call) => call.path === '/api/nanopub/retract')).toHaveLength(0);
+  expect(retractCalls()).toHaveLength(0);
   await userEvent.fill(sheet.getByLabelText('Your ORCID iD'), '0000-0002-1825-0097');
   await sheet.getByRole('button', { name: 'Publish retraction' }).click();
-  await expect.poll(() => calls.filter((call) => call.path === '/api/nanopub/retract').length).toBe(1);
-  const retractCall = calls.find((call) => call.path === '/api/nanopub/retract');
-  expect(JSON.parse(retractCall?.body ?? '{}')).toEqual({ nanopub_uri: publishedUrl, creator_orcid_id: 'https://orcid.org/0000-0002-1825-0097' });
-  await expect.poll(() => JSON.parse(localStorage.getItem(publishedStorageKey) ?? '[]')[0]?.retractionUrl).toBe(retractionUrl);
+  await expect.poll(() => retractCalls().length).toBe(1);
+  expect(JSON.parse(retractCalls()[0]?.body ?? '{}')).toEqual({ creator_orcid_id: 'https://orcid.org/0000-0002-1825-0097' });
+  // The list is asked again and shows what the network says now.
+  await expect.element(page.getByText('Retracted', { exact: true })).toBeVisible();
+  expect(localStorage.getItem(publishedStorageKey)).toBeNull();
   expect(protectedCalls()).toHaveLength(3);
   expect(popup).not.toHaveBeenCalled();
   expect(unexpected).toEqual([]);
