@@ -234,6 +234,22 @@ ex:Temperature rdfs:seeAlso ex:Temperature .
     assert.isNotNull( match, 'identifier should be a resolvable <.../variable/<datetime>-NN> IRI' );
   } );
 
+  test( 'a new version keeps its published IRI; anyone else’s published IRI gets a draft IRI (D-059)', async () => {
+    const published = 'https://w3id.org/iadopt/variable/RA2_rVPGgTGzlTikdhtRbmQRvppCvXUY5PTNAtJGuVx68';
+    const turtle = NORMAL_TURTLE.replaceAll( '<http://example.org/Salinity>', `<${published}>` );
+
+    const kept = await applyPreNanopubSettingsToTurtle( turtle, { ... OPTIONS, keepVariableUri: published } );
+    assert.include( kept, `dct:identifier <${published}>` );
+    assert.notInclude( kept, '/variable/20260618T094720-86' );
+    assert.equal( ( await validatePreNanopubTurtle( kept, { ... OPTIONS, keepVariableUri: published } ) ).variableUri, published );
+
+    // Without the IRI to keep, as for a copy, it is not this work's to publish.
+    const copied = await applyPreNanopubSettingsToTurtle( turtle, OPTIONS );
+    assert.include( copied, 'dct:identifier <https://w3id.org/iadopt/variable/20260618T094720-86>' );
+    assert.notInclude( copied, published );
+    await expect( validatePreNanopubTurtle( kept, OPTIONS ) ).rejects.toThrow( /resolvable variable URI/ );
+  } );
+
   test( 'validatePreNanopubTurtle rejects un-enriched Turtle', async () => {
     await expect(
       validatePreNanopubTurtle( NORMAL_TURTLE, OPTIONS ),

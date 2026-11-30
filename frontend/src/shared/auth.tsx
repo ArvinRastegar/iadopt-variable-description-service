@@ -38,6 +38,8 @@ interface AuthContextValue {
   recordRefusal: string | null;
   /** Why a signed-in account may not publish, or null when nothing refuses it. */
   publishRefusal: string | null;
+  /** Why a signed-in account may not retract its own publications, or null when nothing refuses it (D-059). */
+  retractRefusal: string | null;
   /** Whether the account is not approved yet, which an admin does. */
   waitingForApproval: boolean;
   /** True when signed in; otherwise opens the sign-in dialog and resolves false. */
@@ -242,6 +244,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     recorded,
     recordRefusal,
     publishRefusal: account ? refusalMessage(capabilities, 'publish') : null,
+    retractRefusal: account ? refusalMessage(capabilities, 'retract_own') : null,
     waitingForApproval,
     requireUser,
     runProtected,

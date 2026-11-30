@@ -17,6 +17,9 @@ has no ``.env``.
 The best pipeline's extra requests (the examples' embedding, the matrix finder, two more fill answers) are switched
 off in every test module but ``test_best_pipeline.py``, which tests them (``retrieval_support.py``): the modules
 written before it script one decomposition answer at a time.
+
+The nanopub network is a fake in every test (``network_support.py``, D-059): it knows nothing until a test tells it,
+and no test reaches the real query service or registry.
 """
 
 from __future__ import annotations
@@ -40,6 +43,37 @@ for _name in (
     "IADOPT_BOOTSTRAP_ADMIN_EMAIL",
 ):
     os.environ[_name] = ""
+
+
+@pytest.fixture(autouse=True)
+def _cheap_password_hashes(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """New password hashes take 1,000 PBKDF2 rounds instead of 390,000 (about 0.09 s each).
+
+    Verification still reads the rounds from the stored hash, so the algorithm under test is the same. The owner's
+    sign-in tests keep the real count: they check that a refusal does the same work as a sign-in.
+    """
+    if request.module.__name__.rsplit(".", 1)[-1] != "test_owner_sign_in":
+        from app import auth
+
+        monkeypatch.setattr(auth, "PASSWORD_ITERATIONS", 1_000)
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _fake_nanopub_network(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Every test talks to a fake nanopub network that knows nothing until the test tells it (``network_support``).
+
+    Nothing reaches the real query service or registry; publishing itself is mocked by the tests that publish.
+    """
+    import network_support
+
+    from app.services import nanopub_network
+
+    fake = network_support.install()
+    nanopub_network.clear_cache()
+    monkeypatch.setattr(nanopub_network, "get_http_session", lambda: fake)
+    yield
+    nanopub_network.clear_cache()
 
 
 @pytest.fixture(autouse=True)

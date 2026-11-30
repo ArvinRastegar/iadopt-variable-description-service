@@ -11,9 +11,11 @@ import { downloadBlob } from '@/lib/download';
 import { navigation } from '@/lib/leaving';
 import { cn } from '@/lib/utils';
 import {
-  ADMIN_PAGE_CAPABILITIES, adminApi, allows, ApiError, AuthRequiredError, fetchSession, signOut,
+  ADMIN_PAGE_CAPABILITIES, adminApi, allows, ApiError, AuthRequiredError, fetchSession, NetworkError, retractNanopub, signOut,
   type Account, type AdminStats, type AuditEvent, type Capabilities, type SignInMethod, type User,
 } from '@/shared/api';
+import { NetworkProblem, networkAdvice, networkTitle } from '@/app/components/NetworkProblem';
+import { normalizeOrcid } from '@/lib/applyPreNanopubSettingsToTurtle.js';
 import { Brand } from '@/shared/AppHeader';
 import { displayName } from '@/shared/auth';
 import { ThemeProvider, ThemeToggle, useTheme } from '@/shared/theme';
@@ -252,6 +254,12 @@ function AdminPage() {
           </Card>
         )}
 
+        {allows(capabilities, 'retract_any') && (
+          <Card title="Retract by link" subtitle="For a nanopublication no account holds; owners retract their own from Publications">
+            <RetractByLink />
+          </Card>
+        )}
+
         {seesActivity && stats && (
           <Card title="Recent audit events" subtitle="Latest 100">
             <AuditTable events={events} />
@@ -269,6 +277,94 @@ function AdminPage() {
       />
       <Toaster theme={theme} />
     </div>
+  );
+}
+
+/**
+ * An admin's retraction by a pasted reference (D-059). Only a nanopublication signed with this service's key can be
+ * retracted at all: a retraction counts only when the key that signed the original signs it too, so variables made
+ * in Nanodash, with their creator's own key, are retracted there.
+ */
+function RetractByLink() {
+  const [reference, setReference] = React.useState('');
+  const [creator, setCreator] = React.useState('');
+  const [sure, setSure] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const [result, setResult] = React.useState<{ retraction: string; retracted: string } | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const [networkError, setNetworkError] = React.useState<NetworkError | null>(null);
+
+  async function retract() {
+    setResult(null);
+    setError(null);
+    setNetworkError(null);
+    // The retraction names its creator for good: only a valid ORCID iD will do.
+    let orcid: string;
+    try {
+      orcid = normalizeOrcid(creator);
+    } catch (invalid) {
+      setError(invalid instanceof Error ? invalid.message : 'Enter a valid ORCID iD.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const answer = await retractNanopub(reference.trim(), orcid);
+      setResult({ retraction: answer.retraction_url, retracted: answer.retracted_nanopub_url });
+      setReference('');
+      setSure(false);
+    } catch (caught) {
+      if (caught instanceof AuthRequiredError) return toLogin();
+      if (caught instanceof NetworkError) setNetworkError(caught);
+      else setError(caught instanceof Error ? caught.message : 'The retraction failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form
+      className="flex max-w-[80ch] flex-col gap-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (sure) void retract();
+      }}
+    >
+      <p className="m-0 text-[13px] text-muted-foreground">
+        Paste a w3id.org/np/RA… link, a raw RA identifier or a Nanodash link. Only a nanopublication signed with this service’s key can be retracted here; one made in Nanodash is retracted there, by its creator.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="admin-retract-reference">Nanopublication</Label>
+          <Input id="admin-retract-reference" className="font-mono text-[13px]" placeholder="https://w3id.org/np/RA…" value={reference} onChange={(event) => setReference(event.target.value)} />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="admin-retract-orcid">Your ORCID iD, as the retraction’s creator</Label>
+          <Input id="admin-retract-orcid" className="font-mono text-[13px]" placeholder="0000-0000-0000-0000" value={creator} onChange={(event) => setCreator(event.target.value)} />
+        </div>
+      </div>
+      <label className="flex items-start gap-2.5 text-sm leading-5">
+        <input type="checkbox" className="mt-1" checked={sure} onChange={(event) => setSure(event.target.checked)} />
+        A retraction is public and cannot be undone. I want to retract this nanopublication.
+      </label>
+      {networkError && (
+        <NetworkProblem title={networkTitle(networkError.reason)} message={networkError.message}>
+          {networkAdvice(networkError, 'retraction')}
+        </NetworkProblem>
+      )}
+      {error && <Callout tone="danger" title="Retraction failed">{error}</Callout>}
+      {result && (
+        <Callout tone="success" title="Retracted">
+          Retracted <a href={result.retracted} target="_blank" rel="noopener noreferrer" className="font-mono break-all">{result.retracted}</a>
+          {' '}(a link to a replaced version retracts the variable’s current version). The retraction is published:{' '}
+          <a href={result.retraction} target="_blank" rel="noopener noreferrer" className="font-mono break-all">{result.retraction}</a>
+        </Callout>
+      )}
+      <div>
+        <Button type="submit" variant="destructive" size="sm" disabled={busy || !sure || !reference.trim() || !creator.trim()}>
+          {busy ? 'Retracting…' : 'Publish retraction'}
+        </Button>
+      </div>
+    </form>
   );
 }
 

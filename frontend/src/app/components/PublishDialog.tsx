@@ -9,12 +9,13 @@ import { Callout, Spinner } from '@/components/ui/feedback';
 import { applyCreatorOrcidToTurtle, readCreatorOrcidFromTurtle, validatePreNanopubTurtle } from '@/lib/applyPreNanopubSettingsToTurtle.js';
 import { clientInfo } from '@/lib/clientInfo';
 import { cn } from '@/lib/utils';
-import { ApiError, AuthRequiredError, publishNanopub, type PublishResult } from '@/shared/api';
+import { ApiError, AuthRequiredError, NetworkError, publishNanopub, type PublishResult } from '@/shared/api';
 import { useAuth } from '@/shared/auth';
 import { navigate } from '../router';
 import { usePublications } from '../state/publications';
 import { useWorkspace, variableTitle } from '../state/workspace';
 import { MarkBestDialog } from './MarkBestDialog';
+import { NetworkProblem, networkAdvice, networkTitle, shortNanopub } from './NetworkProblem';
 import { OrcidMark, OrcidPicker, useOrcidChoice } from './OrcidPicker';
 import { needsLink } from './workspace/panels';
 
@@ -30,6 +31,28 @@ interface Refusal {
  * recently marked as best in a signed-in account's record.
  */
 function explainRefusal(error: ApiError): { refusal: Refusal; record: 'outdated' | 'gone' | null } {
+  // A new version of a published variable replaces the one the network holds as current (D-059).
+  if (error.reason === 'newer_version') {
+    return {
+      refusal: { title: 'A newer version was published meanwhile', text: 'Open the variable again from Publications to see the latest version, then make your change there.' },
+      record: null,
+    };
+  }
+  if (error.reason === 'retracted') {
+    return {
+      refusal: { title: 'This variable was retracted', text: 'A retracted variable gets no new version. Start a new variable from it instead: open it as a copy from Publications.' },
+      record: null,
+    };
+  }
+  if (error.reason === 'forked') {
+    return { refusal: { title: 'The network holds two current versions', text: error.message }, record: null };
+  }
+  if (error.reason === 'another_key') {
+    return { refusal: { title: 'Signed with another key', text: error.message }, record: null };
+  }
+  if (error.reason === 'not_published') {
+    return { refusal: { title: 'There is no publication to replace', text: error.message }, record: null };
+  }
   if (error.status === 404) {
     return {
       refusal: { title: 'The record of this work was not found', text: 'Mark this version as best again; that starts a new record of it. Then publish.' },
@@ -72,14 +95,23 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   const [checkError, setCheckError] = React.useState<string | null>(null);
   const [agree, setAgree] = React.useState(false);
   const [publishError, setPublishError] = React.useState<string | null>(null);
+  const [networkError, setNetworkError] = React.useState<NetworkError | null>(null);
   const [result, setResult] = React.useState<PublishResult | null>(null);
+  // Captured when publishing starts: a new version or a first publication, for the result's words.
+  const [wasUpdate, setWasUpdate] = React.useState(false);
+  const update = workspace.update;
   const [busy, setBusy] = React.useState(false);
   const [applying, setApplying] = React.useState(false);
   const [refusal, setRefusal] = React.useState<Refusal | null>(null);
   const [marking, setMarking] = React.useState(false);
 
   const settings = workspace.preparationOptions
-    ? { conformsToUri: workspace.preparationOptions.conforms_to_uri, createdWithLabel: workspace.preparationOptions.created_with_label }
+    ? {
+      conformsToUri: workspace.preparationOptions.conforms_to_uri,
+      createdWithLabel: workspace.preparationOptions.created_with_label,
+      // A new version keeps its variable's IRI (D-059).
+      keepVariableUri: update?.variableUri ?? null,
+    }
     : null;
 
   // The creator iD a draft already carries is preselected when it is one of the saved iDs.
@@ -91,6 +123,7 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     setStep('check');
     setAgree(false);
     setPublishError(null);
+    setNetworkError(null);
     setResult(null);
     setRefusal(null);
     setMarking(false);
@@ -118,7 +151,7 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     return () => {
       stale = true;
     };
-  }, [open, step, workspace.turtle, settings?.conformsToUri, settings?.createdWithLabel]); // eslint-disable-line
+  }, [open, step, workspace.turtle, settings?.conformsToUri, settings?.createdWithLabel, settings?.keepVariableUri]); // eslint-disable-line
 
   const total = workspace.components.length;
   const unchecked = total - workspace.checkedCount;
@@ -132,8 +165,11 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   async function publish() {
     if (!settings || !orcid.uri) return;
     const creatorOrcid = orcid.uri;
+    const replaces = update?.head ?? null;
     setBusy(true);
     setPublishError(null);
+    setNetworkError(null);
+    setWasUpdate(Boolean(replaces));
     setStep('publishing');
     try {
       const before = workspace.turtle.trim();
@@ -145,19 +181,13 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
       const recordId = await workspace.preparePublication(ttl);
 
       const published = await auth.runProtected(
-        () => publishNanopub(ttl, prepared.creatorOrcidUri ?? creatorOrcid, { recordId, client: clientInfo() }),
+        () => publishNanopub(ttl, prepared.creatorOrcidUri ?? creatorOrcid, { recordId, client: clientInfo(), replaces }),
         'publish a nanopublication',
       );
       if (!published.nanopub_url) throw new Error('Backend did not return the nanopub URL.');
-      publications.remember({
-        variableIdentifier: published.variable_identifier || published.variable_uri || published.nanopub_url,
-        variableUri: published.variable_uri || '',
-        nanopubUrl: published.nanopub_url,
-        publishedTo: published.published_to || '',
-        savedAt: new Date().toISOString(),
-        label: variableTitle(workspace.variable),
-        creatorOrcid: prepared.creatorOrcidUri ?? undefined,
-      });
+      // The account's list is the service's: it shows the publication on every device (D-059).
+      if (recordId) workspace.publicationDone(published, recordId);
+      void publications.refresh();
       void orcid.remember(prepared.creatorOrcidUri ?? creatorOrcid);
       setResult(published);
       setStep('done');
@@ -165,6 +195,12 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
       console.error(error);
       if (error instanceof AuthRequiredError) {
         onOpenChange(false);
+        return;
+      }
+      if (error instanceof NetworkError) {
+        // The network's problem, not this service's: shown apart, and the work stays as it is.
+        setNetworkError(error);
+        setStep('confirm');
         return;
       }
       if (error instanceof ApiError && (error.status === 409 || error.status === 404)) {
@@ -195,7 +231,7 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
       <DialogContent className="max-w-[640px]">
         <DialogHeader>
-          <DialogTitle>{step === 'done' ? 'Published' : 'Publish as a nanopublication'}</DialogTitle>
+          <DialogTitle>{step === 'done' ? 'Published' : update ? 'Publish a new version' : 'Publish as a nanopublication'}</DialogTitle>
           <DialogDescription>
             {step === 'check' && 'Step 1 of 3 · Check the draft'}
             {step === 'creator' && 'Step 2 of 3 · Say who created it'}
@@ -225,10 +261,18 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
               {refusal && <Callout tone="danger" title={refusal.title}>{refusal.text}</Callout>}
               <div className="flex flex-col gap-1.5 rounded-[14px] border border-border bg-background p-4">
                 <div className="font-semibold">{variableTitle(workspace.variable)}</div>
-                <div className="text-xs text-muted-foreground">
-                  <span className="font-mono break-all">{workspace.variable?.getIri() ?? 'Blank node'}</span>
-                  {' · draft name, replaced by the permanent identifier on publishing'}
-                </div>
+                {update ? (
+                  <div className="text-xs text-muted-foreground">
+                    <span className="font-mono break-all">{update.variableUri ?? workspace.variable?.getIri()}</span>
+                    {' · kept: this publishes a new version that replaces '}
+                    <a href={update.head} target="_blank" rel="noopener noreferrer" className="font-mono">{shortNanopub(update.head)}</a>
+                  </div>
+                ) : (
+                  <div className="text-xs text-muted-foreground">
+                    <span className="font-mono break-all">{workspace.variable?.getIri() ?? 'Blank node'}</span>
+                    {' · draft name, replaced by the permanent identifier on publishing'}
+                  </div>
+                )}
               </div>
               <ul className="m-0 flex list-none flex-col gap-1 p-0">
                 {!auth.user ? (
@@ -340,9 +384,18 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
                 <SummaryRow term="Variable">{variableTitle(workspace.variable)}</SummaryRow>
                 {/* The IRI in the Turtle is a draft name: the backend gives the variable its IRI from the first
                     nanopublication's code and keeps it for this record's later publications (D-057). */}
-                <SummaryRow term="Identifier">
-                  <span className="break-normal font-normal">Given on publishing, from the nanopublication’s own code, and kept when you publish this record again</span>
-                </SummaryRow>
+                {update ? (
+                  <>
+                    <SummaryRow term="Identifier" mono>{update.variableUri ?? 'Kept from the version it replaces'}</SummaryRow>
+                    <SummaryRow term="Replaces" mono>
+                      <a href={update.head} target="_blank" rel="noopener noreferrer">{update.head}</a>
+                    </SummaryRow>
+                  </>
+                ) : (
+                  <SummaryRow term="Identifier">
+                    <span className="break-normal font-normal">Given on publishing, from the nanopublication’s own code, and kept when you publish this record again</span>
+                  </SummaryRow>
+                )}
                 <SummaryRow term="Creator" mono>
                   <span className="flex items-center gap-2">
                     <OrcidMark className="size-[18px] text-[9px]" />
@@ -355,6 +408,11 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
               <Callout tone="warning" title="Publishing is permanent and public">
                 Anyone can read the nanopublication, and nobody can edit or delete it. If something turns out wrong, you can publish a retraction, which also stays public.
               </Callout>
+              {networkError && (
+                <NetworkProblem title={networkTitle(networkError.reason)} message={networkError.message}>
+                  {networkAdvice(networkError, 'publication')}
+                </NetworkProblem>
+              )}
               {publishError && (
                 <Callout tone="danger" title="Publishing failed">
                   <span className="block break-words">{publishError}</span>
@@ -383,8 +441,13 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
                   <CheckIcon className="size-6" strokeWidth={2.6} />
                 </span>
                 <div>
-                  <div className="text-base font-semibold">Your variable is now a public nanopublication</div>
-                  <div className="text-[13px] text-muted-foreground">It is listed under Publications, where you can retract it.</div>
+                  <div className="text-base font-semibold">
+                    {wasUpdate ? 'The new version is a public nanopublication' : 'Your variable is now a public nanopublication'}
+                  </div>
+                  <div className="text-[13px] text-muted-foreground">
+                    {wasUpdate ? 'It replaces the version before, and the variable keeps its identifier. ' : ''}
+                    It is listed under Publications on every device you sign in on. The nanopublication network may take a minute to show it.
+                  </div>
                 </div>
               </div>
               <div className="flex flex-col overflow-hidden rounded-[14px] border border-border">

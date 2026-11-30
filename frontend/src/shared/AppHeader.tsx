@@ -167,8 +167,9 @@ function AccountButton({ auth }: { auth: HeaderAuth }) {
           <DialogHeader>
             <DialogTitle>Sign out and clear this browser?</DialogTitle>
             <DialogDescription>
-              This deletes what this browser keeps for you: the draft in the workspace, the remembered ORCID iD and the list of
-              publications. Published nanopublications stay public. Other open tabs of this site keep their work.
+              This deletes what this browser keeps for you: the draft in the workspace and the remembered ORCID iD. Your
+              publications stay with your account, and published nanopublications stay public. Other open tabs of this
+              site keep their work.
             </DialogDescription>
           </DialogHeader>
           <DialogBody />

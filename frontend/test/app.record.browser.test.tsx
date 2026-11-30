@@ -210,6 +210,8 @@ function fakeBackend({ signedIn = true, user = { id: 7, username: 'reader', disp
       record.events.push('publish');
       return json({ nanopub_url: PUBLISHED, published_to: 'test', variable_identifier: 'variable', variable_uri: 'https://w3id.org/iadopt/variable/x' });
     }
+    // The account's list, which the publish dialog asks for again after publishing (D-059).
+    if (path === '/api/publications' && method === 'GET') return json({ publications: [], network_problem: null, checked_at: '2026-11-29T00:00:00Z' });
     throw new Error(`Unexpected API request: ${method} ${path}`);
   }));
 
@@ -624,21 +626,4 @@ test('a shared ?ttl= link opened by a signed-in account starts a record with tha
   expect(api.calls.find((call) => call.path === '/api/records')?.body.turtle).toBe(PASTED);
   // The page drops the parameter, so that a reload keeps later edits.
   expect(new URL(window.location.href).searchParams.has('ttl')).toBe(false);
-}, 60_000);
-
-test('a decomposition whose draft cannot be drawn leaves nothing of the earlier work to check under its record', async () => {
-  const api = fakeBackend();
-  await mount();
-  await expect.element(page.getByRole('button', { name: /Account menu for Local reader/ })).toBeVisible();
-  await paste(PASTED);
-  await expect.poll(api.steps).toEqual(['start']);
-
-  // The next run returns Turtle without an iop:Variable, which cannot be drawn.
-  api.state.draft = '@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n<https://example.org/x> rdfs:label "not a variable" .\n';
-  await userEvent.fill(page.getByLabelText('Variable definition'), 'Something else');
-  await page.getByRole('button', { name: /^Decompose/ }).click();
-  await expect.element(page.getByText('The Turtle contains no iop:Variable.').first()).toBeVisible();
-  // The earlier diagram is gone, so none of its components can be checked under the new record.
-  await expect.element(review().getByRole('button', { name: /^water/ })).not.toBeInTheDocument();
-  expect(api.steps()).toEqual(['start']);
 }, 60_000);

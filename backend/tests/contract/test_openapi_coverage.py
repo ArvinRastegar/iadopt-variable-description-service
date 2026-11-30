@@ -50,6 +50,11 @@ EXPECTED_PATHS = {
     "/api/records",
     "/api/records/{record_id}",
     "/api/records/{record_id}/events",
+    # D-059: an account's published variables.
+    "/api/publications",
+    "/api/publications/resolve",
+    "/api/publications/{record_id}/latest",
+    "/api/publications/{record_id}/retract",
 }
 
 # Every functional route now declares a response_model → these schemas must exist.
@@ -85,6 +90,11 @@ EXPECTED_SCHEMAS = {
     "RecordStartedResponse",
     "RecordEventResponse",
     "RecordSummaryResponse",
+    "PublicationsResponse",
+    "ResolvePublicationRequest",
+    "ResolvedPublicationResponse",
+    "ContinuePublicationResponse",
+    "RetractOwnRequest",
 }
 
 

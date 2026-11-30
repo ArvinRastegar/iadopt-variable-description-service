@@ -35,7 +35,7 @@ from typing import Any, BinaryIO, Dict, Iterator, List, Optional, Set
 
 from rdflib import Graph
 
-from .records import parse_turtle
+from .records import ADOPTED_NOTE, parse_turtle
 
 RECORD_BASE = "https://w3id.org/iadopt/record/"
 """Where record IRIs live: ``<RECORD_BASE><record id>``, its versions and steps below it."""
@@ -404,6 +404,8 @@ def _record_node(conn: sqlite3.Connection, item: sqlite3.Row) -> Dict[str, Any]:
             "generated": generated,
             "used": used,
             "changes": changes_by_event.get(int(event["id"]), []),
+            # A best mark's note is its annotation's body; another step's note says how it came about (D-059).
+            "note": event["note"] if event["type"] != "mark_best" else None,
         }
         if event["type"] == "mark_best":
             best = version_iri(number)
@@ -482,6 +484,8 @@ def _write_summary(conn: sqlite3.Connection, out: io.TextIOBase) -> int:
                 (row["item_id"],),
             )
         ]
+        first = conn.execute("SELECT note FROM record_events WHERE item_id = ? AND seq = 1", (row["item_id"],)).fetchone()
+        attached = first is not None and first["note"] == ADOPTED_NOTE
         writer.writerow(
             (
                 row["public_id"],
@@ -490,7 +494,7 @@ def _write_summary(conn: sqlite3.Connection, out: io.TextIOBase) -> int:
                 row["username"],
                 row["email"],
                 row["definition"],
-                words(ORIGIN_WORDS, row["origin"]),
+                "attached after publication" if attached else words(ORIGIN_WORDS, row["origin"]),
                 f"{row['model']} ({row['provider']})" if row["model"] else "",
                 result,
                 row["calls"],
@@ -565,6 +569,8 @@ def _readme(exported_at: datetime, counts: Dict[str, int]) -> str:
             "A publication step in records.jsonld names the variable IRI it introduced: the first",
             "publication of a record gets one made from its nanopublication's code, and later ones keep",
             "it. The version it published may still show the draft IRI it was given before publishing.",
+            "started from says attached after publication for a variable this service published before",
+            "records existed and that was given to an account later; its first step's note says so too.",
             "",
             "records.jsonld is one JSON-LD document. Each record sits on its own line in @graph, in",
             "the order things happened: who made it, the definition, the model run with each call,",

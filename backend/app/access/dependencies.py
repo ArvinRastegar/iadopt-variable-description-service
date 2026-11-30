@@ -52,7 +52,13 @@ ROUTE_CAPABILITIES: Dict[Tuple[str, str], Optional[Capability]] = {
     ("GET", f"{API_PREFIX}/admin/stats"): Capability.VIEW_ACTIVITY,
     ("GET", f"{API_PREFIX}/admin/audit"): Capability.VIEW_ACTIVITY,
     ("POST", f"{API_PREFIX}/nanopub/publish"): Capability.PUBLISH,
-    ("POST", f"{API_PREFIX}/nanopub/retract"): Capability.RETRACT_OWN,
+    # D-059: a pasted reference may name anyone's publication, so it is an admin's; owners retract their own below.
+    ("POST", f"{API_PREFIX}/nanopub/retract"): Capability.RETRACT_ANY,
+    # D-059: an account's published variables; the list and the links are records, the network gives each status.
+    ("GET", f"{API_PREFIX}/publications"): Capability.SAVE_AND_REVIEW,
+    ("POST", f"{API_PREFIX}/publications/resolve"): Capability.SAVE_AND_REVIEW,
+    ("GET", f"{API_PREFIX}/publications/{{record_id}}/latest"): Capability.SAVE_AND_REVIEW,
+    ("POST", f"{API_PREFIX}/publications/{{record_id}}/retract"): Capability.RETRACT_OWN,
     ("GET", f"{API_PREFIX}/admin/records/export"): Capability.EXPORT_RESEARCH,
     ("GET", f"{API_PREFIX}/admin/users"): Capability.MANAGE_USERS,
     ("POST", f"{API_PREFIX}/admin/users"): Capability.MANAGE_USERS,

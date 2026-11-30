@@ -1,24 +1,65 @@
 import * as React from 'react';
 import { ClipboardPasteIcon, FileUpIcon } from 'lucide-react';
+import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Label, Textarea } from '@/components/ui/fields';
+import { resolvePublication, type ResolvedPublication } from '@/shared/api';
 import { useAuth } from '@/shared/auth';
 import { navigate } from '../router';
 import { useWorkspace } from '../state/workspace';
+import { OpenPublishedButton, OpenPublishedDialog, useOpenPublished } from './OpenPublished';
 
-/** Open a Turtle file or paste Turtle: both replace the workspace content and draw the diagram. */
+/** A published variable's IRI, made from its first nanopublication's artifact code (D-057). */
+const PUBLISHED_VARIABLE = /https:\/\/w3id\.org\/iadopt\/variable\/RA[A-Za-z0-9_-]{43}/;
+
+/**
+ * Open a Turtle file, paste Turtle or open a published variable from a link. Each replaces the workspace content
+ * and draws the diagram. Turtle that names one of the account's own published variables asks first whether to make
+ * a new version of it or a new variable from it, so a new version does not become a second variable by mistake.
+ */
 export function useOpenTurtle() {
+  const auth = useAuth();
   const workspace = useWorkspace();
+  const published = useOpenPublished();
   const fileInput = React.useRef<HTMLInputElement>(null);
   const [pasteOpen, setPasteOpen] = React.useState(false);
+  const [linkOpen, setLinkOpen] = React.useState(false);
+  const [ownVariable, setOwnVariable] = React.useState<{ found: ResolvedPublication; text: string } | null>(null);
 
-  const { openTurtle } = workspace;
+  const { contentMark, openTurtle } = workspace;
+  const loads = React.useRef(0);
   const load = React.useCallback(async (text: string) => {
+    const serial = ++loads.current;
+    const iri = auth.recorded ? PUBLISHED_VARIABLE.exec(text)?.[0] : undefined;
+    if (iri) {
+      const mark = contentMark();
+      const checking = toast.loading('Checking whether this is one of your published variables…');
+      let found: ResolvedPublication | null = null;
+      try {
+        found = await resolvePublication(iri);
+      } catch (error) {
+        // Not knowing whose it is only means the Turtle opens as it always did.
+        console.error(error);
+      } finally {
+        toast.dismiss(checking);
+      }
+      // Something else was opened meanwhile: that stays.
+      if (serial !== loads.current) return;
+      // The work changed while the network was asked: it stays too, and the person is told why nothing opened.
+      if (mark !== contentMark()) {
+        toast('The Turtle wasn’t opened', { description: 'Your work changed while this was checked, so it stays as it is. Open the Turtle again to replace it.' });
+        return;
+      }
+      if (found && found.relation === 'yours' && found.record_id && (found.status === 'current' || found.status === 'waiting')) {
+        setOwnVariable({ found, text });
+        return;
+      }
+    }
     navigate('workspace');
     await openTurtle(text);
-  }, [openTurtle]);
+  }, [auth.recorded, contentMark, openTurtle]);
 
   const element = (
     <>
@@ -36,6 +77,24 @@ export function useOpenTurtle() {
         }}
       />
       <PasteTurtleDialog open={pasteOpen} onOpenChange={setPasteOpen} onSubmit={async (text) => { setPasteOpen(false); await load(text); }} />
+      <OpenPublishedDialog open={linkOpen} onOpenChange={setLinkOpen} />
+      <OwnVariableDialog
+        found={ownVariable?.found ?? null}
+        onNewVersion={async () => {
+          const recordId = ownVariable?.found.record_id;
+          const text = ownVariable?.text;
+          setOwnVariable(null);
+          // The Turtle the person opened becomes the new version, not the version the network holds.
+          if (recordId) await published.edit(recordId, text);
+        }}
+        onNewVariable={async () => {
+          const text = ownVariable?.text ?? '';
+          setOwnVariable(null);
+          navigate('workspace');
+          await openTurtle(text);
+        }}
+        onCancel={() => setOwnVariable(null)}
+      />
     </>
   );
 
@@ -43,7 +102,43 @@ export function useOpenTurtle() {
     element,
     openFile: () => fileInput.current?.click(),
     openPaste: () => setPasteOpen(true),
+    openLink: async () => {
+      if (await auth.requireUser('open a published variable')) setLinkOpen(true);
+    },
   };
+}
+
+/** Turtle of one of the account's own published variables: a new version of it, or a new variable from it? */
+function OwnVariableDialog({
+  found,
+  onNewVersion,
+  onNewVariable,
+  onCancel,
+}: {
+  found: ResolvedPublication | null;
+  onNewVersion: () => void;
+  onNewVariable: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <Dialog open={found !== null} onOpenChange={(open) => !open && onCancel()}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>This is one of your published variables</DialogTitle>
+          <DialogDescription>
+            {found?.label ? `“${found.label}”` : 'This variable'} is published from your account. A new version starts from the Turtle you opened, keeps the identifier and replaces the current version; a new variable gets an identifier of its own.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogBody>
+          <p className="m-0 font-mono text-xs break-all text-muted-foreground">{found?.variable_uri}</p>
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onNewVariable}>Start a new variable</Button>
+          <Button onClick={onNewVersion}>Make a new version</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 function PasteTurtleDialog({
@@ -98,6 +193,7 @@ export function OpenTurtleButtons({ open }: { open: ReturnType<typeof useOpenTur
     <div className="flex flex-wrap gap-2">
       <Button variant="outline" size="sm" onClick={open.openFile}><FileUpIcon aria-hidden="true" />Open file</Button>
       <Button variant="outline" size="sm" onClick={open.openPaste}><ClipboardPasteIcon aria-hidden="true" />Paste Turtle</Button>
+      <OpenPublishedButton onClick={() => void open.openLink()} />
     </div>
   );
 }

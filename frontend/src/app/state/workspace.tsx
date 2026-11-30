@@ -13,7 +13,16 @@ import { DEFAULT_ORDER, layoutVariable, type Layout } from '@/lib/iadopt/layout'
 import { labelOf, listComponents, stableKey, type ComponentInfo } from '@/lib/iadopt/model';
 import { dropTabCopy, readTabCopy, registerWork, saveTabCopy } from '@/lib/leaving';
 import { readJson, WORKSPACE_DRAFT_KEY, writeJson, writeString } from '@/lib/storage';
-import { AuthRequiredError, fetchModelOptions, fetchPreparationOptions, streamDecomposition, type ModelOptions, type PreparationOptions } from '@/shared/api';
+import {
+  AuthRequiredError,
+  fetchModelOptions,
+  fetchPreparationOptions,
+  streamDecomposition,
+  type LatestPublication,
+  type ModelOptions,
+  type PreparationOptions,
+  type PublishResult,
+} from '@/shared/api';
 import { useAuth } from '@/shared/auth';
 import { markStatusOf, restoredRecord, sameTurtle, useRecorder, type MarkResult, type MarkStatus, type RecordState } from './recording';
 
@@ -39,6 +48,29 @@ export interface RenderError {
   source: string;
 }
 
+/**
+ * The published variable the workspace makes a new version of (D-059): publishing replaces `head`, the version the
+ * person opened, and keeps the variable's IRI.
+ */
+export interface UpdateTarget {
+  recordId: string;
+  head: string;
+  variableUri: string | null;
+  label: string | null;
+}
+
+function readUpdateTarget(value: unknown): UpdateTarget | null {
+  if (!value || typeof value !== 'object') return null;
+  const target = value as Partial<UpdateTarget>;
+  if (typeof target.recordId !== 'string' || typeof target.head !== 'string') return null;
+  return {
+    recordId: target.recordId,
+    head: target.head,
+    variableUri: typeof target.variableUri === 'string' ? target.variableUri : null,
+    label: typeof target.label === 'string' ? target.label : null,
+  };
+}
+
 interface Draft {
   definition: string;
   rawOutput: string;
@@ -50,6 +82,8 @@ interface Draft {
   savedAt: string;
   /** The record of this work, for the account it belongs to (D-037). */
   record?: RecordState | null;
+  /** The published variable this work is a new version of (D-059). */
+  update?: UpdateTarget | null;
 }
 
 interface WorkspaceValue {
@@ -117,6 +151,18 @@ interface WorkspaceValue {
   preparePublication: (turtle: string) => Promise<string | null>;
   /** The backend refused a publication: the best mark does not hold, or the record is gone. */
   publicationRefused: (reason: 'outdated' | 'gone') => void;
+
+  /** The published variable this work is a new version of, when it is one (D-059). */
+  update: UpdateTarget | null;
+  /**
+   * Carry on with one of the account's published variables: draw the version the network holds and continue its
+   * record, so publishing makes a new version that keeps the IRI and replaces the version opened.
+   */
+  continuePublished: (latest: LatestPublication) => Promise<boolean>;
+  /** A publication went out: further publications from this work are new versions of it. */
+  publicationDone: (result: PublishResult, recordId: string) => void;
+  /** A mark of the work shown now: it changes when other work is opened or the definition or Turtle is edited. */
+  contentMark: () => string;
 }
 
 const WorkspaceContext = React.createContext<WorkspaceValue | null>(null);
@@ -197,6 +243,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, []);
   const initialRecord = React.useMemo(() => (draft ? restoredRecord(draft.record, draft.turtle ?? '') : null), [draft]);
   const recorder = useRecorder(auth, initialRecord);
+  const [update, setUpdate] = React.useState<UpdateTarget | null>(() => (draft ? readUpdateTarget(draft.update) : null));
+  // Another account's record (a draft left in this browser) is not this person's, and a new version is only one of
+  // the record this work continues: everything that keeps a published IRI goes by this one value.
+  const record = recorder.record;
+  const ownRecord = record && auth.user?.id === record.ownerId ? record : null;
+  const activeUpdate = update && ownRecord && ownRecord.id === update.recordId ? update : null;
+  // Counts what replaced the workspace's work, so a slow lookup can tell that something else was opened meanwhile.
+  const generationRef = React.useRef(0);
   // The recorder's functions never change, so callbacks can depend on them.
   const {
     opened: recordOpened,
@@ -230,6 +284,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const decomposingRef = React.useRef(false);
   const turtleRef = React.useRef(turtle);
   turtleRef.current = turtle;
+  const definitionRef = React.useRef(definition);
+  definitionRef.current = definition;
   const checksRef = React.useRef(checks);
   checksRef.current = checks;
   /** The components of the drawn variable now, for the record. */
@@ -339,6 +395,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, [visualize]);
 
   const restoreDraft = React.useCallback((next: Draft) => {
+    generationRef.current += 1;
     setDefinition(next.definition ?? '');
     setRawOutput(next.rawOutput ?? '');
     setValidationErrors(next.validationErrors ?? null);
@@ -349,6 +406,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     setTurtle(next.turtle ?? '');
     urlRecordHandled.current = true;
     recordRestored(restoredRecord(next.record, next.turtle ?? ''));
+    setUpdate(readUpdateTarget(next.update));
     clearDiagram();
     if (next.turtle?.trim()) void visualize(next.turtle, { log: false });
   }, [clearDiagram, recordRestored, visualize]);
@@ -427,6 +485,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
    * For a signed-in account it starts a record, with the opened Turtle as version 0.
    */
   const openTurtle = React.useCallback(async (text: string) => {
+    generationRef.current += 1;
     setDefinition('');
     setRawOutput('');
     setValidationErrors(null);
@@ -435,12 +494,54 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     setChecks({});
     setDecomposeError(null);
     setTurtle(text);
+    setUpdate(null);
     clearDiagram();
     const drawn = await visualize(text);
     // Turtle that cannot be drawn is no variable description yet; its record starts once it is.
     recordOpened(drawn ? text : null, drawn ? currentStates() : null);
     return drawn;
   }, [clearDiagram, currentStates, recordOpened, visualize]);
+
+  const continuePublished = React.useCallback(async (latest: LatestPublication) => {
+    const accountId = auth.user?.id;
+    if (typeof accountId !== 'number') return false;
+    generationRef.current += 1;
+    setDefinition('');
+    setRawOutput('');
+    setValidationErrors(null);
+    setSchemaValid(null);
+    setRun(null);
+    setChecks({});
+    setDecomposeError(null);
+    setTurtle(latest.turtle);
+    clearDiagram();
+    // The record carries on from its latest version as this service stored it, with its best mark.
+    recordRestored({
+      id: latest.record_id,
+      ownerId: accountId,
+      version: latest.version,
+      turtle: latest.stored_turtle,
+      markedVersion: latest.marked_version,
+      markHolds: latest.mark_holds,
+    });
+    setUpdate({ recordId: latest.record_id, head: latest.head, variableUri: latest.variable_uri, label: latest.label });
+    const drawn = await visualize(latest.turtle);
+    // What is drawn becomes the record's next version: the network's version, which differs from the stored one in
+    // its IRI at most, or Turtle the person opened, which the recorder sends as an edit when it changes more.
+    if (drawn && !sameTurtle(latest.stored_turtle, latest.turtle)) {
+      void recordApplied({ type: 'metadata', beforeTurtle: latest.stored_turtle, before: null, afterTurtle: latest.turtle, after: currentStates() });
+    }
+    return drawn;
+  }, [auth.user?.id, clearDiagram, currentStates, recordApplied, recordRestored, visualize]);
+
+  const publicationDone = React.useCallback((result: PublishResult, recordId: string) => {
+    setUpdate((current) => ({
+      recordId,
+      head: result.nanopub_url,
+      variableUri: result.variable_uri || current?.variableUri || null,
+      label: current?.label ?? (variableRef.current ? labelOf(variableRef.current) || null : null),
+    }));
+  }, []);
 
   /* --------------------------------- edits -------------------------------- */
 
@@ -505,6 +606,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     const settings = {
       conformsToUri: preparationOptions.conforms_to_uri,
       createdWithLabel: preparationOptions.created_with_label,
+      // A new version keeps its variable's IRI (D-059).
+      keepVariableUri: activeUpdate?.variableUri ?? null,
     };
     const seen = clearings.current;
     try {
@@ -534,7 +637,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       });
       return false;
     }
-  }, [currentStates, logEvent, preparationError, preparationOptions, recordApplied, visualize]);
+  }, [activeUpdate?.variableUri, currentStates, logEvent, preparationError, preparationOptions, recordApplied, visualize]);
 
   const preparePublication = React.useCallback(async (next: string) => {
     const beforeTurtle = renderedRef.current;
@@ -598,7 +701,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setChecks({});
       setSelected(null);
       const ttl = result.ttl || '';
+      generationRef.current += 1;
       setTurtle(ttl);
+      setUpdate(null);
       // The backend started the run's record, with this draft as version 0. The previous diagram
       // goes, so that nothing of the earlier work is shown, checked or recorded under this record.
       recordAdopted(result.record_id ?? null, ttl);
@@ -667,13 +772,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   // A drawn diagram counts too: clearing the editor to paste new text keeps the workspace open.
   const hasContent = Boolean(definition.trim() || turtle.trim() || rawOutput.trim() || layout);
 
-  const record = recorder.record;
-  const ownRecord = record && auth.user?.id === record.ownerId ? record : null;
   const clearRef = React.useRef(() => {});
   React.useEffect(() => {
     const seen = clearings.current;
     const currentDraft = (): Draft => ({
-      definition, rawOutput, validationErrors, schemaValid, turtle, checks, run, savedAt: new Date().toISOString(), record,
+      definition, rawOutput, validationErrors, schemaValid, turtle, checks, run, savedAt: new Date().toISOString(), record, update,
     });
     const save = () => {
       if (!hasContent) {
@@ -701,9 +804,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener('pagehide', save);
       withdraw();
     };
-  }, [checks, definition, hasContent, rawOutput, record, run, schemaValid, turtle, validationErrors]);
+  }, [checks, definition, hasContent, rawOutput, record, run, schemaValid, turtle, update, validationErrors]);
 
   const reset = React.useCallback(() => {
+    generationRef.current += 1;
     setDefinition('');
     setRawOutput('');
     setValidationErrors(null);
@@ -712,6 +816,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     setRun(null);
     setTurtle('');
     setChecks({});
+    setUpdate(null);
     recordOpened(null, null);
     clearDiagram();
     writeString(WORKSPACE_DRAFT_KEY, null);
@@ -771,6 +876,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     markBest,
     preparePublication,
     publicationRefused,
+    update: activeUpdate,
+    contentMark: () => `${generationRef.current}\u0000${definitionRef.current}\u0000${turtleRef.current}`,
+    continuePublished,
+    publicationDone,
   };
 
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;

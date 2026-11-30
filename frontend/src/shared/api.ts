@@ -235,11 +235,30 @@ export class AuthRequiredError extends Error {
 /** Raised for any other unsuccessful response, carrying the backend's `detail` message. */
 export class ApiError extends Error {
   readonly status: number;
+  /** The word the backend gave for a refusal (`detail.reason` or `reason`), such as `newer_version`. */
+  readonly reason: string | null;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, reason: string | null = null) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.reason = reason;
+  }
+}
+
+/**
+ * The nanopublication network, not this service, could not do something (D-059): it did not answer, took too long,
+ * refused a nanopublication or does not know one. The backend marks these answers with
+ * `detail.source = "nanopub_network"`, so pages show them apart from the service's own errors.
+ */
+export class NetworkError extends ApiError {
+  /** `query` (which version is current) or `registry` (reading or publishing a nanopublication). */
+  readonly service: string;
+
+  constructor(message: string, status: number, service: string, reason: string | null) {
+    super(message, status, reason);
+    this.name = 'NetworkError';
+    this.service = service;
   }
 }
 
@@ -276,18 +295,36 @@ function apiFetch(path: string, init?: RequestInit): Promise<Response> {
 
 /** The error of an unsuccessful answer; after `csrf_failed` or a missing approval the page has read its session again. */
 async function errorOf(response: Response, data: unknown, fallback: string): Promise<ApiError> {
+  const detail = data && typeof data === 'object' ? (data as { detail?: unknown }).detail : undefined;
+  if (detail && typeof detail === 'object' && (detail as { source?: unknown }).source === 'nanopub_network') {
+    const problem = detail as { message?: unknown; service?: unknown; reason?: unknown };
+    return new NetworkError(
+      typeof problem.message === 'string' && problem.message ? problem.message : fallback,
+      response.status,
+      typeof problem.service === 'string' ? problem.service : '',
+      typeof problem.reason === 'string' ? problem.reason : null,
+    );
+  }
   const reason = response.status === 403 && data && typeof data === 'object' ? (data as { reason?: unknown }).reason : null;
   // An approval may have been withdrawn since the page last asked.
   const readAgain = reason === 'csrf_failed' ? readSessionAgain : reason === 'approval_required' ? readSessionIfPossible : null;
   await readAgain?.().catch((error: unknown) => console.error(error));
-  return new ApiError(reason === 'csrf_failed' ? OUTDATED_PAGE : detailOf(data, fallback), response.status);
+  const refusal = detail && typeof detail === 'object' ? (detail as { reason?: unknown }).reason : reason;
+  return new ApiError(
+    reason === 'csrf_failed' ? OUTDATED_PAGE : detailOf(data, fallback),
+    response.status,
+    typeof refusal === 'string' ? refusal : null,
+  );
 }
 
 function detailOf(data: unknown, fallback: string): string {
   if (data && typeof data === 'object' && 'detail' in data) {
     const detail = (data as { detail: unknown }).detail;
     if (typeof detail === 'string' && detail) return detail;
-    if (detail && typeof detail === 'object') return JSON.stringify(detail);
+    if (detail && typeof detail === 'object') {
+      const message = (detail as { message?: unknown }).message;
+      return typeof message === 'string' && message ? message : JSON.stringify(detail);
+    }
   }
   return fallback;
 }
@@ -596,7 +633,7 @@ export function postRecordEvent(recordId: string, body: RecordEventBody): Promis
 export function publishNanopub(
   ttl: string,
   creatorOrcidUri: string,
-  record: { recordId: string | null; client?: ClientInfo } = { recordId: null },
+  record: { recordId: string | null; client?: ClientInfo; replaces?: string | null } = { recordId: null },
 ): Promise<PublishResult> {
   return requestJson<PublishResult>(
     '/nanopub/publish',
@@ -606,6 +643,8 @@ export function publishNanopub(
         ttl,
         creator_orcid_id: creatorOrcidUri,
         ...(record.recordId ? { record_id: record.recordId } : {}),
+        // A new version of a published variable names the version it replaces (D-059).
+        ...(record.replaces ? { replaces: record.replaces } : {}),
         ...(record.client ? { client: record.client } : {}),
       }),
     },
@@ -613,11 +652,124 @@ export function publishNanopub(
   );
 }
 
+/** Retract a nanopublication by a pasted reference: an admin's tool (D-059). */
 export function retractNanopub(nanopubUri: string, creatorOrcidUri: string): Promise<RetractResult> {
   return requestJson<RetractResult>(
     '/nanopub/retract',
     { method: 'POST', body: JSON.stringify({ nanopub_uri: nanopubUri, creator_orcid_id: creatorOrcidUri }) },
     'Nanopub retract failed.',
+  );
+}
+
+/* ------------------------------ Publications ------------------------------ */
+
+/**
+ * What the nanopub network says about a published variable (D-059): `current`; `waiting` (published moments ago,
+ * not shown by the network yet); `missing` (published a while ago, still not shown); `retracting` (retracted
+ * moments ago, the network does not show the retraction yet); `retracted`; `forked` (two current versions);
+ * `unknown` (the network could not be asked).
+ */
+export type NetworkStatusName = 'current' | 'waiting' | 'missing' | 'retracting' | 'retracted' | 'forked' | 'unknown';
+
+export interface NetworkStatus {
+  status: NetworkStatusName;
+  /** The current version, when there is exactly one. */
+  head: string | null;
+  heads: string[];
+  /** The current version is not one this service published. */
+  updated_elsewhere: boolean;
+}
+
+export interface PublicationVersion {
+  nanopub_uri: string;
+  published_at: string;
+  orcid: string | null;
+  version: number;
+}
+
+/** One of the account's published variables: this service's record of it, and the network's status. */
+export interface PublishedVariable {
+  record_id: string;
+  label: string | null;
+  variable_uri: string | null;
+  /** Oldest first. */
+  publications: PublicationVersion[];
+  network: NetworkStatus;
+}
+
+export interface NetworkProblemInfo {
+  service: string;
+  reason: string;
+  message: string;
+}
+
+export interface PublicationsAnswer {
+  /** Most recently published first. */
+  publications: PublishedVariable[];
+  /** Set when the network could not be asked; every status is then `unknown`. */
+  network_problem: NetworkProblemInfo | null;
+  checked_at: string;
+}
+
+/** The signed-in account's published variables, on any device. */
+export function fetchPublications(): Promise<PublicationsAnswer> {
+  return requestJson<PublicationsAnswer>('/publications', {}, 'Could not load your publications.');
+}
+
+/** Whose a linked variable is here: `yours` can get a new version; the others open as a copy. */
+export type PublicationRelation = 'yours' | 'another_account' | 'unowned' | 'another_key';
+
+export interface ResolvedPublication {
+  nanopub_uri: string;
+  status: 'current' | 'waiting' | 'retracted' | 'forked';
+  head: string | null;
+  relation: PublicationRelation;
+  record_id: string | null;
+  variable_uri: string | null;
+  label: string | null;
+  /** The current version's description, for a copy. */
+  turtle: string;
+}
+
+/** Say what a link to a nanopublication, a variable or a Nanodash page names. */
+export function resolvePublication(reference: string): Promise<ResolvedPublication> {
+  return requestJson<ResolvedPublication>(
+    '/publications/resolve',
+    { method: 'POST', body: JSON.stringify({ reference }) },
+    'Could not open the link.',
+  );
+}
+
+/** What the workspace needs to make a new version of one of the account's published variables. */
+export interface LatestPublication {
+  record_id: string;
+  version: number;
+  stored_turtle: string;
+  /** The current version as the network holds it. */
+  turtle: string;
+  /** The nanopublication a new version replaces. */
+  head: string;
+  status: 'current' | 'waiting';
+  variable_uri: string | null;
+  label: string | null;
+  marked_version: number | null;
+  mark_holds: boolean;
+}
+
+export function fetchLatestPublication(recordId: string): Promise<LatestPublication> {
+  return requestJson<LatestPublication>(
+    `/publications/${encodeURIComponent(recordId)}/latest`,
+    {},
+    'Could not open the published variable.',
+  );
+}
+
+/** Retract one of the account's own published variables: its current version. */
+export function retractOwnPublication(recordId: string, creatorOrcidUri: string): Promise<RetractResult> {
+  return requestJson<RetractResult>(
+    `/publications/${encodeURIComponent(recordId)}/retract`,
+    { method: 'POST', body: JSON.stringify({ creator_orcid_id: creatorOrcidUri }) },
+    'Retracting failed.',
   );
 }
 
