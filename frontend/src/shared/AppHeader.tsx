@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { BookOpenIcon, CheckIcon, EraserIcon, LogOutIcon, MenuIcon, ShieldCheckIcon } from 'lucide-react';
 import logoUrl from '../../logo.svg';
+import logoDarkUrl from '../../logo-dark.svg';
 import { Button } from '@/components/ui/button';
 import { Pill, toastError } from '@/components/ui/feedback';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -18,7 +19,9 @@ export interface NavItem {
 export function Brand({ href = './index.html#/', compact = false }: { href?: string; compact?: boolean }) {
   return (
     <a href={href} className="flex shrink-0 items-center gap-3 text-foreground no-underline" aria-label="I-ADOPT Variable Description Service, start page">
-      <img src={logoUrl} alt="I-ADOPT" className="block h-[30px] w-auto" />
+      {/* Each theme has its own logo: the light-band one glows on a dark page. */}
+      <img src={logoUrl} alt="I-ADOPT" className="block h-[30px] w-auto dark:hidden" />
+      <img src={logoDarkUrl} alt="I-ADOPT" className="hidden h-[30px] w-auto dark:block" />
       {!compact && <span className="hidden text-[13px] font-medium whitespace-nowrap text-text-2 sm:inline">Variable Description Service</span>}
     </a>
   );
