@@ -198,6 +198,16 @@ class ResolvePublicationRequest(BaseModel):
     reference: str = Field(..., min_length=1, max_length=2000, description="A link to a nanopublication or variable")
 
 
+class CatalogueLookupRequest(BaseModel):
+    """Input for ``POST /api/catalogue/lookup``: a definition to look for in the I-ADOPT catalogue.
+
+    Attributes:
+        definition: The definition as the person typed it; it must hold more than spaces.
+    """
+
+    definition: str = Field(..., min_length=1, description="Variable definition in plain text")
+
+
 class RetractOwnRequest(BaseModel):
     """Input for ``POST /api/publications/{record_id}/retract``.
 

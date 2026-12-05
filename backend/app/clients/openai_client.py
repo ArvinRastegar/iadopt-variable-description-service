@@ -61,6 +61,37 @@ def openrouter_chat_headers() -> Dict[str, str]:
     }
 
 
+def build_finder_openrouter_payload(
+    model: str, prompt: str, *, temperature: float, top_p: float, max_tokens: int
+) -> Dict[str, Any]:
+    """Build the body of the matrix finder's request on the OpenRouter fallback (``pipeline``).
+
+    PSNC's finder body (``clients.psnc_client.build_finder_psnc_payload``) with reasoning switched off the way
+    OpenRouter switches it off (``reasoning.effort = none``), because ``chat_template_kwargs`` is a PSNC (vLLM)
+    switch.
+
+    Args:
+        model: OpenRouter model name, the fallback's.
+        prompt: The finder prompt.
+        temperature: Its sampling temperature.
+        top_p: Its nucleus sampling cutoff.
+        max_tokens: Its output ceiling.
+
+    Returns:
+        The request payload dict, with exactly the keys ``model``, ``messages``, ``stream``, ``temperature``,
+        ``top_p``, ``max_tokens`` and ``reasoning``.
+    """
+    return {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "stream": False,
+        "temperature": temperature,
+        "top_p": top_p,
+        "max_tokens": max_tokens,
+        "reasoning": {"effort": "none"},
+    }
+
+
 def build_openrouter_entity_link_payload(model: str, system_prompt: str, user_message: str) -> Dict[str, Any]:
     """Build the OpenRouter request body of the entity-linking question.
 

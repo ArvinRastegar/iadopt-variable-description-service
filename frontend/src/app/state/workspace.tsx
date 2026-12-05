@@ -17,7 +17,9 @@ import {
   AuthRequiredError,
   fetchModelOptions,
   fetchPreparationOptions,
+  lookupCatalogue,
   streamDecomposition,
+  type CatalogueLookup,
   type LatestPublication,
   type ModelOptions,
   type PreparationOptions,
@@ -70,6 +72,16 @@ function readUpdateTarget(value: unknown): UpdateTarget | null {
     label: typeof target.label === 'string' ? target.label : null,
   };
 }
+
+/**
+ * Whether the definition's variable is already in the I-ADOPT catalogue (issue 7): checked alongside every
+ * decomposition, or when the person asks. `definition` is the text that was checked.
+ */
+export type CatalogueCheck =
+  | { status: 'idle' }
+  | { status: 'checking'; definition: string }
+  | { status: 'done'; definition: string; result: CatalogueLookup }
+  | { status: 'failed'; definition: string; message: string };
 
 interface Draft {
   definition: string;
@@ -129,6 +141,10 @@ interface WorkspaceValue {
   /** The page was opened with a shared ?ttl= link. */
   openedFromUrl: boolean;
   decompose: () => Promise<void>;
+  /** The latest catalogue check of the definition. */
+  catalogue: CatalogueCheck;
+  /** Check the definition as it is now against the I-ADOPT catalogue. */
+  checkCatalogue: () => void;
   visualize: (turtle: string, options?: { log?: boolean }) => Promise<boolean>;
   /** "Update diagram": draw the visible Turtle and record it as an applied change. */
   applyTurtle: () => Promise<boolean>;
@@ -652,6 +668,32 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     return current?.id ?? null;
   }, [currentStates, recordApplied, flushRecord, setRenderedTurtle]);
 
+  /* -------------------------------- catalogue ------------------------------- */
+
+  const [catalogue, setCatalogue] = React.useState<CatalogueCheck>({ status: 'idle' });
+  // Only the latest check may show its answer; clearing the browser ends what an earlier one may still show.
+  const catalogueChecks = React.useRef(0);
+  // A side request: a 401 here changes nothing about the session, the decomposition beside it asks for a sign-in.
+  const lookUp = React.useCallback(async (text: string) => {
+    const check = ++catalogueChecks.current;
+    const current = () => check === catalogueChecks.current;
+    setCatalogue({ status: 'checking', definition: text });
+    try {
+      const result = await lookupCatalogue(text);
+      if (current()) setCatalogue({ status: 'done', definition: text, result });
+    } catch (error) {
+      if (!current()) return;
+      const message = error instanceof AuthRequiredError
+        ? 'Sign in to check the catalogue.'
+        : error instanceof Error && error.message ? error.message : 'Could not check the catalogue.';
+      setCatalogue({ status: 'failed', definition: text, message });
+    }
+  }, []);
+  const checkCatalogue = React.useCallback(() => {
+    const text = definition.trim();
+    if (text) void lookUp(text);
+  }, [definition, lookUp]);
+
   /* ------------------------------ decomposition ---------------------------- */
 
   const decompose = React.useCallback(async () => {
@@ -672,6 +714,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     setDecomposing(true);
     setDecomposeError(null);
     setDecomposeStartedAt(Date.now());
+    // Side by side with the decomposition, which never waits for it.
+    void lookUp(text);
     // Clearing the browser ends what this run may still show.
     const started = clearings.current;
     const cleared = () => started !== clearings.current;
@@ -697,7 +741,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setRawOutput((current) => result.raw_llm_output || current);
       setValidationErrors(result.validation_errors ?? []);
       setSchemaValid(Boolean(result.schema_valid));
-      setRun({ ...settings, finishedAt: new Date().toISOString() });
+      // The model that answered, which is the fallback's when PSNC could not; else the one asked for.
+      setRun({
+        provider: result.model_provider || settings.provider,
+        model: result.model_name || settings.model,
+        finishedAt: new Date().toISOString(),
+      });
       setChecks({});
       setSelected(null);
       const ttl = result.ttl || '';
@@ -720,7 +769,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setDecomposing(false);
       setDecomposeStartedAt(null);
     }
-  }, [clearDiagram, definition, modelOptions, recordAdopted, requireUser, runProtected, runSettings, visualize]);
+  }, [clearDiagram, definition, lookUp, modelOptions, recordAdopted, requireUser, runProtected, runSettings, visualize]);
 
   /* --------------------------------- review -------------------------------- */
 
@@ -817,6 +866,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     setTurtle('');
     setChecks({});
     setUpdate(null);
+    catalogueChecks.current += 1;
+    setCatalogue({ status: 'idle' });
     recordOpened(null, null);
     clearDiagram();
     writeString(WORKSPACE_DRAFT_KEY, null);
@@ -864,6 +915,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     hasContent,
     openedFromUrl: urlTurtle !== null,
     decompose,
+    catalogue,
+    checkCatalogue,
     visualize,
     applyTurtle,
     openTurtle,

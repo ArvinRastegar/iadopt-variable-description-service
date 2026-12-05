@@ -36,6 +36,7 @@ from ..clients.http import get_http_session
 from ..clients.openai_client import openrouter_chat_completions_url, openrouter_chat_headers
 from ..clients.psnc_client import psnc_chat_completions_url, psnc_chat_headers
 from ..core.config import OPENROUTER_MODEL_PROVIDER, PSNC_MODEL_PROVIDER
+from . import provider_health
 from .call_log import CallLog, start_call
 from .entity_choice import (
     MODEL,
@@ -152,13 +153,20 @@ def ask_for_choice(
     """
     name, url, headers = _endpoint(linker)
     payload = build_request(term, definition, shown, provider=linker.provider, model=linker.model)
+    # A request to PSNC connects within the breaker's limit, as every request to PSNC does (provider_health).
+    on_psnc = linker.provider == PSNC_MODEL_PROVIDER
+    timeout = provider_health.timeout(CHAT_TIMEOUT_S) if on_psnc else CHAT_TIMEOUT_S
     answered = False
     for attempt in range(1, MAX_ATTEMPTS + 1):
         response: Optional[requests.Response] = None
         problem = ""
+        if on_psnc:
+            # A paused PSNC raises PsncPaused, so nothing is sent. Linking keeps its own retries (D-032) and does not
+            # report to the breaker: the decomposition's requests decide whether PSNC is paused.
+            provider_health.PSNC.before_request()
         pending = start_call(linker.calls, "linking", linker.provider, linker.model, key=term)
         try:
-            response = get_http_session().post(url, headers=headers, json=payload, timeout=CHAT_TIMEOUT_S)
+            response = get_http_session().post(url, headers=headers, json=payload, timeout=timeout)
         except requests.RequestException as exc:
             problem = type(exc).__name__
             pending.finish("error", error=problem)

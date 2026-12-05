@@ -18,6 +18,10 @@ questions. Each definition is decomposed with its own corpus variable left out o
 and of the finder's examples, so that no prompt shows the answer being scored. It writes no record and no audit entry; those are written by the HTTP routes. The
 app prints diagnostics to standard output from its worker threads, so the protocol lines go to
 a copy of the original standard output and everything else goes to standard error.
+
+The gate measures the provider it names: no run goes to the OpenRouter fallback, and PSNC's circuit breaker never
+pauses PSNC in this process (``services.provider_health``), so that requests that could not reach PSNC are retried
+as they were before the breaker and the gate's results stay comparable with earlier runs.
 """
 
 from __future__ import annotations
@@ -88,9 +92,9 @@ def decompose_one(item: Dict[str, str]) -> Dict[str, Any]:
     raw = None
     error = None
     try:
-        raw = run_pipeline(item["definition"], calls=calls, leave_out=frozenset({item["variable_id"]})).get(
-            "raw_llm_output"
-        )
+        raw = run_pipeline(
+            item["definition"], calls=calls, leave_out=frozenset({item["variable_id"]}), fallback=False
+        ).get("raw_llm_output")
     except Exception as exc:  # one failed definition must not stop the run; the gate counts it
         error = f"{type(exc).__name__}: {exc}"[:MAX_ERROR_CHARS]
     if error is None and not raw:
@@ -172,6 +176,9 @@ def main(argument: str, out: Optional[TextIO] = None) -> None:
     out = out if out is not None else protocol_stream()
     out.write(json.dumps(run_description()) + "\n")
     if argument != "describe":
+        from app.services import provider_health
+
+        provider_health.PSNC.failures_to_pause = sys.maxsize  # see the module docstring
         items: List[Dict[str, str]] = json.load(sys.stdin)
         with ThreadPoolExecutor(max_workers=max(1, int(argument))) as pool:
             for record in pool.map(decompose_one, items):

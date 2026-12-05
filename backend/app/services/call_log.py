@@ -177,6 +177,21 @@ class PendingCall:
         )
 
 
+@dataclass(frozen=True)
+class Served:
+    """The route a run's answer is asked from (``pipeline.Route``): the requested one, or the fallback.
+
+    Attributes:
+        provider: ``psnc`` or ``openrouter``.
+        model: The model's name on that provider.
+        measured: Whether the run takes the best pipeline there.
+    """
+
+    provider: str
+    model: str
+    measured: bool
+
+
 class CallLog:
     """The model calls of one run, in the order they finished."""
 
@@ -186,6 +201,17 @@ class CallLog:
         self._counts: Dict[Tuple[str, Optional[Hashable]], int] = {}
         self._lock = threading.Lock()
         self._choices: Dict[str, Any] = {}
+        self._served: Optional[Served] = None
+
+    def serve(self, provider: str, model: str, *, measured: bool) -> None:
+        """Note the route the run's answer is asked from now; the last one noted is the run's (its record's)."""
+        with self._lock:
+            self._served = Served(provider, model, measured)
+
+    def served(self) -> Optional[Served]:
+        """The route the run's answer was asked from last, or ``None`` when the run never got that far."""
+        with self._lock:
+            return self._served
 
     def _add(self, key: Optional[Hashable], call: ModelCall) -> None:
         """Number a finished call within its purpose and key, and keep it."""

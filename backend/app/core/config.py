@@ -60,6 +60,8 @@ DEFAULT_PSNC_MODEL_NAMES = [
     "Qwen3.5-397B-A17B",
     "Qwen3-VL-235B-A22B-Instruct-FP8",
 ]
+# PSNC's measured model as OpenRouter sells it: a run on PSNC that fails is run again on it (``pipeline``).
+DEFAULT_FALLBACK_MODEL_NAME = "qwen/qwen3.8-27b"
 
 _DEFAULT_PUBINFO_TEMPLATE_URIS = [
     "https://w3id.org/np/RAA2MfqdBCzmz9yVWjKLXNbyfBNcwsMmOqcNUxkk1maIM",
@@ -156,6 +158,16 @@ class Settings(BaseSettings):
     psnc_model_names_raw: str = Field(default="", validation_alias="PSNC_MODEL_NAMES")
     enabled_model_providers_raw: Optional[str] = Field(default=None, validation_alias="ENABLED_MODEL_PROVIDERS")
     default_model_provider_raw: str = Field(default="", validation_alias="DEFAULT_MODEL_PROVIDER")
+    # The OpenRouter model a run of the measured configuration on PSNC_MODEL_NAME falls back to when PSNC fails or
+    # cannot be reached (the other PSNC models have no fallback); empty switches the fallback off. It needs
+    # OPENROUTER_API_KEY, not OpenRouter among ENABLED_MODEL_PROVIDERS.
+    fallback_model_name: str = Field(default=DEFAULT_FALLBACK_MODEL_NAME, validation_alias="FALLBACK_MODEL_NAME")
+
+    # --- Alerts --------------------------------------------------------------- #
+    # A Mattermost incoming webhook (Slack's takes the same body) that the team's chat is told through: PSNC that
+    # can't be reached or answers again, runs that go to the fallback or fail on it (services.alerts). A secret:
+    # whoever has it can post to the channel. Empty switches alerts off.
+    alert_webhook_url: Optional[str] = Field(default=None, validation_alias="ALERT_WEBHOOK_URL")
 
     # --- PSNC client -------------------------------------------------------- #
     psnc_api_key: Optional[str] = Field(default=None, validation_alias="PSNC_API_KEY")

@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
-import { AlertTriangleIcon, ArrowLeftIcon, CircleCheckIcon, DownloadIcon, LogOutIcon, PlusIcon, RefreshCwIcon } from 'lucide-react';
+import { AlertTriangleIcon, ArrowLeftIcon, CircleCheckIcon, DownloadIcon, LogOutIcon, PlusIcon, RefreshCwIcon, SendIcon } from 'lucide-react';
 
 import '@/styles/globals.css';
 import { Button } from '@/components/ui/button';
@@ -12,7 +12,8 @@ import { navigation } from '@/lib/leaving';
 import { cn } from '@/lib/utils';
 import {
   ADMIN_PAGE_CAPABILITIES, adminApi, allows, ApiError, AuthRequiredError, fetchSession, NetworkError, retractNanopub, signOut,
-  type Account, type AdminStats, type AuditEvent, type Capabilities, type SignInMethod, type User,
+  type Account, type AdminStats, type AuditEvent, type Capabilities, type ModelCheckResult, type ModelCheckStatus, type SignInMethod,
+  type User,
 } from '@/shared/api';
 import { NetworkProblem, networkAdvice, networkTitle } from '@/app/components/NetworkProblem';
 import { normalizeOrcid } from '@/lib/applyPreNanopubSettingsToTurtle.js';
@@ -23,8 +24,8 @@ import { AccountsTable, formatTime, waitingAccounts } from './accounts';
 import { NewPasswordFields } from './NewPasswordFields';
 
 /*
- * Admin dashboard over the admin API: statistics, readiness, accounts, the records export and the
- * audit log. Each part shows when the capabilities of the session allow it.
+ * Admin dashboard over the admin API: statistics, readiness, the owner's model check, accounts, the records export
+ * and the audit log. Each part shows when the capabilities of the session allow it.
  */
 
 const CHECK_LABELS: Record<string, string> = {
@@ -221,6 +222,8 @@ function AdminPage() {
           </>
         )}
 
+        {allows(capabilities, 'manage_admins') && <ModelServices />}
+
         {managesAccounts && accounts && (
           <Card
             title="Users"
@@ -366,6 +369,169 @@ function RetractByLink() {
       </div>
     </form>
   );
+}
+
+const PROVIDER_LABELS: Record<string, string> = { psnc: 'PSNC', openrouter: 'OpenRouter' };
+const MEASUREMENT_LABELS: Record<string, string> = {
+  connection: 'Connection',
+  chat: 'Chat model',
+  embedding: 'Embedding model',
+  fallback: 'Fallback model',
+};
+const CHECK_STATUS: Record<ModelCheckStatus, { tone: 'success' | 'warning' | 'danger'; text: string }> = {
+  pass: { tone: 'success', text: 'Passing' },
+  warn: { tone: 'warning', text: 'Slow' },
+  fail: { tone: 'danger', text: 'Failing' },
+};
+
+/** `psnc:chat` as "PSNC · Chat model". */
+function checkLabel(key: string): string {
+  const [provider, measurement = ''] = key.split(':');
+  return `${PROVIDER_LABELS[provider] ?? provider} · ${MEASUREMENT_LABELS[measurement] ?? measurement}`;
+}
+
+/**
+ * The owner's live model check. Readiness says only that the keys are set; this connects to each provider in use and
+ * asks each model one small question, so a blocked network path, a refused key or a slow model shows here. Each run
+ * costs a few tokens and is audited. Below it, whether alerts go to the team's chat, with a test alert to send.
+ */
+function ModelServices() {
+  const [result, setResult] = React.useState<ModelCheckResult | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+
+  async function check() {
+    setBusy(true);
+    setError(null);
+    try {
+      setResult(await adminApi.checkModels());
+    } catch (caught) {
+      if (caught instanceof AuthRequiredError) return toLogin();
+      setError(caught instanceof Error ? caught.message : 'The model check failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card
+      title="Model services"
+      subtitle="A live request to each provider in use; each run costs a few tokens"
+      action={
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => void check()}>
+          <RefreshCwIcon aria-hidden="true" className={cn(busy && 'animate-spin')} />{busy ? 'Checking…' : 'Check now'}
+        </Button>
+      }
+    >
+      <div className="flex flex-col gap-2">
+        <div role="status" aria-live="polite">
+          {error && <Callout tone="danger" title="Check failed">{error}</Callout>}
+          {result && (
+            <p className="m-0 flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
+              <Pill tone={CHECK_STATUS[result.status].tone}>{CHECK_STATUS[result.status].text}</Pill>
+              Checked {formatTime(result.time)}
+            </p>
+          )}
+        </div>
+        {!result && !error && (
+          <p className="m-0 max-w-[80ch] text-[13px] text-muted-foreground">
+            Readiness only says that the keys are set. This check connects to each provider in use and asks each model
+            one small question.
+          </p>
+        )}
+        {result && (
+          <ul className="m-0 flex list-none flex-col p-0">
+            {Object.entries(result.checks).flatMap(([key, entries]) => entries.map((entry, index) => (
+              <li key={`${key}-${index}`} className="flex items-start gap-2.5 py-2">
+                <CheckIcon status={entry.status} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                    <span className="text-[13px] font-medium">{checkLabel(key)}</span>
+                    <span className="text-xs text-muted-foreground tabular-nums">{formatLatency(entry.observedValue)}</span>
+                  </div>
+                  <div className="font-mono text-[11px] break-all text-muted-foreground">{entry.componentId}</div>
+                  {entry.output && <p className="m-0 mt-1 max-w-[80ch] text-[13px]">{entry.output}</p>}
+                </div>
+              </li>
+            )))}
+          </ul>
+        )}
+        <Alerts />
+      </div>
+    </Card>
+  );
+}
+
+type AlertsView = 'loading' | 'on' | 'off' | 'unknown';
+
+/**
+ * Whether alerts go to the team's chat (`ALERT_WEBHOOK_URL`, never shown), and a test alert the owner sends to see
+ * that they arrive. The backend tells the chat when PSNC can't be reached or answers again, and when runs go to the
+ * fallback or fail on it.
+ */
+function Alerts() {
+  const [view, setView] = React.useState<AlertsView>('loading');
+  const [busy, setBusy] = React.useState(false);
+  const [outcome, setOutcome] = React.useState<{ sent: boolean; text: string } | null>(null);
+
+  React.useEffect(() => {
+    let mounted = true;
+    adminApi.alerts()
+      .then((state) => { if (mounted) setView(state.configured ? 'on' : 'off'); })
+      .catch((caught) => {
+        if (caught instanceof AuthRequiredError) return toLogin();
+        if (mounted) setView('unknown');
+      });
+    return () => { mounted = false; };
+  }, []);
+
+  async function sendTest() {
+    setBusy(true);
+    setOutcome(null);
+    try {
+      const answer = await adminApi.testAlert();
+      setOutcome(answer.sent
+        ? { sent: true, text: 'Look for it in the channel.' }
+        : { sent: false, text: answer.detail ?? 'The webhook did not take it.' });
+    } catch (caught) {
+      if (caught instanceof AuthRequiredError) return toLogin();
+      setOutcome({ sent: false, text: caught instanceof Error ? caught.message : 'The test alert failed.' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-2 border-t border-border pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <p className="m-0 max-w-[80ch] text-[13px] text-muted-foreground">
+          {view === 'loading' && 'Checking alerts…'}
+          {view === 'on' && 'Alerts go to the team’s chat.'}
+          {view === 'off' && 'Alerts are off: ALERT_WEBHOOK_URL is not set.'}
+          {view === 'unknown' && 'Could not tell whether alerts are on.'}
+        </p>
+        {view === 'on' && (
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => void sendTest()}>
+            <SendIcon aria-hidden="true" />{busy ? 'Sending…' : 'Send test alert'}
+          </Button>
+        )}
+      </div>
+      <div role="status" aria-live="polite">
+        {outcome?.sent && (
+          <p className="m-0 flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
+            <Pill tone="success">Test alert sent</Pill>{outcome.text}
+          </p>
+        )}
+        {outcome && !outcome.sent && <Callout tone="danger" title="Test alert not sent">{outcome.text}</Callout>}
+      </div>
+    </div>
+  );
+}
+
+function CheckIcon({ status }: { status: ModelCheckStatus }) {
+  if (status === 'pass') return <CircleCheckIcon className="mt-0.5 size-4 shrink-0 text-primary" aria-label="Passing" />;
+  const tone = status === 'warn' ? 'text-warning-foreground' : 'text-destructive-soft-foreground';
+  return <AlertTriangleIcon className={cn('mt-0.5 size-4 shrink-0', tone)} aria-label={CHECK_STATUS[status].text} />;
 }
 
 /** The text of a button in the header; a phone shows only the icon. */

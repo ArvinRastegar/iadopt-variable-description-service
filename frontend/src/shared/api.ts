@@ -144,6 +144,9 @@ export interface DecomposeResult {
   ttl: string;
   /** The record this run started, whose version 0 is `ttl`; null when nothing is recorded. */
   record_id?: string | null;
+  /** The provider and model that answered: OpenRouter's fallback model when PSNC could not. */
+  model_provider?: string | null;
+  model_name?: string | null;
 }
 
 /* ------------------------------ Records (D-037) ---------------------------- */
@@ -603,6 +606,44 @@ export async function streamDecomposition(
   return finalPayload;
 }
 
+/* -------------------------------- Catalogue ------------------------------- */
+
+/** A variable of the I-ADOPT catalogue (issue 7). */
+export interface CatalogueEntry {
+  nanopub_uri: string;
+  variable_uri: string;
+  label: string | null;
+  /** Its `skos:definition`, else its `rdfs:comment`. */
+  text: string;
+  text_field: string;
+}
+
+export interface CatalogueNeighbour extends CatalogueEntry {
+  /** The cosine of the two texts' embeddings: it orders the list, it never says two variables are the same. */
+  similarity: number;
+}
+
+export interface CatalogueLookup {
+  /** The variables whose text is the definition, case, spaces and punctuation aside: only these already exist. */
+  exact: CatalogueEntry[];
+  /** With no such variable, the three most similar, the most similar first, for the person to judge. */
+  nearest: CatalogueNeighbour[];
+  /** Why `nearest` is empty although the catalogue holds variables (PSNC gave no vectors). */
+  nearest_problem: { source: string; reason: string; message: string } | null;
+  catalogue: { variables: number; listed_at: string; unread: number; query: string };
+  /** The network could not list the catalogue, so an earlier list was used. */
+  catalogue_problem: NetworkProblemInfo | null;
+}
+
+/** Whether a definition's variable is already in the I-ADOPT catalogue, or which come nearest. */
+export function lookupCatalogue(definition: string): Promise<CatalogueLookup> {
+  return requestJson<CatalogueLookup>(
+    '/catalogue/lookup',
+    { method: 'POST', body: JSON.stringify({ definition }) },
+    'Could not check the catalogue.',
+  );
+}
+
 /* --------------------------------- Records -------------------------------- */
 
 /** Start a record from Turtle the person opened or pasted; it becomes version 0. */
@@ -807,6 +848,42 @@ export interface AuditEvent {
   error: string | null;
 }
 
+export type ModelCheckStatus = 'pass' | 'warn' | 'fail';
+
+/** One measurement of the owner's model check: a check object of the IETF health-check draft. */
+export interface ModelCheckEntry {
+  /** A host and port, or a model's name. */
+  componentId: string;
+  /** `network`, `chat model` or `embedding model`. */
+  componentType: string;
+  status: ModelCheckStatus;
+  /** How long it took, in `observedUnit` (milliseconds). */
+  observedValue: number;
+  observedUnit: string;
+  time: string;
+  /** What happened and what it most likely means; absent when it passed. */
+  output?: string;
+}
+
+/** The owner's model check, in the shape of the IETF health-check draft (`application/health+json`). */
+export interface ModelCheckResult {
+  status: ModelCheckStatus;
+  time: string;
+  /** Keyed `<provider>:<measurement>`, such as `psnc:chat`. */
+  checks: Record<string, ModelCheckEntry[]>;
+}
+
+/** Whether alerts go to the team's chat (`ALERT_WEBHOOK_URL` is set); the webhook's URL is never sent. */
+export interface AlertsState {
+  configured: boolean;
+}
+
+/** The owner's test alert: whether the webhook took it, and otherwise what went wrong. */
+export interface AlertTestResult {
+  sent: boolean;
+  detail?: string;
+}
+
 export interface AdminStats {
   auth_enabled: boolean;
   total_users: number;
@@ -826,6 +903,12 @@ export const adminApi = {
   stats: () => requestJson<AdminStats>('/admin/stats'),
   users: () => requestJson<{ users: Account[] }>('/admin/users'),
   audit: (limit = 100) => requestJson<{ events: AuditEvent[] }>(`/admin/audit?limit=${limit}`),
+  /** Ask each model service in use for real; the owner only, and each run costs a few tokens. */
+  checkModels: () => requestJson<ModelCheckResult>('/admin/model-check', { method: 'POST' }, 'The model check failed.'),
+  /** Whether alerts go to the team's chat; the owner only. */
+  alerts: () => requestJson<AlertsState>('/admin/alerts'),
+  /** Post a test alert to the team's chat now; the owner only. */
+  testAlert: () => requestJson<AlertTestResult>('/admin/alerts/test', { method: 'POST' }, 'The test alert failed.'),
   /** A new local account, always an ordinary user. */
   createUser: (body: { username: string; password: string; display_name: string; email: string }) =>
     requestJson<{ user: Account }>('/admin/users', { method: 'POST', body: JSON.stringify(body) }),

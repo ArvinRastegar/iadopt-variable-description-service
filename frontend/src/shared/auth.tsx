@@ -36,6 +36,8 @@ interface AuthContextValue {
   recorded: boolean;
   /** Why a signed-in account's work is not recorded, or null when nothing refuses it. */
   recordRefusal: string | null;
+  /** Why a signed-in account may not decompose (or check the catalogue), or null when nothing refuses it. */
+  decomposeRefusal: string | null;
   /** Why a signed-in account may not publish, or null when nothing refuses it. */
   publishRefusal: string | null;
   /** Why a signed-in account may not retract its own publications, or null when nothing refuses it (D-059). */
@@ -243,6 +245,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     authEnabled,
     recorded,
     recordRefusal,
+    decomposeRefusal: account ? refusalMessage(capabilities, 'decompose') : null,
     publishRefusal: account ? refusalMessage(capabilities, 'publish') : null,
     retractRefusal: account ? refusalMessage(capabilities, 'retract_own') : null,
     waitingForApproval,

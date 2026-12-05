@@ -103,6 +103,9 @@ EXPECTED_ROUTES: Dict[Tuple[str, str], Optional[Capability]] = {
     ("GET", "/api/records/{record_id}"): C.SAVE_AND_REVIEW,
     ("GET", "/api/admin/stats"): C.VIEW_ACTIVITY,
     ("GET", "/api/admin/audit"): C.VIEW_ACTIVITY,
+    ("POST", "/api/admin/model-check"): C.MANAGE_ADMINS,
+    ("GET", "/api/admin/alerts"): C.MANAGE_ADMINS,
+    ("POST", "/api/admin/alerts/test"): C.MANAGE_ADMINS,
     ("POST", "/api/nanopub/publish"): C.PUBLISH,
     # D-059: a pasted reference is an admin's; an account retracts its own variables by record.
     ("POST", "/api/nanopub/retract"): C.RETRACT_ANY,
@@ -110,6 +113,8 @@ EXPECTED_ROUTES: Dict[Tuple[str, str], Optional[Capability]] = {
     ("POST", "/api/publications/resolve"): C.SAVE_AND_REVIEW,
     ("GET", "/api/publications/{record_id}/latest"): C.SAVE_AND_REVIEW,
     ("POST", "/api/publications/{record_id}/retract"): C.RETRACT_OWN,
+    # Issue 7: the catalogue lookup asks PSNC, as a decomposition does.
+    ("POST", "/api/catalogue/lookup"): C.DECOMPOSE,
     ("GET", "/api/admin/records/export"): C.EXPORT_RESEARCH,
     ("GET", "/api/admin/users"): C.MANAGE_USERS,
     ("POST", "/api/admin/users"): C.MANAGE_USERS,

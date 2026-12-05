@@ -15,9 +15,9 @@ storage format in ``AuthStore._payload_to_text``.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 # --------------------------------------------------------------------------- #
 # Decomposition
@@ -37,6 +37,9 @@ class DecomposeResponse(BaseModel):
         ttl: The generated I-ADOPT Turtle serialization.
         record_id: The decomposition record this run started, whose version 0 is ``ttl``;
             ``None`` when nothing is recorded (D-036).
+        model_provider: The provider whose model answered: the requested one, or ``openrouter`` when a run on
+            PSNC went to the fallback.
+        model_name: The model that answered.
     """
 
     raw_llm_output: str
@@ -46,6 +49,8 @@ class DecomposeResponse(BaseModel):
     enriched_json: Dict[str, Any]
     ttl: str
     record_id: Optional[str] = None
+    model_provider: Optional[str] = None
+    model_name: Optional[str] = None
 
 
 class ProviderConfig(BaseModel):
@@ -397,6 +402,87 @@ class ResolvedPublicationResponse(BaseModel):
     turtle: str
 
 
+class CatalogueEntry(BaseModel):
+    """A variable of the I-ADOPT catalogue.
+
+    Attributes:
+        nanopub_uri: Its current nanopublication.
+        variable_uri: The variable's IRI.
+        label: The variable's label.
+        text: Its ``skos:definition``, else its ``rdfs:comment``.
+        text_field: ``skos:definition`` or ``rdfs:comment``.
+    """
+
+    nanopub_uri: str
+    variable_uri: str
+    label: Optional[str] = None
+    text: str
+    text_field: str
+
+
+class CatalogueNeighbour(CatalogueEntry):
+    """A catalogue variable near a definition.
+
+    Attributes:
+        similarity: The cosine of the two texts' embeddings, rounded to 9 places. It orders the list; it never says
+            that two variables are the same.
+    """
+
+    similarity: float
+
+
+class CatalogueInfo(BaseModel):
+    """The catalogue a lookup compared with.
+
+    Attributes:
+        variables: How many variables were compared.
+        listed_at: When the nanopub network listed them (ISO-8601 UTC).
+        unread: Listed, but not read from the network or without a text, so not compared.
+        query: The version of the catalogue's query that listed them.
+    """
+
+    variables: int
+    listed_at: str
+    unread: int
+    query: str
+
+
+class LookupProblem(BaseModel):
+    """Why a lookup lists no similar variables.
+
+    Attributes:
+        source: ``psnc``.
+        reason: ``not_configured``, ``timeout``, ``unreachable``, ``refused`` or ``bad_answer``.
+        message: Sentences for the person.
+    """
+
+    source: str
+    reason: str
+    message: str
+
+
+class CatalogueLookupResponse(BaseModel):
+    """Body of ``POST /api/catalogue/lookup``: whether a definition's variable is already in the I-ADOPT catalogue.
+
+    Attributes:
+        exact: The variables whose text is the definition, case, spaces and punctuation aside but not the signs that
+            carry a value. Only these already exist.
+        nearest: When there is no such variable, the three most similar, the most similar first, for the person to
+            judge; empty when they could not be listed.
+        nearest_problem: Why ``nearest`` is empty although the catalogue holds variables.
+        catalogue: What was compared.
+        catalogue_problem: Set when the list compared with is the one from before the network failed to list the
+            catalogue (or gave an empty or much shorter list), or when it misses variables the network listed but did
+            not give.
+    """
+
+    exact: List[CatalogueEntry]
+    nearest: List[CatalogueNeighbour]
+    nearest_problem: Optional[LookupProblem] = None
+    catalogue: CatalogueInfo
+    catalogue_problem: Optional[NetworkProblemInfo] = None
+
+
 class ContinuePublicationResponse(BaseModel):
     """Body of ``GET /api/publications/{record_id}/latest``: what the workspace needs to make a new version.
 
@@ -652,3 +738,65 @@ class AdminStatsResponse(BaseModel):
     model_usage_30d: Dict[str, int]
     recent_events: List[AuditEvent]
     readiness: ReadinessSummary
+
+
+class ModelCheckEntry(BaseModel):
+    """One measurement of the owner's model check: a check object of the IETF health-check draft.
+
+    The JSON names are the draft's (``componentId``, ``observedValue`` and so on); Python reads them in snake case.
+
+    Attributes:
+        component_id: What was measured: a host and port, or a model's name.
+        component_type: ``network``, ``chat model`` or ``embedding model``.
+        status: ``pass``, ``warn`` or ``fail``.
+        observed_value: How long it took.
+        observed_unit: Always ``ms``.
+        time: When it was sent, UTC ISO 8601.
+        output: Unless it passed, what happened and what it most likely means.
+    """
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    component_id: str = Field(alias="componentId")
+    component_type: str = Field(alias="componentType")
+    status: Literal["pass", "warn", "fail"]
+    observed_value: int = Field(alias="observedValue")
+    observed_unit: str = Field(alias="observedUnit")
+    time: str
+    output: Optional[str] = None
+
+
+class ModelCheckResponse(BaseModel):
+    """Body of ``POST /api/admin/model-check``, in the shape of the IETF health-check draft.
+
+    Attributes:
+        status: ``fail`` when a measurement failed, else ``warn`` when one was slow, else ``pass``.
+        time: When the check began, UTC ISO 8601.
+        checks: Per ``<provider>:<measurement>`` key, such as ``psnc:chat``, a list holding its check object.
+    """
+
+    status: Literal["pass", "warn", "fail"]
+    time: str
+    checks: Dict[str, List[ModelCheckEntry]]
+
+
+class AlertsResponse(BaseModel):
+    """Body of ``GET /api/admin/alerts``: whether alerts go to the team's chat, never the webhook's URL.
+
+    Attributes:
+        configured: Whether ``ALERT_WEBHOOK_URL`` is set.
+    """
+
+    configured: bool
+
+
+class AlertTestResponse(BaseModel):
+    """Body of ``POST /api/admin/alerts/test``.
+
+    Attributes:
+        sent: Whether the webhook took the test alert.
+        detail: Unless it did, what went wrong; it never holds the webhook's URL.
+    """
+
+    sent: bool
+    detail: Optional[str] = None

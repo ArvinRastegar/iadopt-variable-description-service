@@ -30,7 +30,11 @@ from ..clients.psnc_client import (
 )
 from ..core.config import OPENROUTER_MODEL_PROVIDER, PSNC_MODEL_PROVIDER, settings
 from ..core.provider_keys import without_keys
+from . import provider_health
 from .call_log import CallLog, PendingCall, mark_unusable, short_reason, start_call
+
+ANSWER_TIMEOUT_S = 120
+"""Seconds to wait for PSNC's answer once connected; connecting has ``provider_health.CONNECT_TIMEOUT_S``."""
 
 _JSON_FENCE_RE = re.compile(r"```(?:json)?", re.MULTILINE)
 _JSON_BLOCK_RE = re.compile(r"\{.*\}", re.DOTALL)
@@ -111,12 +115,47 @@ def build_chat_completion_request_kwargs(
     return request_kwargs
 
 
+def build_measured_openrouter_kwargs(
+    model: str, prompt: str, temperature: float, *, stream: bool = False
+) -> Dict[str, Any]:
+    """Build kwargs for a fill request of the best pipeline on the OpenRouter fallback (``pipeline``).
+
+    PSNC's measured body (D-003) as OpenRouter takes it: the same message, temperature, ``top_p`` and ``max_tokens``,
+    with reasoning switched off as ``reasoning.effort = none``, because ``chat_template_kwargs`` is a PSNC (vLLM)
+    switch. It connects within ``provider_health.CONNECT_TIMEOUT_S`` and waits :data:`ANSWER_TIMEOUT_S` for the
+    answer, as PSNC's requests do.
+
+    Args:
+        model: OpenRouter model name, the fallback's.
+        prompt: The fill prompt.
+        temperature: Sampling temperature.
+        stream: Whether to request streaming; a streamed request also asks for the token counts in its last chunk.
+
+    Returns:
+        The kwargs dict for ``client.chat.completions.create``.
+    """
+    request_kwargs: Dict[str, Any] = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": temperature,
+        "top_p": settings.top_p,
+        "max_tokens": settings.max_tokens,
+        "extra_body": {"reasoning": {"effort": "none"}},
+        "timeout": httpx.Timeout(ANSWER_TIMEOUT_S, connect=provider_health.CONNECT_TIMEOUT_S),
+    }
+    if stream:
+        request_kwargs["stream"] = True
+        request_kwargs["stream_options"] = {"include_usage": True}
+    return request_kwargs
+
+
 def call_model(
     model: str,
     prompt: str,
     temperature: float,
     disable_thinking: bool = True,
     *,
+    measured: bool = False,
     calls: Optional[CallLog] = None,
     purpose: str = "decomposition",
 ) -> str:
@@ -127,6 +166,8 @@ def call_model(
         prompt: User prompt.
         temperature: Sampling temperature.
         disable_thinking: Forwarded to the request builder.
+        measured: When true, send the best pipeline's fill body (:func:`build_measured_openrouter_kwargs`): the
+            OpenRouter fallback's tries.
         calls: The run's call log; each attempt is recorded there with this purpose.
         purpose: What the call is for, as the call log names it.
 
@@ -142,11 +183,15 @@ def call_model(
         pending = start_call(calls, purpose, OPENROUTER_MODEL_PROVIDER, model)
         try:
             resp = client.chat.completions.create(
-                **build_chat_completion_request_kwargs(
-                    model,
-                    prompt,
-                    temperature,
-                    disable_thinking=disable_thinking,
+                **(
+                    build_measured_openrouter_kwargs(model, prompt, temperature)
+                    if measured
+                    else build_chat_completion_request_kwargs(
+                        model,
+                        prompt,
+                        temperature,
+                        disable_thinking=disable_thinking,
+                    )
                 )
             )
             usage = getattr(resp, "usage", None)
@@ -220,17 +265,19 @@ def send_psnc_fill(
     """
     try:
         headers = psnc_chat_headers()
-    except RuntimeError as e:
+        provider_health.PSNC.before_request()
+    except RuntimeError as e:  # no usable key, or PSNC paused: nothing is sent
         return FillAnswer(None, None, e, None)
     pending = start() if start is not None else start_call(calls, "decomposition", PSNC_MODEL_PROVIDER, model)
     if pending is None:
         return FillAnswer(None, None, None, None)
     try:
-        response = get_http_session().post(
+        response = provider_health.post(
+            get_http_session(),
             psnc_chat_completions_url(),
             headers=headers,
             json=_psnc_payload(model, prompt, temperature, disable_thinking=True, stream=False, measured=True),
-            timeout=120,
+            timeout=provider_health.timeout(ANSWER_TIMEOUT_S),
         )
         response.raise_for_status()
         data = response.json()
@@ -240,6 +287,51 @@ def send_psnc_fill(
     pending.answered()
     usage = data.get("usage") if isinstance(data, dict) else None
     return FillAnswer(_extract_chat_completion_text(data), usage, None, pending)
+
+
+def send_openrouter_fill(
+    model: str,
+    prompt: str,
+    temperature: float,
+    *,
+    calls: Optional[CallLog],
+    start: Optional[Callable[[], Optional[PendingCall]]] = None,
+) -> FillAnswer:
+    """Send the fill prompt once to OpenRouter, the fallback's :func:`send_psnc_fill`; its call is finished by the caller.
+
+    The body is :func:`build_measured_openrouter_kwargs`'s. The OpenRouter client retries a lost connection, HTTP
+    408, 409, 429 and 5xx itself, twice; nothing here does.
+
+    Args:
+        model: OpenRouter model name, the fallback's.
+        prompt: The fill prompt.
+        temperature: Sampling temperature.
+        calls: The run's call log; the call is started here and finished once the answers are compared.
+        start: Starts the call in place of :func:`start_call` (the stream's background answers); when it gives
+            ``None`` the stream has ended and nothing is sent.
+
+    Returns:
+        The answer, or why none came. A key that cannot be sent gives no call, nor does a ``start`` that gives
+        ``None``: nothing was sent.
+
+    Side effects:
+        One OpenRouter request, and the client's own retries.
+    """
+    try:
+        client = get_openai_client()
+    except RuntimeError as e:  # no usable key: nothing is sent
+        return FillAnswer(None, None, e, None)
+    pending = start() if start is not None else start_call(calls, "decomposition", OPENROUTER_MODEL_PROVIDER, model)
+    if pending is None:
+        return FillAnswer(None, None, None, None)
+    try:
+        response = client.chat.completions.create(**build_measured_openrouter_kwargs(model, prompt, temperature))
+        text = response.choices[0].message.content or ""
+    except Exception as e:  # the vote decides; no answer counts as unusable there
+        pending.answered()
+        return FillAnswer(None, None, e, pending)
+    pending.answered()
+    return FillAnswer(text, getattr(response, "usage", None), None, pending)
 
 
 def chat_completion_text(data: Any) -> str:
@@ -314,6 +406,10 @@ def call_psnc_model(
 ) -> str:
     """Call the PSNC model with up to 3 attempts; return raw text or "".
 
+    While PSNC is paused (``provider_health``) no attempt is sent and nothing is recorded:
+    ``provider_health.PsncPaused`` comes through, also when an earlier attempt paused it, so that the run stops
+    asking PSNC and can say why.
+
     Args:
         model: PSNC model name.
         prompt: User prompt.
@@ -333,9 +429,11 @@ def call_psnc_model(
     headers = psnc_chat_headers()
 
     for attempt in range(1, 4):
+        provider_health.PSNC.before_request()  # paused: nothing is sent, so there is no call to record
         pending = start_call(calls, purpose, PSNC_MODEL_PROVIDER, model)
         try:
-            response = get_http_session().post(
+            response = provider_health.post(
+                get_http_session(),
                 url,
                 headers=headers,
                 json=_psnc_payload(
@@ -346,7 +444,7 @@ def call_psnc_model(
                     stream=False,
                     measured=measured,
                 ),
-                timeout=120,
+                timeout=provider_health.timeout(ANSWER_TIMEOUT_S),
             )
             response.raise_for_status()
             data = response.json()
@@ -609,9 +707,11 @@ def stream_psnc_model(
     Returns:
         An iterator of ``(reasoning_delta, content_delta)`` tuples per SSE event. The request
         is sent when the iterator is first advanced; a ``PSNC_API_KEY`` that is missing or that
-        cannot be sent fails here, before anything is sent (:func:`psnc_chat_headers` raises).
+        cannot be sent fails here, before anything is sent (:func:`psnc_chat_headers` raises), and
+        so does a paused PSNC (``provider_health.PsncPaused``).
     """
     headers = psnc_chat_headers()
+    provider_health.PSNC.before_request()
     payload = _psnc_payload(
         model,
         prompt,
@@ -639,12 +739,13 @@ def _psnc_stream_events(
     Side effects:
         Opens a streaming HTTP POST to PSNC.
     """
-    response = get_http_session().post(
+    response = provider_health.post(
+        get_http_session(),
         psnc_chat_completions_url(),
         headers=headers,
         json=payload,
         stream=True,
-        timeout=120,
+        timeout=provider_health.timeout(ANSWER_TIMEOUT_S),
     )
     response.raise_for_status()
 
@@ -689,7 +790,8 @@ def call_llm_loose(
         definition: Original definition (written into the parsed result).
         temperature: Sampling temperature.
         disable_thinking: Forwarded to the provider call.
-        measured: When true, send the measured PSNC request body.
+        measured: When true, send the best pipeline's body: PSNC's measured body, or its OpenRouter form on the
+            fallback.
         calls: The run's call log; every attempt is recorded as a decomposition call.
 
     Returns:
@@ -707,7 +809,9 @@ def call_llm_loose(
                 model, prompt, temperature, disable_thinking=disable_thinking, measured=measured, calls=calls
             )
             if model_provider == PSNC_MODEL_PROVIDER
-            else call_model(model, prompt, temperature, disable_thinking=disable_thinking, calls=calls)
+            else call_model(
+                model, prompt, temperature, disable_thinking=disable_thinking, measured=measured, calls=calls
+            )
         )
         last_raw = raw
 

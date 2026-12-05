@@ -20,6 +20,7 @@ import io
 import json
 import math
 import pathlib
+import re
 import sys
 import threading
 import time
@@ -41,7 +42,7 @@ from test_records import CLIENT, RecordTestCase
 from app import pipeline
 from app.clients import http as http_client
 from app.core.config import settings
-from app.services import answer_vote, example_retrieval, llm, matrix_finder, measured_prompt
+from app.services import answer_vote, example_retrieval, llm, matrix_finder, measured_prompt, provider_health
 from app.services.call_log import CallLog, start_call
 from app.services.prompts import build_prompt, list_prompt_versions, load_examples
 
@@ -72,7 +73,8 @@ RETRIEVED_PROMPTS, FIXED_PROMPTS = "108e2e7210426983", "78fcde54455ecd22"
 FINDER_PROMPTS, FILL_PROMPTS = "2c4a50e46b18415f", "1ea4710d404120f7"
 SETUP = "measured-best-pipeline"
 PAYLOAD_KEYS = {"model", "messages", "stream", "temperature", "top_p", "max_tokens", "chat_template_kwargs"}
-RESULT_KEYS = {"raw_llm_output", "parsed_json", "schema_valid", "validation_errors", "enriched_json", "ttl"}
+RESULT_KEYS = {"raw_llm_output", "parsed_json", "schema_valid", "validation_errors", "enriched_json", "ttl",
+               "model_provider", "model_name"}
 REBUILD_POOL = "Rebuild it with backend/tools/build_example_pool.py."
 REBUILD_FINDER = "Rebuild it with backend/tools/build_finder_data.py."
 NOT_KEPT = "not kept: the most typical of the answers was kept instead."
@@ -621,7 +623,7 @@ def test_the_examples_and_the_finder_come_first_then_three_answers_side_by_side(
     assert asked.body == {"model": EMBEDDING_MODEL, "input": [DEFINITION]}
     assert (asked.timeout, asked.headers.get("Authorization")) == (5, f"Bearer {KEY}")
     finder = session.of("finder")[0]
-    assert set(finder.body) == PAYLOAD_KEYS and finder.timeout == 20
+    assert set(finder.body) == PAYLOAD_KEYS and finder.timeout == (5, 20)  # connect within 5 s (provider_health)
     assert {key: finder.body[key] for key in ("model", "stream", "temperature", "top_p", "max_tokens",
                                              "chat_template_kwargs")} == {
         "model": MODEL, "stream": False, "temperature": 0.0, "top_p": 1.0, "max_tokens": 700,
@@ -629,10 +631,11 @@ def test_the_examples_and_the_finder_come_first_then_three_answers_side_by_side(
     assert finder.body["messages"] == [{"role": "user", "content": matrix_finder.finder_prompt(DEFINITION)}]
     prompt = render(DEFINITION + statement_of(41), nearest_last(query))
     for fill in session.of("fill"):
-        assert set(fill.body) == PAYLOAD_KEYS and fill.timeout == 120 and fill.body["stream"] is False
+        assert set(fill.body) == PAYLOAD_KEYS and fill.timeout == (5, 120) and fill.body["stream"] is False
         assert fill.body["messages"] == [{"role": "user", "content": prompt}]
         assert (fill.body["temperature"], fill.body["max_tokens"]) == (0.5, 16000)
     assert set(result) == RESULT_KEYS and result["raw_llm_output"] == ANSWER
+    assert (result["model_provider"], result["model_name"]) == ("psnc", MODEL)  # the model that answered
     assert result["parsed_json"]["hasMatrix"] == "lake water"
     assert by_fields(log.calls(), "purpose", "attempt", "model", "status", "error", "input_tokens") == [
         ("examples", 1, EMBEDDING_MODEL, "ok", None, 11),
@@ -797,6 +800,8 @@ def test_without_a_psnc_key_nothing_is_sent_and_the_failures_are_named(psnc, mon
 
 
 def test_no_failure_text_holds_the_key(psnc, monkeypatch):
+    # The fills are sent: two connection errors would pause PSNC (test_provider_health.py).
+    monkeypatch.setattr(provider_health.PSNC, "failures_to_pause", sys.maxsize)
     leaked = requests.ConnectionError(f"Connection broken; headers {{'Authorization': 'Bearer {KEY}'}}")
     psnc(embedding=[leaked], finder=[leaked], fill=[chat(ANSWER)] * 3, label=[labelled()])
     _, log = run()
@@ -808,6 +813,41 @@ def test_no_failure_text_holds_the_key(psnc, monkeypatch):
         pipeline.run_pipeline(DEFINITION, model_provider="psnc", calls=log)
     assert all("a\nb" not in (c.error or "") for c in log.calls())
     assert log.calls()[0].error.startswith("embedding request not sent: PSNC_API_KEY holds a character")
+
+
+def test_an_unreachable_psnc_ends_the_run_after_two_requests(psnc):
+    """Two requests that cannot connect pause PSNC (provider_health): no fill, retry or label is sent after them."""
+    session = psnc(embedding=[requests.ConnectionError("refused")], finder=[requests.ConnectionError("refused")])
+    log = CallLog()
+    with pytest.raises(RuntimeError):
+        pipeline.run_pipeline(DEFINITION, model_provider="psnc", calls=log)
+    assert session.kinds() == ["embedding", "finder"]
+    assert by_fields(log.calls(), "purpose", "status", "error") == [
+        ("examples", "error", NO_CONNECTION), ("matrix", "error", FINDER_NO_CONNECTION)]
+    assert provider_health.PSNC.paused()
+
+
+def test_an_unreachable_psnc_ends_the_stream_after_two_requests(psnc):
+    session = psnc(embedding=[requests.ConnectionError("refused")], finder=[requests.ConnectionError("refused")])
+    events, log = stream()
+    assert session.kinds() == ["embedding", "finder"]
+    assert events[-1]["type"] == "error"
+    assert [c.purpose for c in log.calls()] == ["examples", "matrix"]
+
+
+def test_a_paused_psnc_is_sent_nothing_and_each_step_says_why(psnc):
+    session = psnc()
+    for _ in range(2):
+        provider_health.PSNC.not_reached("TLS handshake timed out")
+    log = CallLog()
+    with pytest.raises(RuntimeError):
+        pipeline.run_pipeline(DEFINITION, model_provider="psnc", calls=log)
+    assert session.requests == []
+    paused = (r" not sent: PSNC is paused until \S+ after 2 requests that could not reach it; the last: TLS handshake "
+              r"timed out\. PSNC is not answering for now\.$")
+    assert [(c.purpose, c.status) for c in log.calls()] == [("examples", "error"), ("matrix", "error")]
+    for call in log.calls():
+        assert re.search(paused, call.error), call.error
 
 
 def test_the_gate_leave_out_keeps_a_variable_out_of_both_example_lists(psnc):

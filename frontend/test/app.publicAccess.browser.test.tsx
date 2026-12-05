@@ -118,6 +118,14 @@ test('public tools keep local work while sign-in gates protected actions', async
       published = 'retracted';
       return json({ retraction_url: retractionUrl, published_to: 'test', retracted_nanopub_url: publishedUrl });
     }
+    // Issue 7: every decomposition also asks whether the variable is already in the I-ADOPT catalogue.
+    if (path === '/api/catalogue/lookup' && method === 'POST') {
+      if (!sessionActive) return json({ detail: 'Authentication required.' }, 401);
+      return json({
+        exact: [], nearest: [], nearest_problem: null, catalogue_problem: null,
+        catalogue: { variables: 0, listed_at: '2026-12-01T12:00:00+00:00', unread: 0, query: `https://w3id.org/np/RA${'q'.repeat(43)}` },
+      });
+    }
     unexpected.push(`${method} ${path}`);
     throw new Error(`Unexpected API request: ${method} ${path}`);
   }));
@@ -132,6 +140,7 @@ test('public tools keep local work while sign-in gates protected actions', async
   const recordCalls = () => calls.filter((call) => call.path.startsWith('/api/records'));
   const protectedCalls = () => calls.filter((call) => ['/api/decompose/stream', '/api/nanopub/publish', `/api/publications/${recordId}/retract`].includes(call.path));
   const retractCalls = () => calls.filter((call) => call.path === `/api/publications/${recordId}/retract`);
+  const lookedUp = () => calls.filter((call) => call.path === '/api/catalogue/lookup').map((call) => JSON.parse(call.body ?? '{}').definition);
 
   // The layout engine measures text with this element, as on the real page.
   const helper = document.createElement('div');
@@ -185,6 +194,7 @@ test('public tools keep local work while sign-in gates protected actions', async
   await expect.element(signInDialog).toBeVisible();
   await cancelSignIn();
   expect(protectedCalls()).toEqual([]);
+  expect(lookedUp()).toEqual([]);
   expect(recordCalls()).toEqual([]);
   expect(popup).not.toHaveBeenCalled();
   expect((page.getByLabelText('Variable definition').element() as HTMLTextAreaElement).value).toBe('Keep this variable definition');
@@ -212,6 +222,7 @@ test('public tools keep local work while sign-in gates protected actions', async
   await page.getByRole('button', { name: /^Decompose/ }).click();
   await expect.element(signInDialog).toBeVisible();
   expect(protectedCalls().map((call) => call.path)).toEqual(['/api/decompose/stream']);
+  expect(lookedUp()).toEqual(['Keep this variable definition']);
   await cancelSignIn();
   // The modal dialog hides the page from assistive technology, so check the button after it closed.
   await expect.element(page.getByRole('button', { name: /^Decompose/ })).toBeEnabled();

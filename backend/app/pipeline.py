@@ -11,6 +11,14 @@ by side; then the fill prompt three times side by side, keeping the most typical
 (``answer_vote``). The lab measured 0.694 Close F1 on PSNC for it, against 0.590 for the fixed
 25 examples.
 
+A run on PSNC that ends without a result is run again on the fallback (:func:`fallback_route`): the
+same model on OpenRouter (``FALLBACK_MODEL_NAME``), with the same pipeline but today's 25 examples,
+since PSNC's embedding chooses no examples there. A run that starts while PSNC is paused
+(``services.provider_health``) goes to the fallback at once. The fallback was not measured; the
+result names the model that answered. The team's chat is told when PSNC can't be reached and when
+it answers again, and at most hourly when a run goes to the fallback although PSNC answered, or
+fails on the fallback (``services.alerts``).
+
 This is the fan-out hub of the service layer: it imports llm, validation, the three services
 above, enrichment, rdf_ttl, prompts, clients, and core. Nothing imports it except the
 routers and the app factory, so the dependency graph stays acyclic.
@@ -22,6 +30,7 @@ import hashlib
 import json
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
 from typing import Any, Dict, Generator, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 import httpx
@@ -33,13 +42,14 @@ from .clients.openai_client import get_openai_client
 from .core.config import OPENROUTER_MODEL_PROVIDER, PSNC_MODEL_PROVIDER, settings
 from .core.provider_keys import without_keys
 from .core.state import app_state
-from .services import answer_vote, example_retrieval, matrix_finder
+from .services import alerts, answer_vote, example_retrieval, matrix_finder, provider_health
 from .services.call_log import CallLog, PendingCall, mark_unusable, start_call
 from .services.enrichment import enrich_with_uris
 from .services.entity_linking import Linker
 from .services.label_comment import generate_label_and_comment
 from .services.llm import (
     build_chat_completion_request_kwargs,
+    build_measured_openrouter_kwargs,
     call_error,
     call_llm_loose,
     FillAnswer,
@@ -50,6 +60,7 @@ from .services.llm import (
     parse_llm_json,
     resolve_model_name,
     resolve_model_provider,
+    send_openrouter_fill,
     send_psnc_fill,
     stream_event,
     stream_psnc_model,
@@ -141,7 +152,7 @@ def _finalize_pipeline_output(
             question (D-038).
 
     Returns:
-        The ``DecomposeResponse``-shaped dict.
+        The ``DecomposeResponse``-shaped dict, naming the linker's provider and model as the ones that answered.
 
     Raises:
         RuntimeError: If ``pred`` is empty.
@@ -174,7 +185,135 @@ def _finalize_pipeline_output(
         "validation_errors": validation_errors,
         "enriched_json": enriched,
         "ttl": ttl,
+        "model_provider": linker.provider,
+        "model_name": linker.model,
     }
+
+
+@dataclass(frozen=True)
+class Route:
+    """Where a run's model requests go.
+
+    Attributes:
+        provider: ``psnc`` or ``openrouter``.
+        model: The model's name on that provider.
+        fallback: Whether this is the fallback of a run on PSNC (:func:`fallback_route`): the best pipeline on
+            OpenRouter, with today's 25 examples.
+    """
+
+    provider: str
+    model: str
+    fallback: bool = False
+
+    @property
+    def measured(self) -> bool:
+        """Whether the run takes the best pipeline: on PSNC as measured, or on the fallback."""
+        return self.fallback or use_measured_path(self.provider)
+
+
+def fallback_route(route: Route) -> Optional[Route]:
+    """The route a run on this one goes to when it ends without a result, if there is one.
+
+    There is one for a run of the best pipeline on PSNC's own model (``PSNC_MODEL_NAME``) when ``FALLBACK_MODEL_NAME``
+    names a model and ``OPENROUTER_API_KEY`` is set (whether that key can be sent is found out when it is sent): that
+    model on OpenRouter. The owner chose it as the same model on another provider, with the same pipeline but for the
+    examples, which PSNC's embedding chooses; it was not measured. The other PSNC models a user may choose have none:
+    no other model stands in for the one chosen.
+
+    Args:
+        route: The route the run took.
+
+    Returns:
+        The fallback, or ``None``.
+    """
+    model = settings.fallback_model_name.strip()
+    if (route.fallback or not use_measured_path(route.provider) or route.model != settings.psnc_model_name
+            or not model or not settings.openrouter_api_key):
+        return None
+    return Route(OPENROUTER_MODEL_PROVIDER, model, fallback=True)
+
+
+def _gives_up(route: Route, allow_fallback: bool) -> bool:
+    """Whether a route's tries stop once none of its side-by-side answers came.
+
+    They stop on the fallback, and on a route that has one (:func:`fallback_route`): a provider that answers none of
+    them side by side is not asked again one by one there, and the run goes to the fallback, or fails on it.
+    """
+    return route.fallback or (allow_fallback and fallback_route(route) is not None)
+
+
+def _paused_start(
+    definition: str, model_provider: Optional[str], model_name: Optional[str], allow_fallback: bool
+) -> Optional[Route]:
+    """The fallback, when a run would ask PSNC while it is paused: then nothing is asked of PSNC at all.
+
+    Args:
+        definition: The stripped definition.
+        model_provider: The requested provider; ``None`` uses the default.
+        model_name: The requested model; ``None`` uses the provider's default.
+        allow_fallback: Whether the run may take the fallback.
+
+    Returns:
+        The fallback route, or ``None``: the run starts on the route it asked for, which refuses a blank definition
+        and a provider or model the service does not offer, as before.
+    """
+    if not definition or not allow_fallback or not provider_health.PSNC.paused():
+        return None
+    try:
+        provider = resolve_model_provider(model_provider)
+        model = resolve_model_name(model_name, model_provider=provider)
+    except ValueError:  # refused as before, by the run itself
+        return None
+    return fallback_route(Route(provider, model))
+
+
+def _serve(calls: Optional[CallLog], route: Route) -> None:
+    """Note in the run's log the route its answer is asked from now, for the record (``routers.decompose``)."""
+    if calls is not None:
+        calls.serve(route.provider, route.model, measured=route.measured)
+
+
+FALLBACK_NOTE = "[{why}, so {model} on OpenRouter answers instead.]\n\n"
+"""Shown on the stream when the run goes to the fallback."""
+
+
+def _fallback_note(shown: List[str], *, paused: bool, model: str) -> str:
+    """The note that the run goes to the fallback, kept with the text shown so far."""
+    why = "PSNC can't be reached for now" if paused else "PSNC gave no usable answer"
+    note = ("\n\n" if shown else "") + FALLBACK_NOTE.format(why=why, model=model)
+    shown.append(note)
+    return note
+
+
+def _psnc_changed(change: provider_health.Change) -> None:
+    """Tell the team's chat that an outage of PSNC began, and what runs do meanwhile, or that it ended."""
+    if change.reachable:
+        alerts.psnc_answers_again(since=change.since, lasted_s=change.lasted_s or 0.0)
+        return
+    backup = fallback_route(Route(PSNC_MODEL_PROVIDER, settings.psnc_model_name))
+    alerts.psnc_unreachable(since=change.since, reason=change.reason, pause_s=change.pause_s,
+                            psnc_model=settings.psnc_model_name, fallback_model=backup.model if backup else None)
+
+
+provider_health.PSNC.on_change = _psnc_changed
+
+
+def _fell_back(ran: Sequence[Route], backup: Route) -> bool:
+    """Note that the run goes to the fallback, and say whether PSNC is paused, as the stream's note does.
+
+    A run that PSNC answered without a usable answer is told to the team's chat, at most hourly; a paused PSNC was
+    told once, when its outage began (:func:`_psnc_changed`).
+    """
+    paused = provider_health.PSNC.paused()
+    if not paused:
+        alerts.fell_back(psnc_model=ran[-1].model, fallback_model=backup.model)
+    return paused
+
+
+def _failed(ran: Sequence[Route]) -> None:
+    """Tell the team's chat, at most hourly, when a run that failed failed on the fallback."""
+    if ran and ran[-1].fallback:
+        alerts.fallback_failed(fallback_model=ran[-1].model)
 
 
 def use_measured_path(provider: str) -> bool:
@@ -229,6 +368,7 @@ def _labelled_prediction(
     model: str,
     definition: str,
     calls: Optional[CallLog] = None,
+    measured: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Add label and comment to a measured prediction, leaving others untouched.
 
@@ -241,6 +381,8 @@ def _labelled_prediction(
         model: The resolved model name.
         definition: The stripped caller definition.
         calls: The run's call log; the label call is recorded there.
+        measured: Whether the run took the best pipeline (:attr:`Route.measured`); ``None`` decides by the
+            provider, as :func:`use_measured_path`.
 
     Returns:
         The eight-field prediction on the measured path, otherwise ``pred``
@@ -249,7 +391,7 @@ def _labelled_prediction(
     Side effects:
         One additional LLM call on the measured path.
     """
-    if not pred or not use_measured_path(provider):
+    if not pred or not (use_measured_path(provider) if measured is None else measured):
         return pred
 
     label, comment = generate_label_and_comment(
@@ -263,13 +405,15 @@ def _labelled_prediction(
 
 
 def _examples_and_matrix(
-    definition: str, *, model: str, leave_out: Iterable[str], calls: Optional[CallLog]
+    definition: str, *, route: Route, leave_out: Iterable[str], calls: Optional[CallLog]
 ) -> Tuple[example_retrieval.Examples, matrix_finder.MatrixFinding]:
     """Ask for the examples and for the matrix side by side; both calls go into the run's log, in this order.
 
+    On the fallback the examples are today's fixed 25, without a request: PSNC's embedding chooses them.
+
     Args:
         definition: The stripped definition.
-        model: The run's PSNC model, which the matrix finder asks too.
+        route: The run's route, whose model the matrix finder asks too.
         leave_out: Lab ids neither may show.
         calls: The run's call log; what was chosen is kept there.
 
@@ -279,10 +423,13 @@ def _examples_and_matrix(
     """
     logs = (CallLog(), CallLog()) if calls is not None else (None, None)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        examples_future = pool.submit(example_retrieval.retrieve_examples, definition, leave_out=leave_out,
-                                      calls=logs[0])
-        finding_future = pool.submit(matrix_finder.find_matrix, definition, model=model, leave_out=leave_out,
-                                     calls=logs[1])
+        if route.fallback:
+            examples_future = pool.submit(example_retrieval.fallback_examples, leave_out=leave_out)
+        else:
+            examples_future = pool.submit(example_retrieval.retrieve_examples, definition, leave_out=leave_out,
+                                          calls=logs[0])
+        finding_future = pool.submit(matrix_finder.find_matrix, definition, model=route.model, leave_out=leave_out,
+                                     calls=logs[1], provider=route.provider)
         try:
             examples = examples_future.result()
         except Exception as e:  # the fixed 25 can still be shown; a pool that cannot be read raises again here
@@ -308,12 +455,13 @@ def _prepare_pipeline_inputs(
     *,
     leave_out: Iterable[str] = frozenset(),
     calls: Optional[CallLog] = None,
+    route: Optional[Route] = None,
 ) -> Tuple[str, str, str]:
     """Resolve the prompt, provider, and model for a decomposition request.
 
     On the measured path the prompt shows the 25 corpus variables most similar to the definition
-    (today's fixed 25 when PSNC's embedding gives no vector to use) and, after the definition, the
-    matrix finder's statement (nothing when the finder gives no usable answer).
+    (today's fixed 25 when PSNC's embedding gives no vector to use, and on the fallback) and, after the
+    definition, the matrix finder's statement (nothing when the finder gives no usable answer).
 
     Args:
         definition: The variable definition (must be non-empty after stripping).
@@ -322,6 +470,8 @@ def _prepare_pipeline_inputs(
         leave_out: Lab ids of corpus variables neither the examples nor the finder may show, for the
             quality gate; no route sets it.
         calls: The run's call log; the embedding and finder requests are recorded there.
+        route: The fallback (:func:`fallback_route`), which takes the place of the requested provider and model;
+            ``None`` resolves those.
 
     Returns:
         A ``(prompt, provider, model_name)`` tuple.
@@ -332,22 +482,22 @@ def _prepare_pipeline_inputs(
             is missing or broken.
 
     Side effects:
-        On the measured path, an embedding request and the matrix finder's request to PSNC.
+        On the measured path, an embedding request to PSNC and the matrix finder's request to the run's provider.
     """
     definition = definition.strip()
     if not definition:
         raise ValueError("Definition must not be empty.")
 
-    # The provider is resolved first: which prompt to build depends on it.
-    selected_model_provider = resolve_model_provider(model_provider)
-    selected_model_name = resolve_model_name(model_name, model_provider=selected_model_provider)
+    if route is None:
+        # The provider is resolved first: which prompt to build depends on it.
+        selected_model_provider = resolve_model_provider(model_provider)
+        route = Route(selected_model_provider, resolve_model_name(model_name, model_provider=selected_model_provider))
+    selected_model_provider, selected_model_name = route.provider, route.model
 
-    if use_measured_path(selected_model_provider):
+    if route.measured:
         cached = app_state.measured_assets_cache
         template, schema_text = (cached[0], cached[1]) if cached is not None else (None, None)
-        examples, finding = _examples_and_matrix(
-            definition, model=selected_model_name, leave_out=leave_out, calls=calls
-        )
+        examples, finding = _examples_and_matrix(definition, route=route, leave_out=leave_out, calls=calls)
         prompt = render_measured_prompt(
             definition + finding.statement,
             template=template,
@@ -389,7 +539,7 @@ STREAM_CLOSED = "The stream closed before the answer was complete."
 CLOSED_BEFORE_VOTE = "The stream closed before the answers were compared."
 
 
-def prompt_setup(model_provider: Optional[str] = None) -> Tuple[str, str]:
+def prompt_setup(model_provider: Optional[str] = None, *, measured: Optional[bool] = None) -> Tuple[str, str]:
     """Name and fingerprint the prompt setup a run with this provider gets, without its definition or any request.
 
     On the measured path the setup is ``measured-best-pipeline``, fingerprinted by the SHA-256 of a canonical JSON
@@ -401,11 +551,13 @@ def prompt_setup(model_provider: Optional[str] = None) -> Tuple[str, str]:
 
     Args:
         model_provider: The requested provider; ``None`` uses the default.
+        measured: Whether the run took the best pipeline (:attr:`Route.measured`), as a run on the fallback did;
+            ``None`` decides by the provider.
 
     Returns:
         ``(setup, sha256)``.
     """
-    if use_measured_path(resolve_model_provider(model_provider)):
+    if use_measured_path(resolve_model_provider(model_provider)) if measured is None else measured:
         cached = app_state.measured_assets_cache
         template, schema_text = (cached[0], cached[1]) if cached is not None else (None, None)
         fallback = example_retrieval.fallback_examples()
@@ -432,10 +584,16 @@ def prompt_setup(model_provider: Optional[str] = None) -> Tuple[str, str]:
     return setup, hashlib.sha256(prompt.encode("utf-8")).hexdigest()
 
 
-def _fill_answers(prompt: str, model: str, calls: Optional[CallLog], count: int) -> List[FillAnswer]:
+def _sender(route: Route) -> Any:
+    """The function that sends one fill answer on the route: :func:`send_psnc_fill` or :func:`send_openrouter_fill`."""
+    return send_psnc_fill if route.provider == PSNC_MODEL_PROVIDER else send_openrouter_fill
+
+
+def _fill_answers(prompt: str, route: Route, calls: Optional[CallLog], count: int) -> List[FillAnswer]:
     """Send the fill prompt ``count`` times side by side; the calls stay open for :func:`_keep_most_typical`."""
+    send = _sender(route)
     with ThreadPoolExecutor(max_workers=count) as pool:
-        futures = [pool.submit(send_psnc_fill, model, prompt, settings.temperature, calls=calls) for _ in range(count)]
+        futures = [pool.submit(send, route.model, prompt, settings.temperature, calls=calls) for _ in range(count)]
         return [future.result() for future in futures]
 
 
@@ -508,9 +666,9 @@ class _BackgroundAnswers:
     the others from being sent.
     """
 
-    def __init__(self, calls: Optional[CallLog], model: str) -> None:
+    def __init__(self, calls: Optional[CallLog], route: Route) -> None:
         self._calls = calls
-        self._model = model
+        self._route = route
         self._lock = threading.Lock()
         self._closed = False
         self._started: List[PendingCall] = []
@@ -520,7 +678,7 @@ class _BackgroundAnswers:
         with self._lock:
             if self._closed:
                 return None
-            pending = start_call(self._calls, "decomposition", PSNC_MODEL_PROVIDER, self._model)
+            pending = start_call(self._calls, "decomposition", self._route.provider, self._route.model)
             self._started.append(pending)
             return pending
 
@@ -573,12 +731,12 @@ def _openrouter_deltas(chunks: Iterable[Any], usage: Dict[str, Any]) -> Iterator
 def _stream_voted(
     prompt: str,
     *,
-    provider: str,
-    model: str,
+    route: Route,
     definition: str,
     disable_thinking: bool,
     calls: Optional[CallLog],
     shown: List[str],
+    give_up: bool = False,
 ) -> Generator[str, None, bool]:
     """The stream's first try on the measured path: one answer streamed, the others asked in the background.
 
@@ -588,12 +746,13 @@ def _stream_voted(
 
     Args:
         prompt: The fill prompt.
-        provider: The resolved provider (PSNC).
-        model: The resolved model.
+        route: The run's route: PSNC, or the fallback.
         definition: The stripped definition.
         disable_thinking: Forwarded to the streamed request.
         calls: The run's call log.
         shown: The displayed text so far, extended in place.
+        give_up: Raise when none of the answers came, instead of letting the caller's tries go on: the run goes to
+            the fallback then, or fails on it (:func:`_gives_up`).
 
     Returns:
         Through ``StopIteration.value``: True when ``final`` went out, False when no answer could be read and the
@@ -604,12 +763,15 @@ def _stream_voted(
 
     Raises:
         GeneratorExit: When the client closes the stream mid-answer; the streamed call is recorded as an error first.
+        RuntimeError: When ``give_up`` is set and none of the answers came.
     """
+    provider, model = route.provider, route.model
     count = answer_vote.ANSWERS
-    background = _BackgroundAnswers(calls, model)
+    background = _BackgroundAnswers(calls, route)
+    send = _sender(route)
     pool = ThreadPoolExecutor(max_workers=count - 1)
     try:
-        others = [pool.submit(send_psnc_fill, model, prompt, settings.temperature, calls=calls, start=background.start)
+        others = [pool.submit(send, model, prompt, settings.temperature, calls=calls, start=background.start)
                   for _ in range(count - 1)]
         display: List[str] = []
         content: List[str] = []
@@ -618,9 +780,15 @@ def _stream_voted(
         error: Optional[BaseException] = None
         saw_reasoning = started_content = False
         try:
-            stream = stream_psnc_model(model, prompt, settings.temperature, disable_thinking=disable_thinking,
-                                       measured=True, usage=usage)
-            pending = start_call(calls, "decomposition", provider, model)
+            if provider == PSNC_MODEL_PROVIDER:
+                stream = stream_psnc_model(model, prompt, settings.temperature, disable_thinking=disable_thinking,
+                                           measured=True, usage=usage)
+                pending = start_call(calls, "decomposition", provider, model)
+            else:
+                client = get_openai_client()
+                pending = start_call(calls, "decomposition", provider, model)
+                stream = _openrouter_deltas(client.chat.completions.create(
+                    **build_measured_openrouter_kwargs(model, prompt, settings.temperature, stream=True)), usage)
             for reasoning_delta, content_delta in stream:
                 if reasoning_delta:
                     saw_reasoning = True
@@ -652,6 +820,8 @@ def _stream_voted(
     finally:
         pool.shutdown(wait=False)
     kept = _keep_most_typical(answers, definition, calls)
+    if kept is None and give_up and all(answer.text is None for answer in answers):
+        raise RuntimeError(_no_answer(route, answers))
     if kept is None:
         return False
     position, text, prediction, kept_attempt = kept
@@ -660,7 +830,8 @@ def _stream_voted(
         shown.append(note)
         yield stream_event("raw_delta", delta=note)
     try:
-        prediction = _labelled_prediction(prediction, provider=provider, model=model, definition=definition, calls=calls)
+        prediction = _labelled_prediction(prediction, provider=provider, model=model, definition=definition, calls=calls,
+                                          measured=route.measured)
         final_payload = _finalize_pipeline_output("".join(shown), prediction, linker=Linker(provider, model, calls=calls))
     except Exception as e:  # as a streamed try today: the answer is marked and the tries go on
         mark_unusable(calls, "decomposition", f"The answer could not be used: {type(e).__name__}", attempt=kept_attempt)
@@ -679,19 +850,24 @@ def stream_pipeline_events(
     model_provider: Optional[str] = None,
     model_name: Optional[str] = None,
     calls: Optional[CallLog] = None,
+    fallback: bool = True,
 ) -> Iterator[str]:
     """Run the decomposition pipeline, yielding NDJSON event lines.
 
     Streams ``raw_delta`` events while the model responds, then a terminal
     ``final`` event with the full payload, or an ``error`` event on failure.
-    Retries up to 3 times, with a non-streamed fallback per attempt.
+    Retries up to 3 times, with a non-streamed fallback per attempt. A run on PSNC
+    that ends without a result goes on on the fallback (:func:`fallback_route`) after a
+    ``raw_delta`` note that says so, as does one that starts while PSNC is paused.
 
     Args:
         definition: The variable definition.
         disable_thinking: Forwarded to the provider call.
         model_provider: Optional provider override.
         model_name: Optional model override.
-        calls: The run's call log; every request to a model is recorded there.
+        calls: The run's call log; every request to a model is recorded there, and the route each answer is asked
+            from (``CallLog.serve``).
+        fallback: Whether the run may go to the fallback.
 
     Yields:
         NDJSON event line strings (``raw_delta`` / ``final`` / ``error``).
@@ -699,116 +875,267 @@ def stream_pipeline_events(
     Side effects:
         Performs LLM and entity-linking (vocabulary search and the run's model provider) calls.
     """
+    ran: List[Route] = []
     try:
         definition = definition.strip()
-        prompt, selected_model_provider, selected_model_name = _prepare_pipeline_inputs(
-            definition,
-            model_name=model_name,
-            model_provider=model_provider,
+        shown: List[str] = []
+        route = _paused_start(definition, model_provider, model_name, fallback)
+        if route is not None:
+            print(f"PSNC is paused; the run goes to {route.model} on OpenRouter.")
+            yield stream_event("raw_delta", delta=_fallback_note(shown, paused=True, model=route.model))
+        try:
+            yield from _stream_route(definition, route, model_provider=model_provider, model_name=model_name,
+                                     disable_thinking=disable_thinking, calls=calls, shown=shown, ran=ran,
+                                     allow_fallback=fallback)
+            return
+        except Exception as e:  # a run on PSNC without a result goes on on the fallback, a refused request does not
+            backup = fallback_route(ran[-1]) if fallback and ran and not isinstance(e, ValueError) else None
+            if backup is None:
+                raise
+            print(f"The run on PSNC ended without a result ({without_keys(e)}); it goes on on {backup.model} on "
+                  "OpenRouter.")
+            paused = _fell_back(ran, backup)
+            yield stream_event("raw_delta", delta=_fallback_note(shown, paused=paused, model=backup.model))
+            yield from _stream_route(definition, backup, model_provider=model_provider, model_name=model_name,
+                                     disable_thinking=disable_thinking, calls=calls, shown=shown, ran=ran,
+                                     allow_fallback=False)
+    except Exception as e:
+        _failed(ran)
+        known = isinstance(e, (ValueError, RuntimeError))
+        yield stream_event("error", detail=without_keys(e) if known else f"Unexpected backend error: {without_keys(e)}")
+
+
+def _no_answer(route: Route, answers: Sequence[FillAnswer]) -> str:
+    """Why a route's side-by-side answers brought nothing: none of them came."""
+    last = next((answer.error for answer in reversed(answers) if answer.error is not None), None)
+    why = f"; the last: {call_error(last)}" if last is not None else ""
+    name = "PSNC" if route.provider == PSNC_MODEL_PROVIDER else "OpenRouter"
+    return f"{name} answered none of the {len(answers)} requests{why}"
+
+
+def _stream_route(
+    definition: str,
+    route: Optional[Route],
+    *,
+    model_provider: Optional[str],
+    model_name: Optional[str],
+    disable_thinking: bool,
+    calls: Optional[CallLog],
+    shown: List[str],
+    ran: List[Route],
+    allow_fallback: bool,
+) -> Generator[str, None, None]:
+    """Stream the tries of one route: on the measured path the voted first try (:func:`_stream_voted`), then today's.
+
+    On the fallback, and when the run may go to it, the tries stop once none of the voted try's answers came
+    (:func:`_gives_up`).
+
+    Args:
+        definition: The stripped definition.
+        route: The fallback, or ``None`` for the requested provider and model.
+        model_provider: The requested provider.
+        model_name: The requested model.
+        disable_thinking: Forwarded to the provider calls.
+        calls: The run's call log.
+        shown: The text shown so far, extended in place; the result's raw output.
+        ran: The routes the run took, extended in place once this one is resolved.
+        allow_fallback: Whether the run may go to the fallback after this route.
+
+    Yields:
+        NDJSON event lines, ``final`` last.
+
+    Raises:
+        RuntimeError: When no try gave a result.
+    """
+    prompt, selected_model_provider, selected_model_name = _prepare_pipeline_inputs(
+        definition,
+        model_name=model_name,
+        model_provider=model_provider,
+        calls=calls,
+        route=route,
+    )
+    route = Route(selected_model_provider, selected_model_name, fallback=route is not None and route.fallback)
+    ran.append(route)
+    _serve(calls, route)
+    all_display_parts = shown
+    last_error_message = "Could not extract valid JSON from the model output."
+    first_attempt = 1
+    if route.measured and answer_vote.ANSWERS > 1:
+        finished = yield from _stream_voted(
+            prompt,
+            route=route,
+            definition=definition,
+            disable_thinking=disable_thinking,
             calls=calls,
+            shown=all_display_parts,
+            give_up=_gives_up(route, allow_fallback),
         )
-        all_display_parts: List[str] = []
-        last_error_message = "Could not extract valid JSON from the model output."
-        first_attempt = 1
-        if use_measured_path(selected_model_provider) and answer_vote.ANSWERS > 1:
-            finished = yield from _stream_voted(
-                prompt,
-                provider=selected_model_provider,
-                model=selected_model_name,
-                definition=definition,
-                disable_thinking=disable_thinking,
-                calls=calls,
-                shown=all_display_parts,
-            )
-            if finished:
-                return
-            first_attempt = 2
+        if finished:
+            return
+        first_attempt = 2
 
-        for attempt in range(first_attempt, 4):
-            attempt_display_parts: List[str] = []
-            attempt_content_parts: List[str] = []
-            saw_reasoning = False
-            started_content = False
-            streamed_any_chunk = False
+    for attempt in range(first_attempt, 4):
+        attempt_display_parts: List[str] = []
+        attempt_content_parts: List[str] = []
+        saw_reasoning = False
+        started_content = False
+        streamed_any_chunk = False
 
-            if attempt > 1:
-                retry_note = "\n\n[Retrying after the previous streamed response did not yield valid JSON.]\n\n"
-                all_display_parts.append(retry_note)
-                yield stream_event("raw_delta", delta=retry_note)
+        if attempt > 1:
+            retry_note = "\n\n[Retrying after the previous streamed response did not yield valid JSON.]\n\n"
+            all_display_parts.append(retry_note)
+            yield stream_event("raw_delta", delta=retry_note)
 
-            # A try is recorded once its request is about to go out: a missing or malformed key fails before.
-            pending: Optional[PendingCall] = None
-            usage: Dict[str, Any] = {}
-            try:
-                if selected_model_provider == PSNC_MODEL_PROVIDER:
-                    stream = stream_psnc_model(
-                        selected_model_name,
-                        prompt,
-                        settings.temperature,
-                        disable_thinking=disable_thinking,
-                        measured=use_measured_path(selected_model_provider),
-                        usage=usage,
-                    )
-                    pending = start_call(calls, "decomposition", selected_model_provider, selected_model_name)
-                else:
-                    client = get_openai_client()
-                    pending = start_call(calls, "decomposition", selected_model_provider, selected_model_name)
-                    stream = _openrouter_deltas(
-                        client.chat.completions.create(
-                            **build_chat_completion_request_kwargs(
+        # A try is recorded once its request is about to go out: a missing or malformed key fails before.
+        pending: Optional[PendingCall] = None
+        usage: Dict[str, Any] = {}
+        try:
+            if selected_model_provider == PSNC_MODEL_PROVIDER:
+                stream = stream_psnc_model(
+                    selected_model_name,
+                    prompt,
+                    settings.temperature,
+                    disable_thinking=disable_thinking,
+                    measured=route.measured,
+                    usage=usage,
+                )
+                pending = start_call(calls, "decomposition", selected_model_provider, selected_model_name)
+            else:
+                client = get_openai_client()
+                pending = start_call(calls, "decomposition", selected_model_provider, selected_model_name)
+                stream = _openrouter_deltas(
+                    client.chat.completions.create(
+                        **(
+                            build_measured_openrouter_kwargs(
+                                selected_model_name, prompt, settings.temperature, stream=True
+                            )
+                            if route.fallback
+                            else build_chat_completion_request_kwargs(
                                 selected_model_name,
                                 prompt,
                                 settings.temperature,
                                 disable_thinking=disable_thinking,
                                 stream=True,
                             )
-                        ),
-                        usage,
-                    )
+                        )
+                    ),
+                    usage,
+                )
 
-                for reasoning_delta, content_delta in stream:
-                    if reasoning_delta:
-                        streamed_any_chunk = True
-                        saw_reasoning = True
-                        attempt_display_parts.append(reasoning_delta)
-                        yield stream_event("raw_delta", delta=reasoning_delta)
+            for reasoning_delta, content_delta in stream:
+                if reasoning_delta:
+                    streamed_any_chunk = True
+                    saw_reasoning = True
+                    attempt_display_parts.append(reasoning_delta)
+                    yield stream_event("raw_delta", delta=reasoning_delta)
 
-                    if content_delta:
-                        streamed_any_chunk = True
-                        if saw_reasoning and not started_content:
-                            separator = "\n\n"
-                            attempt_display_parts.append(separator)
-                            yield stream_event("raw_delta", delta=separator)
-                        started_content = True
-                        attempt_display_parts.append(content_delta)
-                        attempt_content_parts.append(content_delta)
-                        yield stream_event("raw_delta", delta=content_delta)
+                if content_delta:
+                    streamed_any_chunk = True
+                    if saw_reasoning and not started_content:
+                        separator = "\n\n"
+                        attempt_display_parts.append(separator)
+                        yield stream_event("raw_delta", delta=separator)
+                    started_content = True
+                    attempt_display_parts.append(content_delta)
+                    attempt_content_parts.append(content_delta)
+                    yield stream_event("raw_delta", delta=content_delta)
 
-                attempt_display = "".join(attempt_display_parts)
-                attempt_content = "".join(attempt_content_parts)
+            attempt_display = "".join(attempt_display_parts)
+            attempt_content = "".join(attempt_content_parts)
 
-                if attempt_display:
-                    all_display_parts.append(attempt_display)
+            if attempt_display:
+                all_display_parts.append(attempt_display)
 
-                stripped_content = attempt_content.strip()
-                if stripped_content.startswith("<!DOCTYPE html") or stripped_content.startswith("<html"):
-                    last_error_message = "The model returned HTML instead of JSON."
-                    pending.finish("unusable", error=last_error_message, usage=usage or None)
-                    continue
-                if not stripped_content:
-                    last_error_message = "The streamed model response was empty."
-                    pending.finish("unusable", error=last_error_message, usage=usage or None)
-                    continue
+            stripped_content = attempt_content.strip()
+            if stripped_content.startswith("<!DOCTYPE html") or stripped_content.startswith("<html"):
+                last_error_message = "The model returned HTML instead of JSON."
+                pending.finish("unusable", error=last_error_message, usage=usage or None)
+                continue
+            if not stripped_content:
+                last_error_message = "The streamed model response was empty."
+                pending.finish("unusable", error=last_error_message, usage=usage or None)
+                continue
 
+            try:
+                pred = parse_llm_json(attempt_content, definition)
+            except Exception as e:
+                last_error_message = without_keys(e)
+                pending.finish("unusable", error=f"Not valid JSON: {last_error_message}", usage=usage or None)
+                print(f"LLM parse attempt {attempt} failed: {last_error_message}")
+                continue
+
+            pending.finish("ok", usage=usage or None)
+            try:
+                pred = _labelled_prediction(
+                    pred,
+                    provider=selected_model_provider,
+                    model=selected_model_name,
+                    definition=definition,
+                    calls=calls,
+                    measured=route.measured,
+                )
+                final_payload = _finalize_pipeline_output(
+                    "".join(all_display_parts),
+                    pred,
+                    linker=Linker(selected_model_provider, selected_model_name, calls=calls),
+                )
+            except Exception as e:
+                mark_unusable(calls, "decomposition", f"The answer could not be used: {type(e).__name__}")
+                raise
+            yield stream_event("final", data=final_payload)
+            return
+
+        except APIStatusError as e:
+            last_error_message = without_keys(e)
+            if pending is not None:
+                pending.finish("error", error=call_error(e), usage=usage or None)
+            print(f"APIStatusError attempt {attempt}: {last_error_message}")
+        except (OpenAIError, httpx.HTTPError) as e:
+            last_error_message = without_keys(e)
+            if pending is not None:
+                pending.finish("error", error=call_error(e), usage=usage or None)
+            print(f"Transport error attempt {attempt}: {last_error_message}")
+        except Exception as e:
+            last_error_message = without_keys(e)
+            if pending is not None:
+                pending.finish("error", error=call_error(e), usage=usage or None)
+            print(f"Unexpected streaming error attempt {attempt}: {last_error_message}")
+        finally:
+            # A stream the client closes mid-answer ends here with GeneratorExit, which no
+            # handler above catches; every other exit has finished the call already.
+            if pending is not None:
+                pending.finish("error", error="The stream closed before the answer was complete.", usage=usage or None)
+
+        if not streamed_any_chunk:
+            fallback_raw = (
+                call_psnc_model(
+                    selected_model_name,
+                    prompt,
+                    settings.temperature,
+                    disable_thinking=disable_thinking,
+                    calls=calls,
+                )
+                if selected_model_provider == PSNC_MODEL_PROVIDER
+                else call_model(
+                    selected_model_name,
+                    prompt,
+                    settings.temperature,
+                    disable_thinking=disable_thinking,
+                    measured=route.fallback,
+                    calls=calls,
+                )
+            )
+            fallback_display = fallback_raw or ""
+            if fallback_display:
+                all_display_parts.append(fallback_display)
+                yield stream_event("raw_delta", delta=fallback_display)
                 try:
-                    pred = parse_llm_json(attempt_content, definition)
+                    pred = parse_llm_json(fallback_raw, definition)
                 except Exception as e:
                     last_error_message = without_keys(e)
-                    pending.finish("unusable", error=f"Not valid JSON: {last_error_message}", usage=usage or None)
-                    print(f"LLM parse attempt {attempt} failed: {last_error_message}")
+                    mark_unusable(calls, "decomposition", f"Not valid JSON: {last_error_message}")
+                    print(f"Fallback parse attempt {attempt} failed: {last_error_message}")
                     continue
-
-                pending.finish("ok", usage=usage or None)
                 try:
                     pred = _labelled_prediction(
                         pred,
@@ -816,6 +1143,7 @@ def stream_pipeline_events(
                         model=selected_model_name,
                         definition=definition,
                         calls=calls,
+                        measured=route.measured,
                     )
                     final_payload = _finalize_pipeline_output(
                         "".join(all_display_parts),
@@ -824,90 +1152,13 @@ def stream_pipeline_events(
                     )
                 except Exception as e:
                     mark_unusable(calls, "decomposition", f"The answer could not be used: {type(e).__name__}")
-                    raise
+                    last_error_message = without_keys(e)
+                    print(f"Fallback parse attempt {attempt} failed: {last_error_message}")
+                    continue
                 yield stream_event("final", data=final_payload)
                 return
 
-            except APIStatusError as e:
-                last_error_message = without_keys(e)
-                if pending is not None:
-                    pending.finish("error", error=call_error(e), usage=usage or None)
-                print(f"APIStatusError attempt {attempt}: {last_error_message}")
-            except (OpenAIError, httpx.HTTPError) as e:
-                last_error_message = without_keys(e)
-                if pending is not None:
-                    pending.finish("error", error=call_error(e), usage=usage or None)
-                print(f"Transport error attempt {attempt}: {last_error_message}")
-            except Exception as e:
-                last_error_message = without_keys(e)
-                if pending is not None:
-                    pending.finish("error", error=call_error(e), usage=usage or None)
-                print(f"Unexpected streaming error attempt {attempt}: {last_error_message}")
-            finally:
-                # A stream the client closes mid-answer ends here with GeneratorExit, which no
-                # handler above catches; every other exit has finished the call already.
-                if pending is not None:
-                    pending.finish("error", error="The stream closed before the answer was complete.", usage=usage or None)
-
-            if not streamed_any_chunk:
-                fallback_raw = (
-                    call_psnc_model(
-                        selected_model_name,
-                        prompt,
-                        settings.temperature,
-                        disable_thinking=disable_thinking,
-                        calls=calls,
-                    )
-                    if selected_model_provider == PSNC_MODEL_PROVIDER
-                    else call_model(
-                        selected_model_name,
-                        prompt,
-                        settings.temperature,
-                        disable_thinking=disable_thinking,
-                        calls=calls,
-                    )
-                )
-                fallback_display = fallback_raw or ""
-                if fallback_display:
-                    all_display_parts.append(fallback_display)
-                    yield stream_event("raw_delta", delta=fallback_display)
-                    try:
-                        pred = parse_llm_json(fallback_raw, definition)
-                    except Exception as e:
-                        last_error_message = without_keys(e)
-                        mark_unusable(calls, "decomposition", f"Not valid JSON: {last_error_message}")
-                        print(f"Fallback parse attempt {attempt} failed: {last_error_message}")
-                        continue
-                    try:
-                        pred = _labelled_prediction(
-                            pred,
-                            provider=selected_model_provider,
-                            model=selected_model_name,
-                            definition=definition,
-                            calls=calls,
-                        )
-                        final_payload = _finalize_pipeline_output(
-                            "".join(all_display_parts),
-                            pred,
-                            linker=Linker(selected_model_provider, selected_model_name, calls=calls),
-                        )
-                    except Exception as e:
-                        mark_unusable(calls, "decomposition", f"The answer could not be used: {type(e).__name__}")
-                        last_error_message = without_keys(e)
-                        print(f"Fallback parse attempt {attempt} failed: {last_error_message}")
-                        continue
-                    yield stream_event("final", data=final_payload)
-                    return
-
-        yield stream_event(
-            "error", detail=f"Could not extract valid JSON from the model output. Last error: {last_error_message}"
-        )
-    except ValueError as e:
-        yield stream_event("error", detail=without_keys(e))
-    except RuntimeError as e:
-        yield stream_event("error", detail=without_keys(e))
-    except Exception as e:
-        yield stream_event("error", detail=f"Unexpected backend error: {without_keys(e)}")
+    raise RuntimeError(f"Could not extract valid JSON from the model output. Last error: {last_error_message}")
 
 
 def run_pipeline(
@@ -918,20 +1169,24 @@ def run_pipeline(
     calls: Optional[CallLog] = None,
     *,
     leave_out: Iterable[str] = frozenset(),
+    fallback: bool = True,
 ) -> Dict[str, Any]:
     """Run the decomposition pipeline and return one final payload (non-streaming).
 
     On the measured path the fill prompt goes out three times side by side and the most typical answer is kept;
-    when none can be read, today's tries follow.
+    when none can be read, today's tries follow. A run on PSNC that ends without a result is run again on the
+    fallback (:func:`fallback_route`), as is one that starts while PSNC is paused, at once.
 
     Args:
         definition: The variable definition.
         disable_thinking: Forwarded to the provider call.
         model_provider: Optional provider override.
         model_name: Optional model override.
-        calls: The run's call log; every request to a model is recorded there.
+        calls: The run's call log; every request to a model is recorded there, and the route each answer is asked
+            from (``CallLog.serve``).
         leave_out: Lab ids of corpus variables the prompt's examples and the matrix finder may not show; the quality
             gate leaves out the variable it scores. No route sets it.
+        fallback: Whether the run may go to the fallback; the quality gate measures PSNC alone.
 
     Returns:
         The ``DecomposeResponse``-shaped dict.
@@ -940,18 +1195,81 @@ def run_pipeline(
         Performs LLM and entity-linking (vocabulary search and the run's model provider) calls.
     """
     definition = definition.strip()
+    ran: List[Route] = []
+    route = _paused_start(definition, model_provider, model_name, fallback)
+    if route is not None:
+        print(f"PSNC is paused; the run goes to {route.model} on OpenRouter.")
+    try:
+        return _run_route(definition, route, disable_thinking=disable_thinking, model_provider=model_provider,
+                          model_name=model_name, calls=calls, leave_out=leave_out, ran=ran, allow_fallback=fallback)
+    except Exception as e:  # a run on PSNC without a result is run again on the fallback, a refused request is not
+        backup = fallback_route(ran[-1]) if fallback and ran and not isinstance(e, ValueError) else None
+        if backup is None:
+            _failed(ran)
+            raise
+        print(f"The run on PSNC ended without a result ({without_keys(e)}); it is run again on {backup.model} on "
+              "OpenRouter.")
+        _fell_back(ran, backup)
+        try:
+            return _run_route(definition, backup, disable_thinking=disable_thinking, model_provider=model_provider,
+                              model_name=model_name, calls=calls, leave_out=leave_out, ran=ran, allow_fallback=False)
+        except Exception:
+            _failed(ran)
+            raise
+
+
+def _run_route(
+    definition: str,
+    route: Optional[Route],
+    *,
+    disable_thinking: bool,
+    model_provider: Optional[str],
+    model_name: Optional[str],
+    calls: Optional[CallLog],
+    leave_out: Iterable[str],
+    ran: List[Route],
+    allow_fallback: bool,
+) -> Dict[str, Any]:
+    """Run one route: on the measured path the answers side by side, then today's tries; then label and link.
+
+    On the fallback, and when the run may go to it, the tries stop once none of the side-by-side answers came
+    (:func:`_gives_up`).
+
+    Args:
+        definition: The stripped definition.
+        route: The fallback, or ``None`` for the requested provider and model.
+        disable_thinking: Forwarded to the provider call.
+        model_provider: The requested provider.
+        model_name: The requested model.
+        calls: The run's call log.
+        leave_out: Lab ids the examples and the finder may not show.
+        ran: The routes the run took, extended in place once this one is resolved.
+        allow_fallback: Whether the run may go to the fallback after this route.
+
+    Returns:
+        The ``DecomposeResponse``-shaped dict.
+
+    Raises:
+        RuntimeError: When none of the side-by-side answers came on the fallback, or on a route that has one.
+    """
     prompt, selected_model_provider, selected_model_name = _prepare_pipeline_inputs(
         definition,
         model_name=model_name,
         model_provider=model_provider,
         leave_out=leave_out,
         calls=calls,
+        route=route,
     )
+    route = Route(selected_model_provider, selected_model_name, fallback=route is not None and route.fallback)
+    ran.append(route)
+    _serve(calls, route)
 
     kept = None
-    if use_measured_path(selected_model_provider) and answer_vote.ANSWERS > 1:
-        answers = _fill_answers(prompt, selected_model_name, calls, answer_vote.ANSWERS)
+    if route.measured and answer_vote.ANSWERS > 1:
+        answers = _fill_answers(prompt, route, calls, answer_vote.ANSWERS)
         kept = _keep_most_typical(answers, definition, calls)
+        if kept is None and _gives_up(route, allow_fallback) and all(answer.text is None for answer in answers):
+            raise RuntimeError(_no_answer(route, answers))
     if kept is not None:
         _, raw_llm_output, pred, kept_attempt = kept
     else:
@@ -963,7 +1281,7 @@ def run_pipeline(
             definition=definition,
             temperature=settings.temperature,
             disable_thinking=disable_thinking,
-            measured=use_measured_path(selected_model_provider),
+            measured=route.measured,
             calls=calls,
         )
     try:
@@ -973,6 +1291,7 @@ def run_pipeline(
             model=selected_model_name,
             definition=definition,
             calls=calls,
+            measured=route.measured,
         )
         return _finalize_pipeline_output(
             raw_llm_output,

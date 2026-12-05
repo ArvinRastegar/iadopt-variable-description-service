@@ -100,6 +100,30 @@ service is no longer running what was measured and the measurements no longer de
 data are rebuilt only from the lab, with `backend/tools/build_example_pool.py` and `backend/tools/build_finder_data.py`
 and the lab's Python; neither sends a request.
 
+### When PSNC cannot answer
+
+PSNC can be out of reach while the service runs: from 2026-12-04 the cluster's requests to it stopped at the TLS
+handshake. Two things keep a run from waiting on it:
+
+* **Fail fast.** Every request to PSNC must connect, TLS handshake included, within 5 seconds; the answer may then take
+  as long as before. After two requests in a row that could not reach PSNC, the backend sends PSNC nothing for 2
+  minutes, and each step that would have asked it says so. Any answer from PSNC, even an error, resets
+  the count; entity linking keeps its own retries and does not count. The pause is kept per backend process and ends
+  by itself.
+* **The fallback.** A run of the measured configuration on `PSNC_MODEL_NAME` that ends without a result, or starts
+  while PSNC is paused, goes on with the same model on OpenRouter (`FALLBACK_MODEL_NAME`, by default
+  `qwen/qwen3.8-27b`) and the same pipeline, but for the examples: PSNC's embedding chooses those, so the prompt shows
+  the 25 fixed ones. The label and the linking questions go to that model too. On the stream page a note says so
+  before the answer, and the result (`model_provider`, `model_name`), the run's record and the admin page's model
+  usage name the model that answered. When none of the three side-by-side answers comes, the run does not ask again
+  one by one: on PSNC it goes to the fallback at once, and on the fallback it fails. A run on one of the other PSNC
+  models has no fallback.
+
+The fallback needs `OPENROUTER_API_KEY`, not OpenRouter among `ENABLED_MODEL_PROVIDERS`; `FALLBACK_MODEL_NAME=` (empty)
+switches it off. It was not measured: its answers may differ from PSNC's, and each run costs OpenRouter credit (by
+estimate, a cent at most). The release quality gate never uses it and never pauses PSNC. The team's chat is told when
+PSNC can't be reached and when it answers again, and when runs go to the fallback or fail on it ("Alerts" below).
+
 ### Entity linking
 
 Step 7 links each label of the decomposition (property, object of interest, matrix,
@@ -132,6 +156,32 @@ is skipped and logged. Every outbound request carries a User-Agent that names th
 its public URL, as Wikimedia asks; Wikidata rate-limited the earlier generic one after about ten
 requests in five seconds. The earlier reranker and its `RERANK_THRESHOLD` and `PSNC_RERANK_MODEL`
 settings are gone.
+
+### The I-ADOPT catalogue lookup
+
+`POST /api/catalogue/lookup` with `{"definition": "..."}` says whether a variable is already in the
+[I-ADOPT catalogue](https://github.com/mabablue/catalogue) (issue 7). Only a catalogue variable whose
+text (its `skos:definition`, else its `rdfs:comment`) is the same definition, case, spaces and
+punctuation aside, already exists. Signs that carry a value stay: a minus, decimal point, comma,
+slash, colon or plus next to a digit, and `<`, `>`, `≤`, `≥`, `±`, `%`. So `kg m-2` is not `kg m2`.
+Otherwise the answer lists the three catalogue variables whose texts come nearest by PSNC's
+`Qwen3-Embedding-0.6B` (the definition alone, as the examples are chosen). Their similarity orders
+the list and never decides: the lab's test of 2026-12-01 found that a close but different variable
+scores like the same variable in other words. In that test the right variable of every reworded
+definition was among the first three (first for 202 of 206), so three are listed.
+
+The catalogue is what its own query on the nanopub network lists (the "I-ADOPT LLM Service
+Variables" query `RAtgmu16…`, in its latest version), so the lookup needs no GitHub and is as
+current as the network. The list is reused for 5 minutes; each variable is read from the registry
+once and embedded once (100 texts per request), and the vectors stay in memory, so a restart
+embeds them again. When PSNC gives no vector, the answer still says whether the same definition is
+there, and `nearest_problem` says why nothing similar is listed. When the network cannot list the
+catalogue, or lists no variable or leaves out most of the last list (as a query instance that is
+still loading can; the catalogue's export does not believe such lists either), the last list is used,
+`catalogue_problem` says so, and the network is asked again after a minute. With no list yet, the
+route answers 502 or 504 like the other network routes. Variables the network lists but the registry
+does not give are left out, and `catalogue_problem` says how many. The route is open to the accounts
+that may decompose; neither the definition nor the answer is stored.
 
 The backend exposes a simple API:
 
@@ -265,6 +315,7 @@ MODEL_NAMES=qwen/qwen3.5-flash-02-23,qwen/qwen3-32b,qwen/qwen3.5-397b-a17b
 PSNC_API_BASE_URL=https://llm.hpc.psnc.pl
 PSNC_MODEL_NAME=Qwen3.8-27B
 PSNC_MODEL_NAMES=Qwen3.8-27B,Qwen3.5-397B-A17B,Qwen3-VL-235B-A22B-Instruct-FP8
+FALLBACK_MODEL_NAME=qwen/qwen3.8-27b
 
 TEMPERATURE=0.5
 TOP_P=1.0
@@ -343,6 +394,14 @@ My system is measuring air temperature at a height of 1.7m
 
 3. The **Workspace** opens and shows the model output while it streams. Then you see the
    I-ADOPT diagram, with the words of your definition highlighted where each component was found.
+
+   Next to the definition, **In the I-ADOPT catalogue** says whether the variable is already
+   published: *Already in the catalogue* when a catalogue variable has the same definition, case,
+   spaces and punctuation aside. Otherwise it shows the closest catalogue variable for you to judge,
+   and **Show more** the next two; a score cannot tell a variable from a close but different one,
+   so the closest is a candidate to check, not a match. Reuse a variable that already exists
+   rather than publishing it again. The check runs with every decomposition; **Check again**
+   repeats it after you change the definition.
 
 4. Select each component in the diagram or the review list and check its label and vocabulary
    link in the inspector; fix it there or in the **Turtle** tab, then mark it as checked.
@@ -442,6 +501,41 @@ oc exec deploy/iadopt-backend -- python -m app.cli db status
 
 Every command answers 0 on success, 1 on a refusal or failure with the error's name, and 2 on a
 usage error.
+
+## Checking the model services
+
+The owner's admin page has a **Model services** card (`POST /api/admin/model-check`, the owner only). **Check now**
+opens a TCP connection and a TLS handshake to each model provider in use, then sends each model the backend asks one
+small request, OpenRouter's fallback model included, and shows each step with its time and, unless it passed, what most
+likely went wrong. It shows from the backend itself whether PSNC can be reached, with no VPN. The answer has the shape
+of the IETF health-check draft (`application/health+json`). Each run costs a few tokens, so no probe calls it. Below
+the checks the card says whether alerts are on ("Alerts" below).
+
+## Alerts
+
+The backend tells the team's chat what only it can see going wrong, through an incoming webhook: `ALERT_WEBHOOK_URL`, a
+Mattermost incoming webhook (Slack's takes the same body). The URL is a secret, since whoever has it can post to the
+channel: it belongs in the cluster's secret (`iadopt-backend-secrets`) or your own `.env`, never in the repository. The
+backend never logs, returns or shows it: its path, which names the hook, is taken out of every log line as the keys
+are, also out of the HTTP library's own lines at `IADOPT_LOG_LEVEL=DEBUG`. Empty switches alerts off; each alert is
+logged all the same.
+
+What is posted, each post naming the host it came from, which on the cluster is the pod:
+
+* **PSNC can't be reached**: once an outage, when the breaker first pauses PSNC ("When PSNC cannot answer"), with why
+  and what runs do meanwhile;
+* **PSNC answers again**: once, when a request sent after the outage began is answered, with how long it lasted;
+* **A run went to the fallback** although PSNC answered, because nothing it gave could be used: at most once an hour;
+* **A run failed on the fallback**, so its user got an error: at most once an hour.
+
+A post never holds a definition, an answer, a user or a key. Posts go out in the background, one try with 5 seconds to
+connect and 5 for each read of the answer, so a run never waits for one. A redirect is not followed: it counts as a
+post that failed, since the post would go on without its text. A post that fails is logged with the HTTP status or
+the error's class alone. What was
+posted lives in the backend process: a restart forgets it, so an outage that a restart interrupts can end without its
+"answers again". The **Model services** card says whether alerts are on and has **Send test alert**, which posts a
+test alert now and says whether the webhook took it; each test is audited (`admin.alert_tested`). These alerts come
+from the backend, so they cannot tell that the backend itself is down: that needs a monitor outside it.
 
 ## Database
 

@@ -3,7 +3,8 @@
 Those tests script a provider's answers request by request, one decomposition answer at a time. ``conftest.py``
 applies this switch to every test module but ``test_best_pipeline.py``, which checks that the pipeline goes through
 exactly what it switches off: the measured prompt then shows today's 25 examples and states no matrix, without a request
-or a recorded call, and the fill prompt goes out once, as before.
+or a recorded call, and the fill prompt goes out once, as before. Nor does it apply to ``test_fallback.py``, whose runs
+take the whole pipeline to OpenRouter.
 """
 
 from __future__ import annotations
@@ -14,14 +15,15 @@ from typing import Any
 
 import pytest
 
-BEST_PIPELINE_TESTS = "test_best_pipeline"
+BEST_PIPELINE_TESTS = ("test_best_pipeline", "test_fallback")
+"""The test modules that run the whole best pipeline."""
 
 
 class _NoNetwork:
     """A session that refuses every request: nothing reaches PSNC from a switched-off step."""
 
     def post(self, url: str, *args: Any, **kwargs: Any) -> Any:
-        raise RuntimeError(f"No test outside test_best_pipeline.py may send a request to {url}.")
+        raise RuntimeError(f"No test outside {', '.join(BEST_PIPELINE_TESTS)} may send a request to {url}.")
 
 
 def switch_best_pipeline_off(monkeypatch: pytest.MonkeyPatch) -> None:

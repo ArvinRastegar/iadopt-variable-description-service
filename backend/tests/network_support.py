@@ -8,7 +8,8 @@ A test that needs the network to say something tells it: :meth:`FakeNetwork.publ
 registry then serves and the query service knows), :meth:`FakeNetwork.retract`, :meth:`FakeNetwork.supersede`
 (also for a fork), :meth:`FakeNetwork.know` (a nanopublication the query service knows without serving it), and
 ``down`` for an outage. It answers the three queries of ``nanopub_network`` the way the real query service does:
-a version counts as replaced or retracted only when the network knows the one that replaces or retracts it.
+a version counts as replaced or retracted only when the network knows the one that replaces or retracts it. A query
+run at the query service's API (``/api/RA…/<name>``, as for the I-ADOPT catalogue) lists :attr:`FakeNetwork.catalogue`.
 """
 
 from __future__ import annotations
@@ -63,6 +64,8 @@ class FakeNetwork:
         self.trig: Dict[str, str] = {}
         self.variables: List[str] = []
         """What the query for the service's current variables lists, in order."""
+        self.catalogue: List[str] = []
+        """What a query run at the query service's API lists (the I-ADOPT catalogue's), in order."""
         self.down: Optional[str] = None
         """``query``, ``registry`` or ``both``: that part answers nothing (a connection error)."""
         self.timeout: Optional[str] = None
@@ -167,13 +170,15 @@ class FakeNetwork:
             timeout: Optional[float] = None) -> requests.Response:
         """What ``requests.Session.get`` would answer."""
         self.requests.append(url)
-        part = "query" if url.endswith("/repo/meta") else "registry"
+        api = "/api/RA" in url
+        part = "query" if url.endswith("/repo/meta") or api else "registry"
         if self.down in (part, "both"):
             raise requests.ConnectionError(f"fake network: the {part} is down")
         if self.timeout == part:
             raise requests.Timeout(f"fake network: the {part} timed out")
         if part == "query":
-            rows = self._sparql((params or {}).get("query", ""))
+            # The catalogue's query lists a variable once per object of interest: here twice each.
+            rows = [{"np": uri} for uri in self.catalogue for _ in "ab"] if api else self._sparql((params or {}).get("query", ""))
             body = {"head": {"vars": []}, "results": {"bindings": [
                 {name: {"type": "uri" if value.startswith("https://") else "literal", "value": value}
                  for name, value in row.items()} for row in rows]}}
