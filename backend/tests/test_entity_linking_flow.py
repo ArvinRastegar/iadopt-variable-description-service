@@ -19,7 +19,7 @@ import pytest
 import requests
 
 from app.core.config import settings
-from app.services import entity_choice, entity_linking, vocabularies
+from app.services import entity_choice, entity_linking, provider_health, vocabularies
 
 VOCAB = pathlib.Path(__file__).resolve().parent / "fixtures" / "vocabularies"
 TERM = "depth"
@@ -150,7 +150,8 @@ def test_the_request_is_the_measured_one_with_the_configured_key(world):
     (call,) = fake.post_calls
     assert call["url"].endswith("/v1/chat/completions")
     assert call["headers"]["Authorization"] == "Bearer test-key"
-    assert call["timeout"] == entity_linking.CHAT_TIMEOUT_S
+    # Connecting, TLS handshake included, has PSNC's own limit, as every request to PSNC has (provider_health).
+    assert call["timeout"] == (provider_health.CONNECT_TIMEOUT_S, entity_linking.CHAT_TIMEOUT_S)
     body = call["json"]
     assert body["model"] == "Qwen3.8-27B" and body["temperature"] == 0 and body["max_tokens"] == 1
     assert body["chat_template_kwargs"] == {"enable_thinking": False}
@@ -365,6 +366,28 @@ def test_an_openrouter_refusal_aborts_linking_and_names_openrouter(world, monkey
     with pytest.raises(RuntimeError, match=r"^OpenRouter refused the entity-linking request \(HTTP 401\)\.$"):
         entity_linking.choose_candidate(TERM, DEFINITION, OPENROUTER_RUN)
     assert len(fake.post_calls) == 1
+
+
+def pause_psnc() -> None:
+    for _ in range(provider_health.FAILURES_TO_PAUSE):
+        provider_health.PSNC.not_reached("TLS handshake timed out")
+
+
+def test_a_paused_psnc_is_not_asked_to_link(world):
+    fake = world([FakeResponse(chat("0"))])
+    pause_psnc()
+    with pytest.raises(provider_health.PsncPaused):
+        entity_linking.choose_candidate(TERM, DEFINITION)
+    assert fake.post_calls == []
+
+
+def test_linking_on_openrouter_goes_on_while_psnc_is_paused_without_psncs_connect_limit(world, monkeypatch):
+    monkeypatch.setattr(settings, "openrouter_api_key", "test-openrouter-key")
+    fake = world([FakeResponse(chat(label_of("om:Depth"), reasoning=None))])
+    pause_psnc()
+    assert entity_linking.choose_candidate(TERM, DEFINITION, OPENROUTER_RUN).key == "om:Depth"
+    (call,) = fake.post_calls
+    assert call["timeout"] == entity_linking.CHAT_TIMEOUT_S
 
 
 def test_an_openrouter_run_without_a_key_asks_nobody(world, monkeypatch):

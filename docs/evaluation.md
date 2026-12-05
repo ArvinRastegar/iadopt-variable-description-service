@@ -36,7 +36,7 @@ Ten repetitions with 20, 25 and 30 examples gave the same level, so more than 20
 
 ## How a release is checked
 
-- Every push runs more than 1,100 automated tests, the frontend build and the container builds.
+- Every push runs more than 900 automated tests, the frontend build and the container builds.
 - Before a release the service runs on all 102 reference variables and is scored. Each variable is left out of its own examples, so no prompt shows the answer that is scored. It has to reach a fixed score, so this check is there to catch regressions.
 - Tests make sure that the examples picked, the matrix question and the final prompt are exactly the ones tested in the lab.
 

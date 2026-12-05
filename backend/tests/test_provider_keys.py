@@ -43,7 +43,7 @@ from app.core.config import settings
 from app.core.logging import KeysFilter
 from app.core.provider_keys import REDACTED, without_keys
 from app.core.state import app_state
-from app.services import entity_linking, label_comment, llm
+from app.services import entity_linking, label_comment, llm, provider_health
 from app.services.call_log import MAX_ERROR_CHARS
 from app.services.vocabularies import Candidate
 
@@ -562,7 +562,10 @@ class QuotedByTheProviderTests(RunTestCase):
                         raise error
 
                     client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=failing)))
+                    # Every request is sent: PSNC's breaker would pause it after two connection errors
+                    # (test_provider_health.py), and a request not sent tells nothing to scrub.
                     with self.subTest(provider=provider, error=type(error).__name__, route=route), self.key(provider, GOOD_KEY), \
+                            patch.object(provider_health.PSNC, "failures_to_pause", sys.maxsize), \
                             patch.object(llm, "get_http_session", return_value=SimpleNamespace(post=failing)), \
                             patch.object(llm, "get_openai_client", return_value=client), \
                             patch.object(pipeline, "get_openai_client", return_value=client), captured(as_configured=False) as out:

@@ -1,4 +1,5 @@
 import logoUrl from '../../logo.svg';
+import logoDarkUrl from '../../logo-dark.svg';
 
 /** Credits, carried over from the previous footer. */
 export function SiteFooter() {
@@ -8,7 +9,9 @@ export function SiteFooter() {
         <h2 id="credits-heading" className="sr-only">Acknowledgements and contributors</h2>
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(240px,100%),1fr))] gap-8">
           <div className="flex flex-col gap-3">
-            <img src={logoUrl} alt="I-ADOPT" className="block h-10 w-auto self-start" />
+            {/* Each theme has its own logo, as in the header. */}
+            <img src={logoUrl} alt="I-ADOPT" className="block h-10 w-auto self-start dark:hidden" />
+            <img src={logoDarkUrl} alt="I-ADOPT" className="hidden h-10 w-auto self-start dark:block" />
             <p className="m-0 text-[13px] leading-[19px] text-text-2">
               Variable Description Service, built by the GO FAIR Foundation and the Karlsruhe Institute of Technology (KIT).
             </p>

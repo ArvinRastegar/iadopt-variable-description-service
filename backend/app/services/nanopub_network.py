@@ -265,7 +265,12 @@ def _iri_list(uris: Sequence[str]) -> str:
 
 
 def _select(query: str, *, what: str) -> List[Dict[str, str]]:
-    """Run a SELECT query on the query service's meta repository and return its rows as plain strings.
+    """Run a SELECT query on the query service's meta repository and return its rows; problems are :func:`_rows`'s."""
+    return _rows(_meta_url(), {"query": query}, what=what)
+
+
+def _rows(url: str, params: Optional[Dict[str, str]], *, what: str) -> List[Dict[str, str]]:
+    """Ask the query service for SPARQL JSON results and return their rows as plain strings.
 
     Raises:
         NetworkProblem: If the query service cannot be reached, times out, or gives an answer that is not
@@ -273,8 +278,8 @@ def _select(query: str, *, what: str) -> List[Dict[str, str]]:
     """
     try:
         response = get_http_session().get(
-            _meta_url(),
-            params={"query": query},
+            url,
+            params=params,
             headers={"Accept": "application/sparql-results+json"},
             timeout=QUERY_TIMEOUT_SECONDS,
         )
@@ -393,6 +398,40 @@ def current_nanopubs_signed_with(public_key: str) -> List[Tuple[str, str]]:
     """
     key = Literal(public_key).n3()
     return [(row["np"], row.get("date", "")) for row in _select(KEY_VARIABLES_QUERY % (key, key), what="list this service's variables")]
+
+
+GRLC_QUERY = URIRef("https://w3id.org/kpxl/grlc/grlc-query")
+"""The type of a query that a query nanopublication defines, which the query service's API runs by name."""
+
+
+def query_api_url(nanopub: Nanopub) -> str:
+    """Where the query service's API runs the one query a query nanopublication defines.
+
+    The address is ``<NANOPUB_QUERY_URL>/api/<artifact code>/<query name>``, the query's name being the last part of
+    its IRI, as Nanodash and the I-ADOPT catalogue's export call it.
+
+    Raises:
+        NetworkProblem: When the nanopublication defines no query or more than one.
+    """
+    queries = sorted({str(s) for s in nanopub.assertion.subjects(RDF.type, GRLC_QUERY) if isinstance(s, URIRef)})
+    match = NANOPUB_URI.match(str(nanopub.metadata.np_uri))
+    if not match:
+        raise NetworkProblem("query", "bad_answer", "The nanopublication network gave a query nanopublication without a URI.")
+    if len(queries) != 1:
+        raise NetworkProblem(
+            "query", "bad_answer",
+            f"The nanopublication network gave a query nanopublication that defines {len(queries)} queries, not one.",
+        )
+    name = queries[0].rstrip("/").rsplit("/", 1)[-1]
+    return f"{settings.nanopub_query_url.rstrip('/')}/api/{match.group(1)}/{name}"
+
+
+def api_rows(url: str, *, what: str) -> List[Dict[str, str]]:
+    """Run a query at the query service's API (:func:`query_api_url`) and return its rows as plain strings.
+
+    A query service that cannot answer raises the :class:`NetworkProblem` of the request, as for :func:`chain_states`.
+    """
+    return _rows(url, None, what=what)
 
 
 @dataclass(frozen=True)

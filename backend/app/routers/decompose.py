@@ -35,7 +35,7 @@ from ..pipeline import prompt_setup, run_pipeline, stream_pipeline_events
 from ..schemas import DecomposeResponse, ModelOptionsResponse
 from ..schemas.responses import ProviderConfig
 from ..schemas.requests import DecomposeRequest
-from ..services.call_log import CallLog, ModelCall
+from ..services.call_log import CallLog, ModelCall, Served
 from ..services.llm import resolve_model_name, resolve_model_provider, stream_event
 from ..usage import Outcome, daily_limit
 
@@ -58,14 +58,22 @@ with one. Such a key is refused before there is a call (``core.provider_keys``);
 HTTP libraries refuse nevertheless, and they start with these words also with the key taken out."""
 
 
-def _audit_metadata(req: DecomposeRequest, record_id: Optional[str]) -> Dict[str, Any]:
-    """Return what the audit log keeps about a run: the model choice and its record, not the content."""
-    return {
+def _audit_metadata(req: DecomposeRequest, record_id: Optional[str], served: Optional[Served] = None) -> Dict[str, Any]:
+    """Return what the audit log keeps about a run: the model choice and its record, not the content.
+
+    ``served_provider`` and ``served_model`` name the route the run's answer was asked from last: the requested one,
+    or the fallback's (``pipeline.fallback_route``); they are left out when the run never got that far.
+    """
+    metadata: Dict[str, Any] = {
         "model_provider": req.model_provider,
         "model_name": req.model_name,
         "disable_thinking": req.disable_thinking,
         "record_id": record_id,
     }
+    if served is not None:
+        metadata["served_provider"] = served.provider
+        metadata["served_model"] = served.model
+    return metadata
 
 
 def _is_bad_request(req: DecomposeRequest) -> bool:
@@ -173,22 +181,28 @@ def _record_run(
     error: Optional[str],
     calls: Sequence[ModelCall] = (),
     choices: Optional[Dict[str, Any]] = None,
+    served: Optional[Served] = None,
 ) -> Optional[str]:
     """Write a run to the account's decomposition record; a failure here never fails the run.
 
     ``calls`` are the requests the run sent to a model, recorded with it, and ``choices`` what the run
-    chose on the measured path.
+    chose on the measured path. The run's provider and model are ``served``, the route its answer was asked
+    from last (the fallback's when PSNC failed), else the requested ones.
 
     Returns:
         The new record's id, or ``None`` when nothing was recorded.
     """
+    measured: Optional[bool] = None
+    if served is not None:
+        provider, model, measured = served.provider, served.model, served.measured
+    else:
+        try:
+            provider = resolve_model_provider(req.model_provider)
+            model = resolve_model_name(req.model_name, provider)
+        except ValueError:
+            provider, model = req.model_provider or "", req.model_name or ""
     try:
-        provider = resolve_model_provider(req.model_provider)
-        model = resolve_model_name(req.model_name, provider)
-    except ValueError:
-        provider, model = req.model_provider or "", req.model_name or ""
-    try:
-        setup, prompt_sha256 = prompt_setup(provider)
+        setup, prompt_sha256 = prompt_setup(provider, measured=measured)
     except Exception:
         logger.exception("Could not fingerprint the prompt setup.")
         setup, prompt_sha256 = "", None
@@ -306,7 +320,7 @@ def decompose_stream(
                             result=final_payload,
                             error=None,
                             calls=calls.calls(),
-                            choices=calls.choices(),
+                            choices=calls.choices(), served=calls.served(),
                         )
                         if isinstance(final_payload, dict):
                             line = stream_event("final", data={**final_payload, "record_id": record_id})
@@ -337,7 +351,7 @@ def decompose_stream(
                     result=None,
                     error=error_detail or "The decomposition stopped before it finished.",
                     calls=calls.calls(),
-                    choices=calls.choices(),
+                    choices=calls.choices(), served=calls.served(),
                 )
             auth_store.audit_event(
                 action="decompose.stream",
@@ -345,7 +359,7 @@ def decompose_stream(
                 request=request,
                 status_code=status_code,
                 latency_ms=round((time.perf_counter() - start) * 1000),
-                metadata=_audit_metadata(req, record_id),
+                metadata=_audit_metadata(req, record_id, calls.served()),
                 error=error_detail,
             )
 
@@ -393,7 +407,7 @@ def decompose(
         use.finish(Outcome.SUCCESS)
         record_id = _record_run(
             user=user, request=request, req=req, started_at=started_at, result=result, error=None, calls=calls.calls(),
-            choices=calls.choices(),
+            choices=calls.choices(), served=calls.served(),
         )
         auth_store.audit_event(
             action="decompose",
@@ -401,7 +415,7 @@ def decompose(
             request=request,
             status_code=200,
             latency_ms=round((time.perf_counter() - start) * 1000),
-            metadata=_audit_metadata(req, record_id),
+            metadata=_audit_metadata(req, record_id, calls.served()),
         )
         return DecomposeResponse(**result, record_id=record_id)
     except ValueError as e:
@@ -413,7 +427,7 @@ def decompose(
             request=request,
             status_code=400,
             latency_ms=round((time.perf_counter() - start) * 1000),
-            metadata=_audit_metadata(req, None),
+            metadata=_audit_metadata(req, None, calls.served()),
             error=detail,
         )
         raise HTTPException(status_code=400, detail=detail) from e
@@ -422,7 +436,7 @@ def decompose(
         detail = without_keys(e)
         record_id = _record_run(
             user=user, request=request, req=req, started_at=started_at, result=None, error=detail, calls=calls.calls(),
-            choices=calls.choices(),
+            choices=calls.choices(), served=calls.served(),
         )
         auth_store.audit_event(
             action="decompose",
@@ -430,7 +444,7 @@ def decompose(
             request=request,
             status_code=500,
             latency_ms=round((time.perf_counter() - start) * 1000),
-            metadata=_audit_metadata(req, record_id),
+            metadata=_audit_metadata(req, record_id, calls.served()),
             error=detail,
         )
         raise HTTPException(status_code=500, detail=detail) from e
@@ -439,7 +453,7 @@ def decompose(
         detail = f"Unexpected backend error: {without_keys(e)}"
         record_id = _record_run(
             user=user, request=request, req=req, started_at=started_at, result=None, error=detail, calls=calls.calls(),
-            choices=calls.choices(),
+            choices=calls.choices(), served=calls.served(),
         )
         auth_store.audit_event(
             action="decompose",
@@ -447,7 +461,7 @@ def decompose(
             request=request,
             status_code=500,
             latency_ms=round((time.perf_counter() - start) * 1000),
-            metadata=_audit_metadata(req, record_id),
+            metadata=_audit_metadata(req, record_id, calls.served()),
             error=detail,
         )
         raise HTTPException(status_code=500, detail=detail) from e

@@ -32,6 +32,7 @@ You get the parts:
 - Checks the answer against a schema and shows you what is wrong with it
 - Links the parts to controlled vocabularies, where the model chooses from a list of real entries
 - Shows the result as a diagram you can edit, with a list of the parts and a text editor
+- Says whether the variable is already in the [I-ADOPT catalogue](https://github.com/mabablue/catalogue): the same definition, or the closest variable for you to judge, with two more on request
 - Exports SVG, PNG and Turtle, and publishes signed nanopublications with your ORCID iD
 - Has accounts with roles, an audit log and a research export
 
@@ -56,7 +57,7 @@ Model answers are drafts. A person always has the last word.
 
 ## Built with
 
-Python, FastAPI, SQLite, React, TypeScript, Docker and GitHub Actions. More than 1,100 automated tests run in CI, and before a release the service is scored on 102 reference cases, each without its own answer among the examples.
+Python, FastAPI, SQLite, React, TypeScript, Docker and GitHub Actions. More than 900 automated tests run in CI, and before a release the service is scored on 102 reference cases, each without its own answer among the examples.
 
 ## Run it locally
 

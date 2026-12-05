@@ -147,6 +147,8 @@ def test_decompose_stream_event_sequence(base_url, auth_cookies):
             "enriched_json",
             "ttl",
             "record_id",
+            "model_provider",
+            "model_name",
         } == set(events[-1]["data"].keys())
         for e in events[:-1]:
             assert e["type"] == "raw_delta"

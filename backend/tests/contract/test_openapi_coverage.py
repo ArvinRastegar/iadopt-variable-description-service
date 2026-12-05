@@ -15,6 +15,9 @@ import app.main as m  # type: ignore[import-not-found]
 EXPECTED_PATHS = {
     "/api/admin/audit",
     "/api/admin/stats",
+    "/api/admin/model-check",
+    "/api/admin/alerts",
+    "/api/admin/alerts/test",
     "/api/admin/users",
     "/api/admin/users/{user_id}",
     # accounts-roles, section 9 (added at the increment-1 tests gate, G-018).
@@ -81,6 +84,9 @@ EXPECTED_SCHEMAS = {
     "AuditResponse",
     "AuditEvent",
     "AdminStatsResponse",
+    "ModelCheckResponse",
+    "AlertsResponse",
+    "AlertTestResponse",
     "ReadyzResponse",
     "StatusOkResponse",
     "StartRecordRequest",

@@ -1,4 +1,4 @@
-"""Admin routes: stats, audit log, accounts and the records export, each behind its capability."""
+"""Admin routes: stats, audit log, the model check, accounts and the records export, each behind its capability."""
 
 from __future__ import annotations
 
@@ -19,8 +19,19 @@ from ..auth import utc_now
 from ..core.dependencies import API_PREFIX, account_store, auth_store, public_user, require_current_user
 from ..oidc.settings import current as sign_in_settings
 from ..record_export import export_file_name, iter_file, write_export
-from ..schemas import AccountHistoryResponse, AdminStatsResponse, AuditResponse, UserResponse, UsersResponse
+from ..schemas import (
+    AccountHistoryResponse,
+    AdminStatsResponse,
+    AlertsResponse,
+    AlertTestResponse,
+    AuditResponse,
+    ModelCheckResponse,
+    UserResponse,
+    UsersResponse,
+)
 from ..schemas.requests import AccountActionRequest, AdminCreateUserRequest, AdminUpdateUserRequest
+from ..services import alerts
+from ..services.model_check import run_model_check
 from .system import readiness_checks
 
 router = APIRouter()
@@ -124,6 +135,67 @@ def admin_stats() -> Dict[str, Any]:
 def admin_audit(limit: int = 100, offset: int = 0) -> Dict[str, Any]:
     """Return a page of audit events."""
     return {"events": auth_store.get_audit_events(limit=limit, offset=offset)}
+
+
+@router.post(
+    f"{API_PREFIX}/admin/model-check",
+    response_model=ModelCheckResponse,
+    response_model_exclude_none=True,
+    dependencies=[Depends(require(Capability.MANAGE_ADMINS))],
+    tags=["Admin"],
+)
+def admin_model_check(request: Request, owner: Dict[str, Any] = Depends(require_current_user)) -> Dict[str, Any]:
+    """Ask each model service in use for real and say what came back; the owner only.
+
+    Readiness says only that the keys are set; this opens a connection to each provider and sends each model the
+    backend uses one small request (``services.model_check``). It costs a few tokens, which is why it is a ``POST``
+    for the owner alone and no probe calls it. Every run is audited with its answer, which holds no key.
+    """
+    result = run_model_check()
+    auth_store.audit_event(
+        action="admin.model_checked",
+        user=owner,
+        request=request,
+        status_code=200,
+        response_payload=result,
+    )
+    return result
+
+
+@router.get(
+    f"{API_PREFIX}/admin/alerts",
+    response_model=AlertsResponse,
+    dependencies=[Depends(require(Capability.MANAGE_ADMINS))],
+    tags=["Admin"],
+)
+def admin_alerts() -> Dict[str, Any]:
+    """Say whether alerts go to the team's chat (``services.alerts``); the owner only, and never the webhook's URL."""
+    return {"configured": alerts.configured()}
+
+
+@router.post(
+    f"{API_PREFIX}/admin/alerts/test",
+    response_model=AlertTestResponse,
+    response_model_exclude_none=True,
+    dependencies=[Depends(require(Capability.MANAGE_ADMINS))],
+    tags=["Admin"],
+)
+def admin_test_alert(request: Request, owner: Dict[str, Any] = Depends(require_current_user)) -> Dict[str, Any]:
+    """Post a test alert to the team's chat now and say whether the webhook took it; the owner only.
+
+    It waits for the webhook's answer, within ``alerts.POST_TIMEOUT_S``, so that the owner sees whether alerts arrive.
+    Every test is audited with its answer, which never holds the URL.
+    """
+    problem = alerts.send_test()
+    result: Dict[str, Any] = {"sent": problem is None, "detail": problem}
+    auth_store.audit_event(
+        action="admin.alert_tested",
+        user=owner,
+        request=request,
+        status_code=200,
+        response_payload=result,
+    )
+    return result
 
 
 @router.get(

@@ -29,6 +29,7 @@ from ..clients.psnc_client import psnc_chat_headers
 from ..core.config import PSNC_MODEL_PROVIDER, settings
 from ..core.provider_keys import without_keys
 from ..core.state import app_state
+from . import provider_health
 from .call_log import CallLog, start_call
 from .measured_prompt import ANSWER_KEY_ORDER, load_demonstrations
 from .psnc_failures import named, refused, request_failure
@@ -323,7 +324,13 @@ def retrieve_examples(
         pending.finish("error", error=named(cause, "Check the PSNC key in the backend's settings."))
         return fallback_examples(leave_out=leave_out)
     try:
-        response = get_http_session().post(
+        provider_health.PSNC.before_request()
+    except provider_health.PsncPaused as error:
+        pending.finish("error", error=named(f"embedding request not sent: {error}", "PSNC is not answering for now."))
+        return fallback_examples(leave_out=leave_out)
+    try:
+        response = provider_health.post(
+            get_http_session(),
             embeddings_url(),
             headers=headers,
             json={"model": EMBEDDING_MODEL, "input": [definition]},

@@ -1,8 +1,9 @@
-"""Names for the best pipeline's requests to PSNC that bring nothing to use, each with a short hint.
+"""Names for the best pipeline's requests that bring nothing to use, each with a short hint.
 
 Every failure of the embedding request and of the matrix finder is recorded in the run's call log as
 ``<cause>. <hint>.``: what happened, then what it most likely means. A provider's response body and the keys are never
-part of it.
+part of it. The requests go to PSNC, and the matrix finder's also to OpenRouter on the fallback (``pipeline``): each
+text names the provider asked, PSNC unless ``provider`` says otherwise.
 
 Depends only on ``requests``.
 """
@@ -19,39 +20,42 @@ def named(cause: str, hint: str) -> str:
     return f"{cause} {hint}" if cause.endswith(".") else f"{cause}. {hint}"
 
 
-def status_hint(status: Optional[int]) -> str:
-    """What an HTTP status from PSNC most likely means, in a few words."""
+def status_hint(status: Optional[int], provider: str = "PSNC") -> str:
+    """What an HTTP status from a provider most likely means, in a few words."""
     if status in (401, 403):
-        return "The PSNC key was refused."
+        return f"The {provider} key was refused."
     if status == 429:
-        return "PSNC's limit or budget was reached."
+        return f"{provider}'s limit or budget was reached."
     if status is not None and 500 <= status < 600:
-        return "PSNC had a server error."
-    return "PSNC refused the request."
+        return f"{provider} had a server error."
+    return f"{provider} refused the request."
 
 
-def refused(what: str, status: Optional[int]) -> str:
-    """A request PSNC answered with a status other than 200: ``<what> refused: HTTP <status>.`` and its hint."""
-    return f"{what} refused: HTTP {status}. {status_hint(status)}"
+def refused(what: str, status: Optional[int], provider: str = "PSNC") -> str:
+    """A request answered with a status other than 200: ``<what> refused: HTTP <status>.`` and its hint."""
+    return f"{what} refused: HTTP {status}. {status_hint(status, provider)}"
 
 
-def request_failure(what: str, error: BaseException, seconds: float, slow: str) -> str:
-    """Name a request to PSNC that brought no answer.
+def request_failure(what: str, error: BaseException, seconds: float, slow: str, provider: str = "PSNC") -> str:
+    """Name a request that brought no answer.
 
     Args:
         what: The request, such as ``embedding request`` or ``matrix finder``.
         error: What sending it raised.
         seconds: Its timeout.
         slow: The hint for a timeout.
+        provider: The provider asked, as the texts name it.
 
     Returns:
-        ``<what> timed out after <seconds> s.``, ``<what> refused: HTTP <status>.`` or ``<what> failed: <error
-        name>.``, each with its hint.
+        ``<what> could not connect within <seconds> s.``, ``<what> timed out after <seconds> s.``, ``<what> refused:
+        HTTP <status>.`` or ``<what> failed: <error name>.``, each with its hint.
     """
+    if isinstance(error, requests.ConnectTimeout):  # also a TLS handshake that did not finish (provider_health)
+        return f"{what} could not connect within {seconds:g} s. No connection to {provider}."
     if isinstance(error, requests.Timeout):
         return f"{what} timed out after {seconds:g} s. {slow}"
     if isinstance(error, requests.HTTPError):
-        return refused(what, getattr(getattr(error, "response", None), "status_code", None))
+        return refused(what, getattr(getattr(error, "response", None), "status_code", None), provider)
     if isinstance(error, requests.RequestException):
-        return f"{what} failed: {type(error).__name__}. No connection to PSNC."
+        return f"{what} failed: {type(error).__name__}. No connection to {provider}."
     return f"{what} failed: {type(error).__name__}. The backend could not send it."

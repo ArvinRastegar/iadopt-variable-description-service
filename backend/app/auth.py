@@ -1055,8 +1055,9 @@ class AuthStore:
             if isinstance(event.get("latency_ms"), int):
                 latencies.append(event["latency_ms"])
             metadata = event.get("metadata_json") or {}
-            model_provider = metadata.get("model_provider")
-            model_name = metadata.get("model_name")
+            # The model that answered, the fallback's when a run on PSNC went there; else the one asked for.
+            model_provider = metadata.get("served_provider") or metadata.get("model_provider")
+            model_name = metadata.get("served_model") or metadata.get("model_name")
             if model_provider or model_name:
                 key = " / ".join(value for value in [model_provider, model_name] if value)
                 model_usage[key] = model_usage.get(key, 0) + 1

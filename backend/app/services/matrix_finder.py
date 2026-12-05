@@ -13,8 +13,9 @@ answers named the right matrix in 82% of the variables.
   the most similar last, as the lab's ``knowledge.nearest_last`` orders them.
 - :func:`read_answer` reads an answer as strictly as the lab's ``knowledge.requested`` and
   ``walk.facts_from_direct``: anything else states nothing.
-- :func:`find_matrix` sends the request (temperature 0, at most 700 answer tokens, 20 seconds, no retry) and records it
-  as a call of the purpose ``matrix``, each failure named for what it is.
+- :func:`find_matrix` sends the request (temperature 0, at most 700 answer tokens, 20 seconds, no retry) to PSNC, or to
+  OpenRouter on the fallback (``pipeline``), and records it as a call of the purpose ``matrix``, each failure named for
+  what it is.
 """
 
 from __future__ import annotations
@@ -28,11 +29,19 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Tuple
 
+import requests
+
 from ..clients.http import get_http_session
+from ..clients.openai_client import (
+    build_finder_openrouter_payload,
+    openrouter_chat_completions_url,
+    openrouter_chat_headers,
+)
 from ..clients.psnc_client import build_finder_psnc_payload, psnc_chat_completions_url, psnc_chat_headers
 from ..core.config import PSNC_MODEL_PROVIDER, settings
 from ..core.provider_keys import without_keys
 from ..core.state import app_state
+from . import provider_health
 from .call_log import CallLog, start_call
 from .lab_json import extract_json_object
 from .llm import chat_completion_text
@@ -43,8 +52,15 @@ MATRIX_KEYS = ("none", "40", "41", "42", "43", "44", "45")
 EXAMPLES = 102
 REBUILD = "Rebuild it with backend/tools/build_finder_data.py."
 NOT_REQUESTED = "matrix finder answer is not the requested JSON. No matrix is stated."
-NOT_A_COMPLETION = "matrix finder answer is not a chat completion. PSNC's answer is not in the expected form."
 _WORDS = re.compile(r"[a-z0-9]+")
+
+
+def not_a_completion(provider: str) -> str:
+    """The failure of a body that is no chat completion with a choice, from the provider so named."""
+    return f"matrix finder answer is not a chat completion. {provider}'s answer is not in the expected form."
+
+
+NOT_A_COMPLETION = not_a_completion("PSNC")
 
 
 @dataclass(frozen=True)
@@ -252,53 +268,76 @@ def statement(matrix: Optional[str]) -> str:
 
 
 def find_matrix(
-    definition: str, *, model: str, leave_out: Iterable[str] = frozenset(), calls: Optional[CallLog] = None
+    definition: str,
+    *,
+    model: str,
+    leave_out: Iterable[str] = frozenset(),
+    calls: Optional[CallLog] = None,
+    provider: str = PSNC_MODEL_PROVIDER,
 ) -> MatrixFinding:
     """Ask the finder once and read the matrix decision of its answer.
 
-    The request goes to PSNC's chat completions with the finder's settings (temperature 0, top_p 1, at most 700
-    answer tokens, reasoning off), a timeout of 20 seconds and no retry. It is recorded as a call of the purpose
-    ``matrix``: ``ok`` when its answer states a decision, ``unusable`` when the model answered but not with the requested
-    JSON, ``error`` when no answer came: also when PSNC's body is not a chat completion with a choice, or no usable key
-    let the request be sent.
+    The request goes to the chat completions of the run's provider, PSNC or OpenRouter on the fallback
+    (``pipeline``), with the finder's settings (temperature 0, top_p 1, at most 700 answer tokens, reasoning off), 5
+    seconds to connect, 20 to answer, and no retry. It is recorded as a call of the purpose ``matrix``: ``ok`` when its
+    answer states a decision, ``unusable`` when the model answered but not with the requested JSON, ``error`` when no
+    answer came: also when the provider's body is not a chat completion with a choice, or no usable key or a paused
+    PSNC (``provider_health``) let the request be sent.
 
     Args:
         definition: The definition as the prompt carries it, stripped.
-        model: The PSNC model of the run.
+        model: The model of the run, on that provider.
         leave_out: Lab ids the finder's examples may not show.
         calls: The run's call log.
+        provider: ``psnc`` or ``openrouter``.
 
     Returns:
         The finding; never raises for the request's failures, which state nothing.
     """
-    pending = start_call(calls, "matrix", PSNC_MODEL_PROVIDER, model)
+    on_psnc = provider == PSNC_MODEL_PROVIDER
+    name = "PSNC" if on_psnc else "OpenRouter"
+    pending = start_call(calls, "matrix", provider, model)
     try:
-        headers = psnc_chat_headers()
+        headers = psnc_chat_headers() if on_psnc else openrouter_chat_headers()
     except RuntimeError as error:
         cause = f"matrix finder not sent: {without_keys(error)}"
-        pending.finish("error", error=named(cause, "Check the PSNC key in the backend's settings."))
+        pending.finish("error", error=named(cause, f"Check the {name} key in the backend's settings."))
         return NO_FINDING
+    if on_psnc:
+        try:
+            provider_health.PSNC.before_request()
+        except provider_health.PsncPaused as error:
+            pending.finish("error", error=named(f"matrix finder not sent: {error}", "PSNC is not answering for now."))
+            return NO_FINDING
     data = current_finder()
-    body = build_finder_psnc_payload(model, finder_prompt(definition, leave_out=leave_out), **data.request)
+    prompt = finder_prompt(definition, leave_out=leave_out)
+    timeout = provider_health.timeout(FINDER_TIMEOUT_S)
     try:
-        response = get_http_session().post(psnc_chat_completions_url(), headers=headers, json=body,
-                                           timeout=FINDER_TIMEOUT_S)
+        if on_psnc:
+            response = provider_health.post(get_http_session(), psnc_chat_completions_url(), headers=headers,
+                                            json=build_finder_psnc_payload(model, prompt, **data.request),
+                                            timeout=timeout)
+        else:
+            response = get_http_session().post(openrouter_chat_completions_url(), headers=headers,
+                                               json=build_finder_openrouter_payload(model, prompt, **data.request),
+                                               timeout=timeout)
     except Exception as error:  # every failure states nothing; its name says why
-        slow = "PSNC's model did not answer in time."
-        pending.finish("error", error=request_failure("matrix finder", error, FINDER_TIMEOUT_S, slow))
+        slow = f"{name}'s model did not answer in time."
+        limit = provider_health.CONNECT_TIMEOUT_S if isinstance(error, requests.ConnectTimeout) else FINDER_TIMEOUT_S
+        pending.finish("error", error=request_failure("matrix finder", error, limit, slow, name))
         return NO_FINDING
     if response.status_code != 200:
-        pending.finish("error", error=refused("matrix finder", response.status_code))
+        pending.finish("error", error=refused("matrix finder", response.status_code, name))
         return NO_FINDING
     try:
         payload = response.json()
     except Exception:  # not JSON, or nested too deeply to read; requests' JSONDecodeError is a ValueError
-        pending.finish("error", error=NOT_A_COMPLETION)
+        pending.finish("error", error=not_a_completion(name))
         return NO_FINDING
     usage = payload.get("usage") if isinstance(payload, dict) else None
     choices = payload.get("choices") if isinstance(payload, dict) else None
     if not isinstance(choices, list) or not choices:
-        pending.finish("error", error=NOT_A_COMPLETION, usage=usage)
+        pending.finish("error", error=not_a_completion(name), usage=usage)
         return NO_FINDING
     try:
         matrix = read_answer(chat_completion_text(payload))

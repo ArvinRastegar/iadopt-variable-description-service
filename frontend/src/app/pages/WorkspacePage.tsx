@@ -9,6 +9,7 @@ import { EXAMPLE_TURTLE } from '@/lib/iadopt/example';
 import { MarkBestButton, MarkBestDialog, useMarkBestDialog } from '../components/MarkBestDialog';
 import { OpenTurtleButtons, useOpenTurtle } from '../components/OpenTurtle';
 import { PublishDialog, usePublishDialog } from '../components/PublishDialog';
+import { CataloguePanel } from '../components/workspace/CataloguePanel';
 import { DiagramView } from '../components/workspace/DiagramView';
 import { ExportMenu, useExport } from '../components/workspace/ExportMenu';
 import { Inspector } from '../components/workspace/Inspector';
@@ -72,6 +73,7 @@ export function WorkspacePage() {
         {/* One order on every screen: what you see first is what Tab and screen readers reach first. */}
         <aside aria-label="Definition and review" className="flex flex-col gap-6 border-b border-border bg-surface px-4 pt-[18px] pb-6 lg:w-[296px] lg:shrink-0 lg:overflow-y-auto lg:border-b-0 lg:border-r">
           <DefinitionPanel />
+          <CataloguePanel />
           <RunPanel />
           <ReviewPanel onMarkBest={() => void markBest.request()} />
         </aside>
