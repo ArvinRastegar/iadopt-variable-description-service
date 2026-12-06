@@ -35,7 +35,11 @@ export function WorkspacePage() {
 
   if (!workspace.hasContent && !workspace.decomposing) return <EmptyWorkspace />;
 
-  const identifier = workspace.variable?.getIri()?.split('/').pop();
+  // While a run goes, the previous result is not shown as current: the header names the definition
+  // being decomposed, and the Run and Review panels wait for the new result. A run that fails
+  // brings the previous result back.
+  const shown = workspace.decomposing ? null : workspace.variable;
+  const identifier = shown?.getIri()?.split('/').pop();
   const showNotice = Boolean(workspace.run) && !noticeClosed && !workspace.decomposing;
 
   return (
@@ -53,7 +57,7 @@ export function WorkspacePage() {
           </div>
           <div className="flex min-w-0 items-center gap-2.5">
             <h1 className="m-0 min-w-0 truncate text-[17px] leading-6 font-semibold tracking-[-0.01em]">
-              {workspace.variable ? variableTitle(workspace.variable) : workspace.definition || 'New variable'}
+              {shown ? variableTitle(shown) : workspace.definition || 'New variable'}
             </h1>
             <StatusPill />
           </div>
@@ -74,8 +78,12 @@ export function WorkspacePage() {
         <aside aria-label="Definition and review" className="flex flex-col gap-6 border-b border-border bg-surface px-4 pt-[18px] pb-6 lg:w-[296px] lg:shrink-0 lg:overflow-y-auto lg:border-b-0 lg:border-r">
           <DefinitionPanel />
           <CataloguePanel />
-          <RunPanel />
-          <ReviewPanel onMarkBest={() => void markBest.request()} />
+          {!workspace.decomposing && (
+            <>
+              <RunPanel />
+              <ReviewPanel onMarkBest={() => void markBest.request()} />
+            </>
+          )}
         </aside>
 
         <section aria-label="Decomposition" className="flex min-h-[560px] min-w-0 flex-1 flex-col lg:min-h-0">
