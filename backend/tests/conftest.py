@@ -14,9 +14,9 @@ developer's ``.env`` reaches a test, and no test reaches an identity provider bu
 starts itself. A test that needs a first admin sets ``increment1_support.BOOTSTRAP`` itself, as CI
 has no ``.env``. The OpenRouter fallback is switched off the same way (``FALLBACK_MODEL_NAME``): a developer's
 ``.env`` holds a real OpenRouter key, and a test whose PSNC fails would otherwise send its run there. The fallback's
-own tests switch it on with a fake OpenRouter (``test_fallback.py``). So are alerts (``ALERT_WEBHOOK_URL``): a test
-that pauses PSNC would otherwise post to the team's real chat. The alerts' own tests give them a fake webhook
-(``test_alerts.py``), and every test starts with no alert kind waiting and ends once its alerts went out.
+own tests switch it on with a fake OpenRouter (``test_fallback.py``). So is the monitor (``MONITOR_URL``,
+``MONITOR_TOKEN``): a test run would otherwise push its result to a real Gatus, which posts to the team's chat. The
+monitor's own tests give it a fake Gatus (``monitor_support.py``), and every test ends once what it reported went out.
 
 The best pipeline's extra requests (the examples' embedding, the matrix finder, two more fill answers) are switched
 off in every test module but ``test_best_pipeline.py``, which tests them, and ``test_fallback.py``
@@ -44,7 +44,7 @@ for _name in (
     "IADOPT_ENVIRONMENT", "IADOPT_AUTH_MODE", "IADOPT_OIDC_ISSUER", "IADOPT_OIDC_CLIENT_ID", "IADOPT_PUBLIC_URL",
     "IADOPT_OIDC_POST_LOGOUT", "IADOPT_TRUSTED_PROXY_HOPS", "IADOPT_SIGN_IN_LIMIT", "IADOPT_DAILY_DECOMPOSITIONS",
     "IADOPT_BOOTSTRAP_ADMIN_USERNAME", "IADOPT_BOOTSTRAP_ADMIN_PASSWORD", "IADOPT_BOOTSTRAP_ADMIN_DISPLAY_NAME",
-    "IADOPT_BOOTSTRAP_ADMIN_EMAIL", "FALLBACK_MODEL_NAME", "ALERT_WEBHOOK_URL",
+    "IADOPT_BOOTSTRAP_ADMIN_EMAIL", "FALLBACK_MODEL_NAME", "MONITOR_URL", "MONITOR_TOKEN",
 ):
     os.environ[_name] = ""
 
@@ -100,14 +100,12 @@ def _psnc_breaker_closed() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
-def _alerts_quiet() -> Iterator[None]:
-    """Every test starts with no alert kind waiting and ends once the alerts it told went out (``services.alerts``)."""
-    from app.services import alerts
+def _monitor_quiet() -> Iterator[None]:
+    """Every test ends once the results it reported to Gatus went out (``services.monitor``)."""
+    from app.services import monitor
 
-    alerts.reset()
     yield
-    alerts.flush()
-    alerts.reset()
+    monitor.flush()
 
 
 @pytest.fixture(autouse=True)

@@ -21,7 +21,8 @@ a copy of the original standard output and everything else goes to standard erro
 
 The gate measures the provider it names: no run goes to the OpenRouter fallback, and PSNC's circuit breaker never
 pauses PSNC in this process (``services.provider_health``), so that requests that could not reach PSNC are retried
-as they were before the breaker and the gate's results stay comparable with earlier runs.
+as they were before the breaker and the gate's results stay comparable with earlier runs. Its runs tell the monitor
+nothing (``services.monitor``): they measure the service, they are not its traffic.
 """
 
 from __future__ import annotations
@@ -176,9 +177,11 @@ def main(argument: str, out: Optional[TextIO] = None) -> None:
     out = out if out is not None else protocol_stream()
     out.write(json.dumps(run_description()) + "\n")
     if argument != "describe":
+        from app.core.config import settings
         from app.services import provider_health
 
         provider_health.PSNC.failures_to_pause = sys.maxsize  # see the module docstring
+        settings.monitor_url = ""  # likewise
         items: List[Dict[str, str]] = json.load(sys.stdin)
         with ThreadPoolExecutor(max_workers=max(1, int(argument))) as pool:
             for record in pool.map(decompose_one, items):

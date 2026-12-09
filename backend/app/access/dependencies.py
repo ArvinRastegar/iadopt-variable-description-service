@@ -52,7 +52,7 @@ ROUTE_CAPABILITIES: Dict[Tuple[str, str], Optional[Capability]] = {
     ("GET", f"{API_PREFIX}/admin/stats"): Capability.VIEW_ACTIVITY,
     ("GET", f"{API_PREFIX}/admin/audit"): Capability.VIEW_ACTIVITY,
     ("POST", f"{API_PREFIX}/admin/model-check"): Capability.MANAGE_ADMINS,
-    ("GET", f"{API_PREFIX}/admin/alerts"): Capability.MANAGE_ADMINS,
+    ("GET", f"{API_PREFIX}/admin/monitoring"): Capability.VIEW_ACTIVITY,
     ("POST", f"{API_PREFIX}/admin/alerts/test"): Capability.MANAGE_ADMINS,
     ("POST", f"{API_PREFIX}/nanopub/publish"): Capability.PUBLISH,
     # D-059: a pasted reference may name anyone's publication, so it is an admin's; owners retract their own below.

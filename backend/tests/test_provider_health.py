@@ -117,7 +117,7 @@ class BreakerTests(unittest.TestCase):
 
 class OutageTests(unittest.TestCase):
     """The breaker tells its listener once when an outage begins and once when it ends (``Change``), which
-    ``pipeline`` posts to the team's chat (``test_alerts.py``)."""
+    ``pipeline`` logs (``test_monitor.py``)."""
 
     def setUp(self) -> None:
         self.clock = Clock()

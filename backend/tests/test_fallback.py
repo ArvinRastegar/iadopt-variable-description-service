@@ -15,18 +15,19 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import sys
 import threading
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 from unittest.mock import patch
 
-import alerts_support
 import httpx
+import monitor_support
 import pytest
 import requests
 from test_best_pipeline import (ANSWER, BASE_URL, DEFINITION, MEASURED_SETTINGS, MODEL, RESULT_KEYS, Answer, Psnc,
-                                SerialPool, by_fields, chat, embedding, finder_says, fixed_ids, query_vector,
+                                SerialPool, by_fields, chat, embedding, finder_says, fixed_ids, happy, query_vector,
                                 session_places, statement_of, streamed)
 from test_best_pipeline import measured  # noqa: F401  (a fixture the ones below ask for)
 from test_quality_gate import container
@@ -35,7 +36,7 @@ from test_records import CLIENT, RecordTestCase
 from app import pipeline
 from app.clients import openai_client
 from app.core.config import settings
-from app.services import example_retrieval, measured_prompt, provider_health
+from app.services import example_retrieval, measured_prompt, monitor, provider_health
 from app.services.call_log import CallLog, Served
 
 FALLBACK_MODEL = "qwen/qwen3.8-27b"
@@ -397,98 +398,130 @@ def test_the_quality_gate_measures_psnc_alone(network, monkeypatch):
 
 
 # ------------------------------------------------------------------------------------------------
-# What the team's chat is told (services.alerts, test_alerts.py)
+# What Gatus is told (services.monitor, test_monitor.py)
 # ------------------------------------------------------------------------------------------------
 
-HOST = alerts_support.HOST
-FELL_BACK = (f"⚠️ **A run went to the fallback**: PSNC gave no usable answer for a run on {MODEL}, so it went on "
-             f"with {FALLBACK_MODEL} on OpenRouter (2026-12-05 14:03 UTC, `{HOST}`). Such runs are posted at most once "
-             f"an hour; the admin page's model usage counts them all.")
-FAILED = (f"🔴 **A run failed on the fallback**: {FALLBACK_MODEL} on OpenRouter gave no usable answer, so the user got "
-          f"an error (2026-12-05 14:03 UTC, `{HOST}`). Such failures are posted at most once an hour.")
+FELL_BACK = (monitor.PSNC_ANSWERS, False,
+             f"PSNC gave no usable answer for a run on {MODEL}, so it went on with {FALLBACK_MODEL} on OpenRouter.")
+FAILED = (monitor.RUNS_FINISH, False,
+          f"A run failed on {FALLBACK_MODEL} on OpenRouter, the fallback, so its user got an error.")
+PSNC_ANSWERED = (monitor.PSNC_ANSWERS, True, None)
+FINISHED = (monitor.RUNS_FINISH, True, None)
 DOWN = RuntimeError("upstream down")
 
 
-def headings(chat: alerts_support.Webhook) -> List[str]:
-    return [alerts_support.heading(text) for text in chat.texts()]
-
-
-def test_a_run_psnc_answered_unusably_tells_the_chat_that_it_went_to_the_fallback(network, monkeypatch):
-    network(psnc_answers_none(), openrouter_answers())
-    chat = alerts_support.install(monkeypatch)  # after the network, which would take its posts
+def test_a_run_psnc_answers_passes_both_run_checks(network, monkeypatch):
+    network(happy(fills=[chat(ANSWER)] * 3))
+    gatus = monitor_support.install(monkeypatch)  # after the network, which would take its requests
     run()
-    assert chat.texts() == [FELL_BACK]  # that it happened, never what the run was about
+    assert gatus.pushed() == [PSNC_ANSWERED, FINISHED]
 
 
-def test_a_stream_psnc_answered_unusably_tells_it_too(network, monkeypatch):
-    network(psnc_answers_none(stream=True), openrouter_answers(stream=True))
-    chat = alerts_support.install(monkeypatch)
+def test_a_stream_psnc_answers_passes_them_too(network, monkeypatch):
+    network(happy(fills=[chat(ANSWER)] * 2, stream=[streamed(ANSWER)]))
+    gatus = monitor_support.install(monkeypatch)
     stream()
-    assert chat.texts() == [FELL_BACK]
+    assert gatus.pushed() == [PSNC_ANSWERED, FINISHED]
 
 
-def test_a_run_whose_psnc_cannot_be_reached_tells_the_outage_alone(network, monkeypatch):
-    """The outage is told once, as it begins; the runs that go to the fallback meanwhile are not told one by one."""
+def test_a_run_psnc_answered_unusably_fails_the_psnc_check_and_finishes_on_the_fallback(network, monkeypatch):
+    network(psnc_answers_none(), openrouter_answers())
+    gatus = monitor_support.install(monkeypatch)
+    run()
+    assert gatus.pushed() == [FELL_BACK, FINISHED]  # the models, never what the run was about
+
+
+def test_a_stream_psnc_answered_unusably_does_so_too(network, monkeypatch):
+    network(psnc_answers_none(stream=True), openrouter_answers(stream=True))
+    gatus = monitor_support.install(monkeypatch)
+    stream()
+    assert gatus.pushed() == [FELL_BACK, FINISHED]
+
+
+def test_a_run_whose_psnc_cannot_be_reached_logs_the_outage_and_pushes_only_that_it_finished(network, monkeypatch,
+                                                                                           caplog):
+    """Gatus's own PSNC check sees the outage and posts it; the backend's log says when it began."""
     hang = requests.ReadTimeout(HANG)
     network(dict(embedding=[hang], finder=[hang], fill=[hang]), openrouter_answers())
-    chat = alerts_support.install(monkeypatch)
-    run()
-    [outage] = chat.texts()
-    assert alerts_support.heading(outage) == "PSNC can't be reached"
-    assert f"the last request: {provider_health.HANDSHAKE_TIMED_OUT}." in outage
-    assert outage.endswith(f"Runs on {MODEL} go to {FALLBACK_MODEL} on OpenRouter meanwhile; runs on PSNC's other "
-                           "models fail.")
+    gatus = monitor_support.install(monkeypatch)
+    with caplog.at_level(logging.WARNING, logger="app.pipeline"):
+        run()
+    assert gatus.pushed() == [FINISHED]
+    [outage] = [record.getMessage() for record in caplog.records if record.name == "app.pipeline"]
+    assert outage.startswith("PSNC can't be reached since ")
+    assert outage.endswith(f"({provider_health.HANDSHAKE_TIMED_OUT}); it is paused {provider_health.PAUSE_S:g} s at a "
+                           f"time, and runs on {MODEL} go to {FALLBACK_MODEL} on OpenRouter meanwhile.")
 
 
-def test_runs_while_psnc_is_paused_tell_nothing_more(network, monkeypatch):
+def test_the_quality_gate_tells_gatus_nothing(network, monkeypatch):
+    """The gate's runs measure the service and are not its traffic, so not even one PSNC answers is pushed."""
+    network(happy(fills=[chat(ANSWER)] * 3))
+    gatus = monitor_support.install(monkeypatch)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps([{"variable_id": "v1", "definition": DEFINITION}])))
+    out = io.StringIO()
+    container.main("1", out=out)
+    assert json.loads(out.getvalue().splitlines()[-1])["ok"] is True
+    assert gatus.pushed() == []
+
+
+def test_runs_while_psnc_is_paused_push_only_that_they_finished(network, monkeypatch):
     network(None, openrouter_answers())
-    chat = alerts_support.install(monkeypatch)
+    gatus = monitor_support.install(monkeypatch)
     pause_psnc()
     run(model_provider=None)
     network(None, openrouter_answers(stream=True))
-    alerts_support.install(monkeypatch, chat=chat)
+    monitor_support.install(monkeypatch, gatus=gatus)
     stream()
-    assert headings(chat) == ["PSNC can't be reached"]
+    assert gatus.pushed() == [FINISHED, FINISHED]
 
 
-def test_a_run_that_fails_on_the_fallback_tells_the_chat(network, monkeypatch):
+def test_a_run_that_fails_on_the_fallback_fails_the_runs_check(network, monkeypatch):
     network(psnc_answers_none(), dict(finder=[finder_says(41)], fill=[DOWN] * 3))
-    chat = alerts_support.install(monkeypatch)
+    gatus = monitor_support.install(monkeypatch)
     with pytest.raises(RuntimeError):
         run()
-    assert chat.texts() == [FELL_BACK, FAILED]
+    assert gatus.pushed() == [FELL_BACK, FAILED]
 
 
-def test_a_stream_that_fails_on_the_fallback_tells_it_too(network, monkeypatch):
+def test_a_stream_that_fails_on_the_fallback_does_so_too(network, monkeypatch):
     network(psnc_answers_none(stream=True), dict(finder=[finder_says(41)], fill=[DOWN] * 2, stream=[DOWN]))
-    chat = alerts_support.install(monkeypatch)
+    gatus = monitor_support.install(monkeypatch)
     events, _ = stream()
     assert events[-1] == {"type": "error", "detail": OPENROUTER_DOWN}
-    assert chat.texts() == [FELL_BACK, FAILED]
+    assert gatus.pushed() == [FELL_BACK, FAILED]
 
 
-def test_a_run_that_fails_on_the_fallback_while_psnc_is_paused_tells_it(network, monkeypatch):
+def test_a_run_that_fails_on_the_fallback_while_psnc_is_paused_fails_the_runs_check_alone(network, monkeypatch):
     network(None, dict(finder=[finder_says(41)], fill=[DOWN] * 3))
-    chat = alerts_support.install(monkeypatch)
+    gatus = monitor_support.install(monkeypatch)
     pause_psnc()
     with pytest.raises(RuntimeError):
         run(model_provider=None)
-    assert headings(chat) == ["PSNC can't be reached", "A run failed on the fallback"]
+    assert gatus.pushed() == [FAILED]
 
 
-def test_runs_that_have_no_fallback_tell_the_chat_nothing(network, monkeypatch):
+def test_runs_that_have_no_fallback_push_nothing_when_they_fail(network, monkeypatch):
     """A run on another PSNC model, and one without a fallback, fail as before: PSNC answered, so it is no outage."""
     monkeypatch.setattr(settings, "psnc_model_names_raw", f"{MODEL},{OTHER_MODEL}")
     network(dict(embedding=[embedding(query_vector())], finder=[finder_says(41)], fill=[Answer(status=503)] * 12))
-    chat = alerts_support.install(monkeypatch)
+    gatus = monitor_support.install(monkeypatch)
     with pytest.raises(RuntimeError):
         run(model_name=OTHER_MODEL)
     monkeypatch.setattr(settings, "fallback_model_name", "")
     network(dict(embedding=[embedding(query_vector())], finder=[finder_says(41)], fill=[Answer(status=503)] * 12))
-    alerts_support.install(monkeypatch, chat=chat)
+    monitor_support.install(monkeypatch, gatus=gatus)
     with pytest.raises(RuntimeError):
         run()
-    assert chat.texts() == []
+    assert gatus.pushed() == []
+
+
+def test_a_run_psnc_answers_on_a_model_without_a_fallback_passes_only_the_runs_check(network, monkeypatch):
+    """The PSNC check counts the runs that could go to the fallback, as its failures do."""
+    monkeypatch.setattr(settings, "psnc_model_names_raw", f"{MODEL},{OTHER_MODEL}")
+    network(happy(fills=[chat(ANSWER)] * 3))
+    gatus = monitor_support.install(monkeypatch)
+    run(model_name=OTHER_MODEL)
+    assert gatus.pushed() == [FINISHED]
 
 
 # ------------------------------------------------------------------------------------------------

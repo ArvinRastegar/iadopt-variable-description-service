@@ -1,6 +1,8 @@
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
-import { AlertTriangleIcon, ArrowLeftIcon, CircleCheckIcon, DownloadIcon, LogOutIcon, PlusIcon, RefreshCwIcon, SendIcon } from 'lucide-react';
+import {
+  AlertTriangleIcon, ArrowLeftIcon, CircleCheckIcon, CircleDashedIcon, DownloadIcon, LogOutIcon, PlusIcon, RefreshCwIcon, SendIcon,
+} from 'lucide-react';
 
 import '@/styles/globals.css';
 import { Button } from '@/components/ui/button';
@@ -12,8 +14,8 @@ import { navigation } from '@/lib/leaving';
 import { cn } from '@/lib/utils';
 import {
   ADMIN_PAGE_CAPABILITIES, adminApi, allows, ApiError, AuthRequiredError, fetchSession, NetworkError, retractNanopub, signOut,
-  type Account, type AdminStats, type AuditEvent, type Capabilities, type ModelCheckResult, type ModelCheckStatus, type SignInMethod,
-  type User,
+  type Account, type AdminStats, type AuditEvent, type Capabilities, type ModelCheckResult, type ModelCheckStatus, type MonitorCheck,
+  type MonitoringState, type SignInMethod, type User,
 } from '@/shared/api';
 import { NetworkProblem, networkAdvice, networkTitle } from '@/app/components/NetworkProblem';
 import { normalizeOrcid } from '@/lib/applyPreNanopubSettingsToTurtle.js';
@@ -24,8 +26,8 @@ import { AccountsTable, formatTime, waitingAccounts } from './accounts';
 import { NewPasswordFields } from './NewPasswordFields';
 
 /*
- * Admin dashboard over the admin API: statistics, readiness, the owner's model check, accounts, the records export
- * and the audit log. Each part shows when the capabilities of the session allow it.
+ * Admin dashboard over the admin API: statistics, readiness, monitoring with the owner's model check and test alert,
+ * accounts, the records export and the audit log. Each part shows when the capabilities of the session allow it.
  */
 
 const CHECK_LABELS: Record<string, string> = {
@@ -56,6 +58,8 @@ function AdminPage() {
   const [stats, setStats] = React.useState<AdminStats | null>(null);
   const [accounts, setAccounts] = React.useState<Account[] | null>(null);
   const [events, setEvents] = React.useState<AuditEvent[]>([]);
+  const [monitoring, setMonitoring] = React.useState<MonitoringState | null>(null);
+  const [monitoringError, setMonitoringError] = React.useState<string | null>(null);
   const [status, setStatus] = React.useState<{ text: string; error?: boolean } | null>({ text: 'Loading…' });
   const [creating, setCreating] = React.useState(false);
   const [exporting, setExporting] = React.useState(false);
@@ -80,6 +84,22 @@ function AdminPage() {
       setMethods(session.methods);
       const seesActivity = allows(session.capabilities, 'view_activity');
       const seesAccounts = allows(session.capabilities, 'manage_users');
+      // The checks fill their card when they come: a slow or failing monitor holds up nothing else.
+      if (seesActivity) {
+        adminApi.monitoring().then((state) => {
+          if (outdated()) return;
+          setMonitoring(state);
+          setMonitoringError(null);
+        }, (error: unknown) => {
+          if (outdated()) return;
+          if (error instanceof AuthRequiredError) return toLogin();
+          setMonitoring(null);
+          setMonitoringError(error instanceof Error ? error.message : 'Could not read the checks.');
+        });
+      } else {
+        setMonitoring(null);
+        setMonitoringError(null);
+      }
       const [nextStats, nextAccounts, nextAudit] = await Promise.all([
         seesActivity ? adminApi.stats() : null,
         seesAccounts ? adminApi.users() : null,
@@ -106,6 +126,7 @@ function AdminPage() {
 
   const seesActivity = allows(capabilities, 'view_activity');
   const managesAccounts = allows(capabilities, 'manage_users');
+  const managesAdmins = allows(capabilities, 'manage_admins');
   const waiting = managesAccounts && accounts ? waitingAccounts(accounts).length : 0;
   const denied = me !== null && !ADMIN_PAGE_CAPABILITIES.some((name) => allows(capabilities, name));
 
@@ -222,7 +243,9 @@ function AdminPage() {
           </>
         )}
 
-        {allows(capabilities, 'manage_admins') && <ModelServices />}
+        {(seesActivity || managesAdmins) && (
+          <Monitoring reads={seesActivity} state={monitoring} readError={monitoringError} owner={managesAdmins} />
+        )}
 
         {managesAccounts && accounts && (
           <Card
@@ -391,11 +414,91 @@ function checkLabel(key: string): string {
 }
 
 /**
+ * Monitoring, in one place (D-062). Gatus checks the site, the backend and the outside services every few minutes,
+ * runs tell it when they go to the fallback or fail there, and it alone posts to the team's chat: when a check fails
+ * and again when it passes. Admins see each check with its latest result, which the backend reads in the cluster, so
+ * nobody needs the VPN. The owner also checks the models live and sends a test alert.
+ */
+function Monitoring({ reads, state, readError, owner }: {
+  reads: boolean;
+  state: MonitoringState | null;
+  readError: string | null;
+  owner: boolean;
+}) {
+  const reading = reads && !state && !readError;
+  const checks = state?.checks ?? [];
+  const down = checks.filter((check) => check.up === false).length;
+  const summary = down
+    ? <Pill tone="danger">{down} down</Pill>
+    : checks.length && checks.every((check) => check.up) ? <Pill tone="success">All up</Pill> : undefined;
+  return (
+    <Card title="Monitoring" subtitle="Checked by Gatus, which tells the team’s chat when a check fails and when it passes again" action={summary}>
+      <div className="flex flex-col gap-3">
+        {reading && <p className="m-0 text-[13px] text-muted-foreground">Reading Gatus’s checks…</p>}
+        {readError && <Callout tone="warning" title="Could not read the checks">{readError}</Callout>}
+        {state?.problem && <Callout tone="warning" title="Could not read the checks">{state.problem}</Callout>}
+        {state && !state.configured && (
+          <p className="m-0 text-[13px] text-muted-foreground">The monitor is not set up: MONITOR_URL is not set.</p>
+        )}
+        {checks.length > 0 && <MonitorChecks checks={checks} />}
+        {owner && <ModelCheck />}
+        {owner && (state ? state.configured : !reading) && <TestAlert />}
+      </div>
+    </Card>
+  );
+}
+
+/** Gatus's checks by group, in its order: each with its state and, where its latest result failed, what went wrong. */
+function MonitorChecks({ checks }: { checks: MonitorCheck[] }) {
+  const groups = [...new Set(checks.map((check) => check.group))];
+  return (
+    <div className="flex flex-col gap-2">
+      {groups.map((group) => (
+        <div key={group}>
+          <h3 className="m-0 text-xs font-semibold text-muted-foreground">{group}</h3>
+          <ul className="m-0 flex list-none flex-col p-0">
+            {checks.filter((check) => check.group === group).map((check) => {
+              const state = check.up === null ? null : check.up ? 'Up' : 'Down';
+              const when = [
+                state && (check.since ? `${state} since ${formatTime(check.since)}` : state),
+                check.checked && `last result ${formatTime(check.checked)}`,
+              ].filter(Boolean).join(' · ');
+              return (
+                <li key={check.key} className="flex items-start gap-2.5 py-2">
+                  {check.up === null
+                    ? <CircleDashedIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    : check.up
+                      ? <CircleCheckIcon className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
+                      : <AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-destructive-soft-foreground" aria-hidden="true" />}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                      <span className="text-[13px] font-medium">{check.name}</span>
+                      {check.duration_ms !== null && (
+                        <span className="text-xs text-muted-foreground tabular-nums">{formatLatency(check.duration_ms)}</span>
+                      )}
+                    </div>
+                    <div className="text-xs text-muted-foreground">{when || 'No result yet'}</div>
+                    {check.errors.map((error) => <p key={error} className="m-0 mt-1 max-w-[80ch] text-[13px] break-words">{error}</p>)}
+                    {check.failed_conditions.map((condition) => (
+                      <div key={condition} className="font-mono text-[11px] break-all text-muted-foreground">{condition}</div>
+                    ))}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
  * The owner's live model check. Readiness says only that the keys are set; this connects to each provider in use and
  * asks each model one small question, so a blocked network path, a refused key or a slow model shows here. Each run
- * costs a few tokens and is audited. Below it, whether alerts go to the team's chat, with a test alert to send.
+ * costs a few tokens and is audited.
  */
-function ModelServices() {
+function ModelCheck() {
   const [result, setResult] = React.useState<ModelCheckResult | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -414,76 +517,49 @@ function ModelServices() {
   }
 
   return (
-    <Card
-      title="Model services"
-      subtitle="A live request to each provider in use; each run costs a few tokens"
-      action={
+    <div className="flex flex-col gap-2 border-t border-border pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <p className="m-0 max-w-[80ch] text-[13px] text-muted-foreground">
+          Ask each model in use one small question now. Each check costs a few tokens.
+        </p>
         <Button size="sm" variant="outline" disabled={busy} onClick={() => void check()}>
-          <RefreshCwIcon aria-hidden="true" className={cn(busy && 'animate-spin')} />{busy ? 'Checking…' : 'Check now'}
+          <RefreshCwIcon aria-hidden="true" className={cn(busy && 'animate-spin')} />{busy ? 'Checking…' : 'Check models'}
         </Button>
-      }
-    >
-      <div className="flex flex-col gap-2">
-        <div role="status" aria-live="polite">
-          {error && <Callout tone="danger" title="Check failed">{error}</Callout>}
-          {result && (
-            <p className="m-0 flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
-              <Pill tone={CHECK_STATUS[result.status].tone}>{CHECK_STATUS[result.status].text}</Pill>
-              Checked {formatTime(result.time)}
-            </p>
-          )}
-        </div>
-        {!result && !error && (
-          <p className="m-0 max-w-[80ch] text-[13px] text-muted-foreground">
-            Readiness only says that the keys are set. This check connects to each provider in use and asks each model
-            one small question.
+      </div>
+      <div role="status" aria-live="polite">
+        {error && <Callout tone="danger" title="Check failed">{error}</Callout>}
+        {result && (
+          <p className="m-0 flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
+            <Pill tone={CHECK_STATUS[result.status].tone}>{CHECK_STATUS[result.status].text}</Pill>
+            Checked {formatTime(result.time)}
           </p>
         )}
-        {result && (
-          <ul className="m-0 flex list-none flex-col p-0">
-            {Object.entries(result.checks).flatMap(([key, entries]) => entries.map((entry, index) => (
-              <li key={`${key}-${index}`} className="flex items-start gap-2.5 py-2">
-                <CheckIcon status={entry.status} />
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                    <span className="text-[13px] font-medium">{checkLabel(key)}</span>
-                    <span className="text-xs text-muted-foreground tabular-nums">{formatLatency(entry.observedValue)}</span>
-                  </div>
-                  <div className="font-mono text-[11px] break-all text-muted-foreground">{entry.componentId}</div>
-                  {entry.output && <p className="m-0 mt-1 max-w-[80ch] text-[13px]">{entry.output}</p>}
-                </div>
-              </li>
-            )))}
-          </ul>
-        )}
-        <Alerts />
       </div>
-    </Card>
+      {result && (
+        <ul className="m-0 flex list-none flex-col p-0">
+          {Object.entries(result.checks).flatMap(([key, entries]) => entries.map((entry, index) => (
+            <li key={`${key}-${index}`} className="flex items-start gap-2.5 py-2">
+              <CheckIcon status={entry.status} />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                  <span className="text-[13px] font-medium">{checkLabel(key)}</span>
+                  <span className="text-xs text-muted-foreground tabular-nums">{formatLatency(entry.observedValue)}</span>
+                </div>
+                <div className="font-mono text-[11px] break-all text-muted-foreground">{entry.componentId}</div>
+                {entry.output && <p className="m-0 mt-1 max-w-[80ch] text-[13px]">{entry.output}</p>}
+              </div>
+            </li>
+          )))}
+        </ul>
+      )}
+    </div>
   );
 }
 
-type AlertsView = 'loading' | 'on' | 'off' | 'unknown';
-
-/**
- * Whether alerts go to the team's chat (`ALERT_WEBHOOK_URL`, never shown), and a test alert the owner sends to see
- * that they arrive. The backend tells the chat when PSNC can't be reached or answers again, and when runs go to the
- * fallback or fail on it.
- */
-function Alerts() {
-  const [view, setView] = React.useState<AlertsView>('loading');
+/** The owner's test alert: Gatus fails its test check and passes it again, so the team's chat gets two posts. */
+function TestAlert() {
   const [busy, setBusy] = React.useState(false);
   const [outcome, setOutcome] = React.useState<{ sent: boolean; text: string } | null>(null);
-
-  React.useEffect(() => {
-    let mounted = true;
-    adminApi.alerts()
-      .then((state) => { if (mounted) setView(state.configured ? 'on' : 'off'); })
-      .catch((caught) => {
-        if (caught instanceof AuthRequiredError) return toLogin();
-        if (mounted) setView('unknown');
-      });
-    return () => { mounted = false; };
-  }, []);
 
   async function sendTest() {
     setBusy(true);
@@ -491,8 +567,8 @@ function Alerts() {
     try {
       const answer = await adminApi.testAlert();
       setOutcome(answer.sent
-        ? { sent: true, text: 'Look for it in the channel.' }
-        : { sent: false, text: answer.detail ?? 'The webhook did not take it.' });
+        ? { sent: true, text: 'Look for two posts in the channel: the alert, then that it is resolved.' }
+        : { sent: false, text: answer.detail ?? 'Gatus did not take it.' });
     } catch (caught) {
       if (caught instanceof AuthRequiredError) return toLogin();
       setOutcome({ sent: false, text: caught instanceof Error ? caught.message : 'The test alert failed.' });
@@ -504,17 +580,10 @@ function Alerts() {
   return (
     <div className="flex flex-col gap-2 border-t border-border pt-3">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-        <p className="m-0 max-w-[80ch] text-[13px] text-muted-foreground">
-          {view === 'loading' && 'Checking alerts…'}
-          {view === 'on' && 'Alerts go to the team’s chat.'}
-          {view === 'off' && 'Alerts are off: ALERT_WEBHOOK_URL is not set.'}
-          {view === 'unknown' && 'Could not tell whether alerts are on.'}
-        </p>
-        {view === 'on' && (
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => void sendTest()}>
-            <SendIcon aria-hidden="true" />{busy ? 'Sending…' : 'Send test alert'}
-          </Button>
-        )}
+        <p className="m-0 max-w-[80ch] text-[13px] text-muted-foreground">Send a test alert to the team’s chat through Gatus.</p>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => void sendTest()}>
+          <SendIcon aria-hidden="true" />{busy ? 'Sending…' : 'Send test alert'}
+        </Button>
       </div>
       <div role="status" aria-live="polite">
         {outcome?.sent && (

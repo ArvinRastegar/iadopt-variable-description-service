@@ -122,7 +122,8 @@ handshake. Two things keep a run from waiting on it:
 The fallback needs `OPENROUTER_API_KEY`, not OpenRouter among `ENABLED_MODEL_PROVIDERS`; `FALLBACK_MODEL_NAME=` (empty)
 switches it off. It was not measured: its answers may differ from PSNC's, and each run costs OpenRouter credit (by
 estimate, a cent at most). The release quality gate never uses it and never pauses PSNC. The team's chat is told when
-PSNC can't be reached and when it answers again, and when runs go to the fallback or fail on it ("Alerts" below).
+PSNC can't be reached and when it answers again, and when runs go to the fallback although PSNC answered or fail on it
+("Monitoring" below).
 
 ### Entity linking
 
@@ -502,40 +503,44 @@ oc exec deploy/iadopt-backend -- python -m app.cli db status
 Every command answers 0 on success, 1 on a refusal or failure with the error's name, and 2 on a
 usage error.
 
-## Checking the model services
+## Monitoring
 
-The owner's admin page has a **Model services** card (`POST /api/admin/model-check`, the owner only). **Check now**
-opens a TCP connection and a TLS handshake to each model provider in use, then sends each model the backend asks one
-small request, OpenRouter's fallback model included, and shows each step with its time and, unless it passed, what most
-likely went wrong. It shows from the backend itself whether PSNC can be reached, with no VPN. The answer has the shape
-of the IETF health-check draft (`application/health+json`). Each run costs a few tokens, so no probe calls it. Below
-the checks the card says whether alerts are on ("Alerts" below).
+[Gatus](https://gatus.io) runs beside the backend and is the one monitor: every few minutes it checks the site, the
+backend and the outside services the service needs (PSNC's model API, OpenRouter's fallback model, the nanopub
+registry and its query service), keeps their history, and alone posts to the team's chat: when a check fails, and
+again when it passes. Since it runs outside the backend, it also sees the backend itself go down. The backend's log
+still says when the backend pauses PSNC and when PSNC answers again ("When PSNC cannot answer").
 
-## Alerts
+Two things only the backend sees reach Gatus as results the backend pushes after runs, to `MONITOR_URL` (on the cluster
+`http://iadopt-gatus:8080`) with `MONITOR_TOKEN` as bearer token:
 
-The backend tells the team's chat what only it can see going wrong, through an incoming webhook: `ALERT_WEBHOOK_URL`, a
-Mattermost incoming webhook (Slack's takes the same body). The URL is a secret, since whoever has it can post to the
-channel: it belongs in the cluster's secret (`iadopt-backend-secrets`) or your own `.env`, never in the repository. The
-backend never logs, returns or shows it: its path, which names the hook, is taken out of every log line as the keys
-are, also out of the HTTP library's own lines at `IADOPT_LOG_LEVEL=DEBUG`. Empty switches alerts off; each alert is
-logged all the same.
+* **PSNC answers runs**, for the runs that can go to the fallback (the measured configuration on `PSNC_MODEL_NAME`,
+  with `FALLBACK_MODEL_NAME` set), fails when PSNC answered one with nothing usable, so it went on with the fallback,
+  and passes at the next one PSNC answers. A run while PSNC is paused pushes nothing: Gatus's own check of PSNC sees
+  that outage.
+* **Runs finish** fails when a run failed on the fallback too, so its user got an error, and passes at the next run
+  that finishes.
 
-What is posted, each post naming the host it came from, which on the cluster is the pod:
+A pushed result names the models, never a definition, an answer, a user or a key. Pushes go out in the background, one
+by one with one try (3 seconds to connect, 15 for the answer), so a run never waits for one; one that fails is logged.
+The release quality gate's runs push nothing. Without `MONITOR_URL` or `MONITOR_TOKEN` nothing is pushed, and each
+failure is only logged. `MONITOR_TOKEN` is a secret, since whoever has it can fail or pass these checks, which posts
+to the channel: it belongs in the cluster's secret or your own `.env`, never in the repository, and the backend takes
+it out of every log line as it does the keys.
 
-* **PSNC can't be reached**: once an outage, when the breaker first pauses PSNC ("When PSNC cannot answer"), with why
-  and what runs do meanwhile;
-* **PSNC answers again**: once, when a request sent after the outage began is answered, with how long it lasted;
-* **A run went to the fallback** although PSNC answered, because nothing it gave could be used: at most once an hour;
-* **A run failed on the fallback**, so its user got an error: at most once an hour.
+The admin page's **Monitoring** card (`GET /api/admin/monitoring`, admins) lists Gatus's checks by group, each with
+whether it is up, since when, when its latest result came and, where that failed, what went wrong. The backend reads
+them from Gatus inside the cluster, so nobody needs the VPN or a login to the cluster to see them; the rest of the page
+does not wait for them. Gatus lists a pushed check only after its first result; until then the card says "No result
+yet". The owner has two more tools there:
 
-A post never holds a definition, an answer, a user or a key. Posts go out in the background, one try with 5 seconds to
-connect and 5 for each read of the answer, so a run never waits for one. A redirect is not followed: it counts as a
-post that failed, since the post would go on without its text. A post that fails is logged with the HTTP status or
-the error's class alone. What was
-posted lives in the backend process: a restart forgets it, so an outage that a restart interrupts can end without its
-"answers again". The **Model services** card says whether alerts are on and has **Send test alert**, which posts a
-test alert now and says whether the webhook took it; each test is audited (`admin.alert_tested`). These alerts come
-from the backend, so they cannot tell that the backend itself is down: that needs a monitor outside it.
+* **Check models** (`POST /api/admin/model-check`) opens a TCP connection and a TLS handshake to each model provider in
+  use, then sends each model the backend asks one small request, OpenRouter's fallback model included, and shows each
+  step with its time and, unless it passed, what most likely went wrong. The answer has the shape of the IETF
+  health-check draft (`application/health+json`). Each run costs a few tokens, so no probe calls it.
+* **Send test alert** (`POST /api/admin/alerts/test`) fails Gatus's test check and passes it again, so the channel gets
+  two posts, and says whether Gatus took them; Gatus answers once it has posted, and whether the chat got them, the
+  channel shows. Each test is audited (`admin.alert_tested`).
 
 ## Database
 

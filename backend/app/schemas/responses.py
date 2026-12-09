@@ -780,22 +780,53 @@ class ModelCheckResponse(BaseModel):
     checks: Dict[str, List[ModelCheckEntry]]
 
 
-class AlertsResponse(BaseModel):
-    """Body of ``GET /api/admin/alerts``: whether alerts go to the team's chat, never the webhook's URL.
+class MonitorCheck(BaseModel):
+    """One check of Gatus with its latest result, as the admin page's Monitoring card shows it.
 
     Attributes:
-        configured: Whether ``ALERT_WEBHOOK_URL`` is set.
+        key: Gatus's key, ``<group>_<name>``.
+        group: Such as ``Outside services``.
+        name: Such as ``PSNC model API``.
+        up: Whether its latest result passed; ``None`` before its first result.
+        since: When it last turned up or down, UTC ISO 8601; ``None`` before its first result.
+        checked: When its latest result came, UTC ISO 8601.
+        duration_ms: How long Gatus's request took; ``None`` for the results runs push.
+        errors: What went wrong in the latest result: a failed request, or what a run pushed.
+        failed_conditions: The latest result's conditions that did not hold, as Gatus writes them with what it found,
+            such as ``[STATUS] (503) == 200``.
+    """
+
+    key: str
+    group: str
+    name: str
+    up: Optional[bool] = None
+    since: Optional[str] = None
+    checked: Optional[str] = None
+    duration_ms: Optional[int] = None
+    errors: List[str] = Field(default_factory=list)
+    failed_conditions: List[str] = Field(default_factory=list)
+
+
+class MonitoringResponse(BaseModel):
+    """Body of ``GET /api/admin/monitoring``: Gatus's checks, as the backend reads them in the cluster.
+
+    Attributes:
+        configured: Whether ``MONITOR_URL`` is set.
+        problem: Why Gatus's checks could not be read; ``None`` when they were, or when the monitor is not set up.
+        checks: Every check but the owner's test check, in Gatus's order.
     """
 
     configured: bool
+    problem: Optional[str] = None
+    checks: List[MonitorCheck]
 
 
 class AlertTestResponse(BaseModel):
     """Body of ``POST /api/admin/alerts/test``.
 
     Attributes:
-        sent: Whether the webhook took the test alert.
-        detail: Unless it did, what went wrong; it never holds the webhook's URL.
+        sent: Whether Gatus took the test alert, which it then posts to the team's chat.
+        detail: Unless it did, what went wrong; it never holds the token.
     """
 
     sent: bool

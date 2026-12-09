@@ -873,12 +873,36 @@ export interface ModelCheckResult {
   checks: Record<string, ModelCheckEntry[]>;
 }
 
-/** Whether alerts go to the team's chat (`ALERT_WEBHOOK_URL` is set); the webhook's URL is never sent. */
-export interface AlertsState {
-  configured: boolean;
+/** One check of Gatus, the monitoring system, with its latest result. */
+export interface MonitorCheck {
+  /** Gatus's key, `<group>_<name>`. */
+  key: string;
+  group: string;
+  name: string;
+  /** Whether its latest result passed; null before its first result. */
+  up: boolean | null;
+  /** When it last turned up or down. */
+  since: string | null;
+  /** When its latest result came. */
+  checked: string | null;
+  /** How long Gatus's request took; null for the results runs push. */
+  duration_ms: number | null;
+  /** What went wrong in the latest result: a failed request, or what a run pushed. */
+  errors: string[];
+  /** The latest result's conditions that did not hold, such as `[STATUS] (503) == 200`. */
+  failed_conditions: string[];
 }
 
-/** The owner's test alert: whether the webhook took it, and otherwise what went wrong. */
+/** Gatus's checks, as the backend reads them in the cluster. */
+export interface MonitoringState {
+  /** Whether `MONITOR_URL` is set. */
+  configured: boolean;
+  /** Why the checks could not be read. */
+  problem: string | null;
+  checks: MonitorCheck[];
+}
+
+/** The owner's test alert: whether Gatus took it, and otherwise what went wrong. */
 export interface AlertTestResult {
   sent: boolean;
   detail?: string;
@@ -905,9 +929,9 @@ export const adminApi = {
   audit: (limit = 100) => requestJson<{ events: AuditEvent[] }>(`/admin/audit?limit=${limit}`),
   /** Ask each model service in use for real; the owner only, and each run costs a few tokens. */
   checkModels: () => requestJson<ModelCheckResult>('/admin/model-check', { method: 'POST' }, 'The model check failed.'),
-  /** Whether alerts go to the team's chat; the owner only. */
-  alerts: () => requestJson<AlertsState>('/admin/alerts'),
-  /** Post a test alert to the team's chat now; the owner only. */
+  /** Gatus's checks with their latest results. */
+  monitoring: () => requestJson<MonitoringState>('/admin/monitoring'),
+  /** Post a test alert to the team's chat through Gatus now; the owner only. */
   testAlert: () => requestJson<AlertTestResult>('/admin/alerts/test', { method: 'POST' }, 'The test alert failed.'),
   /** A new local account, always an ordinary user. */
   createUser: (body: { username: string; password: string; display_name: string; email: string }) =>

@@ -2,10 +2,10 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 
 /*
- * The owner's model check on the admin page: "Check now" posts to /api/admin/model-check and lists each measurement,
- * with what went wrong where one did not pass. The admin page mounts itself once per test file, so an admin who is
- * not the owner (no card, no request) is the same page after a refresh that answers as that admin. No request
- * reaches a real API.
+ * The owner's model check on the admin page's Monitoring card: "Check models" posts to /api/admin/model-check and
+ * lists each measurement, with what went wrong where one did not pass. The admin page mounts itself once per test
+ * file, so an admin who is not the owner (no card, no request) is the same page after a refresh that answers as that
+ * admin. No request reaches a real API.
  */
 
 const allowed = { allowed: true, reason: null, message: null };
@@ -50,7 +50,6 @@ test('the owner checks the model services and sees each measurement; an admin wh
     const path = new URL(String(url), window.location.href).pathname;
     if (path === '/api/auth/me') return json(session(role));
     if (path === '/api/admin/users') return json({ users: [] });
-    if (path === '/api/admin/alerts') return json({ configured: false });
     if (path === '/api/admin/model-check') {
       checks.push(init ?? {});
       return json(RESULT);
@@ -63,13 +62,10 @@ test('the owner checks the model services and sees each measurement; an admin wh
   await import('../src/admin/main');
 
   // Nothing is asked until the owner presses the button: each run costs tokens.
-  await expect.element(page.getByRole('heading', { name: 'Model services' })).toBeVisible();
+  await expect.element(page.getByRole('heading', { name: 'Monitoring' })).toBeVisible();
   expect(checks).toEqual([]);
-  // Alerts are off here, so there is no test alert to send (owner.alerts.browser.test.tsx).
-  await expect.element(page.getByText('Alerts are off: ALERT_WEBHOOK_URL is not set.')).toBeVisible();
-  expect(page.getByRole('button', { name: 'Send test alert' }).elements()).toHaveLength(0);
 
-  await page.getByRole('button', { name: 'Check now' }).click();
+  await page.getByRole('button', { name: 'Check models' }).click();
   await expect.element(page.getByText('Failing')).toBeVisible();
   expect(checks).toHaveLength(1);
   expect(checks[0].method).toBe('POST');
@@ -87,7 +83,7 @@ test('the owner checks the model services and sees each measurement; an admin wh
   // The same page, answered as an admin who is not the owner: the card goes and nothing more is asked.
   role = 'admin';
   await page.getByRole('button', { name: 'Refresh' }).click();
-  await expect.poll(() => document.body.textContent?.includes('Model services')).toBe(false);
+  await expect.poll(() => document.body.textContent?.includes('Monitoring')).toBe(false);
   expect(checks).toHaveLength(1);
   root.remove();
 });

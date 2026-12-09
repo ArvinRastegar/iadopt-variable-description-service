@@ -104,7 +104,7 @@ EXPECTED_ROUTES: Dict[Tuple[str, str], Optional[Capability]] = {
     ("GET", "/api/admin/stats"): C.VIEW_ACTIVITY,
     ("GET", "/api/admin/audit"): C.VIEW_ACTIVITY,
     ("POST", "/api/admin/model-check"): C.MANAGE_ADMINS,
-    ("GET", "/api/admin/alerts"): C.MANAGE_ADMINS,
+    ("GET", "/api/admin/monitoring"): C.VIEW_ACTIVITY,
     ("POST", "/api/admin/alerts/test"): C.MANAGE_ADMINS,
     ("POST", "/api/nanopub/publish"): C.PUBLISH,
     # D-059: a pasted reference is an admin's; an account retracts its own variables by record.
