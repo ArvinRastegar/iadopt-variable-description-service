@@ -12,7 +12,7 @@ Only an unreachable PSNC pauses it. An answer of any status means PSNC was reach
 server error comes back at once, so there is no wait to save, and a slow answer is no outage. A run such answers
 fail is retried on the fallback model all the same (``pipeline``).
 
-The breaker also tells its listener (:attr:`Breaker.on_change`, set by ``pipeline`` for the team's chat) when an
+The breaker also tells its listener (:attr:`Breaker.on_change`, set by ``pipeline`` for the backend's log) when an
 outage begins and ends, once each (:class:`Change`).
 
 Every request also connects within ``CONNECT_TIMEOUT_S``. urllib3 times the TLS handshake with the connect timeout but
@@ -101,7 +101,7 @@ class Health:
 
 @dataclass(frozen=True)
 class Change:
-    """A change in whether a provider can be reached, as the team's chat is told it (``services.alerts``).
+    """A change in whether a provider can be reached, as the backend's log tells it (``pipeline``).
 
     An outage begins when the provider is first paused after it had answered, and ends with the first answer to a
     request sent after it began: an answer to a request sent before says nothing about now. The pauses and tries in
@@ -243,7 +243,7 @@ class Breaker:
             return
         try:
             listener(change)
-        except Exception as error:  # the alert is lost, the request goes on
+        except Exception as error:  # the change goes untold, the request goes on
             logger.warning("%s's listener failed on a change: %s", self.name, type(error).__name__)
 
 

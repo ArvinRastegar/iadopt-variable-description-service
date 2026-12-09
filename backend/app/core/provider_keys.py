@@ -5,8 +5,8 @@ line break in it, as a hand-made secret often has at its end, cannot stand there
 it with an error that quotes the whole header. A provider that refuses a key may quote it too. Hence two lines
 of defence: :func:`usable_key` refuses a key that cannot be sent before any request, as a missing one is
 refused, and :func:`without_keys` takes the keys, and any other ``Bearer`` value, out of a text before it is
-shown, stored or logged. It takes out the alert webhook's path too (``ALERT_WEBHOOK_URL``, ``services.alerts``):
-whoever has it can post to the team's chat.
+shown, stored or logged. It takes out the monitor's token too (``MONITOR_TOKEN``, ``services.monitor``): whoever
+has it can fail or pass the run checks, which posts to the team's chat.
 
 Depends on ``core.config`` alone.
 """
@@ -17,7 +17,6 @@ import json
 import re
 from functools import lru_cache
 from typing import Iterator, Optional
-from urllib.parse import urlsplit
 
 from .config import settings
 
@@ -41,9 +40,6 @@ _LONG_PART = re.compile(rf"[!-~]{{{_WORD_LENGTH},}}")
 
 _PLAIN_PART = re.compile(rf"[A-Za-z0-9_.-]{{{_WORD_LENGTH},}}")
 """The same without quotes and backslashes, which a text may write in another way, or a provider leave out."""
-
-_TOKEN_LENGTH = 16
-"""A piece of the webhook's path this long is a token, such as a Mattermost hook's id, and no ordinary word."""
 
 # Every quantifier is bounded or matches in one pass: a text may hold what a person typed.
 _BEARER = re.compile(
@@ -81,7 +77,7 @@ def usable_key(setting: str, key: Optional[str], sendable: re.Pattern[str] = SEN
 
 
 def without_keys(text: object) -> str:
-    """Take the providers' keys, the alert webhook's path and every ``Bearer`` value out of a text.
+    """Take the providers' keys, the monitor's token and every ``Bearer`` value out of a text.
 
     Take them out before a text is cut to a length: of a key that is cut in two, the first part would stay.
 
@@ -92,30 +88,12 @@ def without_keys(text: object) -> str:
         The text, with :data:`REDACTED` in their place.
     """
     cleaned = str(text)
-    keys = _key_pattern((settings.psnc_api_key or "", settings.openrouter_api_key or ""))
+    keys = _key_pattern(
+        (settings.psnc_api_key or "", settings.openrouter_api_key or "", settings.monitor_token or "")
+    )
     if keys is not None:
         cleaned = keys.sub(REDACTED, cleaned)
-    for part in _webhook_parts(settings.alert_webhook_url or ""):
-        cleaned = cleaned.replace(part, REDACTED)
     return _BEARER.sub(rf"\g<scheme> {REDACTED}", cleaned)
-
-
-@lru_cache(maxsize=4)
-def _webhook_parts(url: str) -> tuple[str, ...]:
-    """Return the secret parts of the alert webhook's URL, the longest first; none when alerts are off.
-
-    The path names the hook (a Mattermost hook is ``/hooks/<id>``), and the HTTP library's debug lines name a
-    request by its path and query alone, without the host. So the parts are the path with its query, and each piece
-    of them as long as a token; the host is no secret and stays.
-
-    Args:
-        url: The value of ``ALERT_WEBHOOK_URL``.
-    """
-    parts = urlsplit(url.strip())
-    target = parts.path + (f"?{parts.query}" if parts.query else "")
-    pieces = {target, *(piece for piece in re.split(r"[/?&=]", target) if len(piece) >= _TOKEN_LENGTH)}
-    secret = (piece for piece in pieces if len(piece.strip("/?")) >= _SHORTEST)
-    return tuple(sorted(secret, key=lambda piece: (-len(piece), piece)))
 
 
 @lru_cache(maxsize=8)

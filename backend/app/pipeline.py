@@ -15,9 +15,10 @@ A run on PSNC that ends without a result is run again on the fallback (:func:`fa
 same model on OpenRouter (``FALLBACK_MODEL_NAME``), with the same pipeline but today's 25 examples,
 since PSNC's embedding chooses no examples there. A run that starts while PSNC is paused
 (``services.provider_health``) goes to the fallback at once. The fallback was not measured; the
-result names the model that answered. The team's chat is told when PSNC can't be reached and when
-it answers again, and at most hourly when a run goes to the fallback although PSNC answered, or
-fails on the fallback (``services.alerts``).
+result names the model that answered. Gatus, the one monitoring system, is told when a run goes to
+the fallback although PSNC answered, when one fails on the fallback, and when runs finish
+(``services.monitor``); it posts to the team's chat. An outage of PSNC is logged here, and Gatus's own
+PSNC check posts it.
 
 This is the fan-out hub of the service layer: it imports llm, validation, the three services
 above, enrichment, rdf_ttl, prompts, clients, and core. Nothing imports it except the
@@ -28,6 +29,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
@@ -42,7 +44,7 @@ from .clients.openai_client import get_openai_client
 from .core.config import OPENROUTER_MODEL_PROVIDER, PSNC_MODEL_PROVIDER, settings
 from .core.provider_keys import without_keys
 from .core.state import app_state
-from .services import alerts, answer_vote, example_retrieval, matrix_finder, provider_health
+from .services import answer_vote, example_retrieval, matrix_finder, monitor, provider_health
 from .services.call_log import CallLog, PendingCall, mark_unusable, start_call
 from .services.enrichment import enrich_with_uris
 from .services.entity_linking import Linker
@@ -79,6 +81,8 @@ from .services.validation import (
     load_schema,
     patch_schema_for_pipeline,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def warmup_assets() -> None:
@@ -286,13 +290,15 @@ def _fallback_note(shown: List[str], *, paused: bool, model: str) -> str:
 
 
 def _psnc_changed(change: provider_health.Change) -> None:
-    """Tell the team's chat that an outage of PSNC began, and what runs do meanwhile, or that it ended."""
+    """Log that an outage of PSNC began, and what runs do meanwhile, or that it ended; Gatus's own PSNC check posts it."""
+    since = f"{change.since:%Y-%m-%d %H:%M} UTC"
     if change.reachable:
-        alerts.psnc_answers_again(since=change.since, lasted_s=change.lasted_s or 0.0)
+        logger.warning("PSNC answers again, after %d min out (since %s).", round((change.lasted_s or 0) / 60), since)
         return
     backup = fallback_route(Route(PSNC_MODEL_PROVIDER, settings.psnc_model_name))
-    alerts.psnc_unreachable(since=change.since, reason=change.reason, pause_s=change.pause_s,
-                            psnc_model=settings.psnc_model_name, fallback_model=backup.model if backup else None)
+    meanwhile = f"runs on {settings.psnc_model_name} go to {backup.model} on OpenRouter" if backup else "runs on it fail"
+    logger.warning("PSNC can't be reached since %s (%s); it is paused %g s at a time, and %s meanwhile.", since,
+                   change.reason, change.pause_s, meanwhile)
 
 
 provider_health.PSNC.on_change = _psnc_changed
@@ -301,19 +307,31 @@ provider_health.PSNC.on_change = _psnc_changed
 def _fell_back(ran: Sequence[Route], backup: Route) -> bool:
     """Note that the run goes to the fallback, and say whether PSNC is paused, as the stream's note does.
 
-    A run that PSNC answered without a usable answer is told to the team's chat, at most hourly; a paused PSNC was
-    told once, when its outage began (:func:`_psnc_changed`).
+    A run that PSNC answered without a usable answer fails Gatus's check that PSNC answers runs (``services.monitor``);
+    one while PSNC is paused pushes nothing, since Gatus's own PSNC check sees that outage.
     """
     paused = provider_health.PSNC.paused()
     if not paused:
-        alerts.fell_back(psnc_model=ran[-1].model, fallback_model=backup.model)
+        monitor.report(monitor.PSNC_ANSWERS, False, f"PSNC gave no usable answer for a run on {ran[-1].model}, so it "
+                                                    f"went on with {backup.model} on OpenRouter.")
     return paused
 
 
 def _failed(ran: Sequence[Route]) -> None:
-    """Tell the team's chat, at most hourly, when a run that failed failed on the fallback."""
+    """Fail Gatus's check that runs finish when a run that failed failed on the fallback (``services.monitor``)."""
     if ran and ran[-1].fallback:
-        alerts.fallback_failed(fallback_model=ran[-1].model)
+        monitor.report(monitor.RUNS_FINISH, False,
+                       f"A run failed on {ran[-1].model} on OpenRouter, the fallback, so its user got an error.")
+
+
+def _finished(ran: Sequence[Route]) -> None:
+    """Pass Gatus's check that runs finish (``services.monitor``).
+
+    A run PSNC answered that could have gone to the fallback also passes the check that PSNC answers runs.
+    """
+    if ran[-1].provider == PSNC_MODEL_PROVIDER and fallback_route(ran[-1]) is not None:
+        monitor.report(monitor.PSNC_ANSWERS, True)
+    monitor.report(monitor.RUNS_FINISH, True)
 
 
 def use_measured_path(provider: str) -> bool:
@@ -887,7 +905,6 @@ def stream_pipeline_events(
             yield from _stream_route(definition, route, model_provider=model_provider, model_name=model_name,
                                      disable_thinking=disable_thinking, calls=calls, shown=shown, ran=ran,
                                      allow_fallback=fallback)
-            return
         except Exception as e:  # a run on PSNC without a result goes on on the fallback, a refused request does not
             backup = fallback_route(ran[-1]) if fallback and ran and not isinstance(e, ValueError) else None
             if backup is None:
@@ -903,6 +920,8 @@ def stream_pipeline_events(
         _failed(ran)
         known = isinstance(e, (ValueError, RuntimeError))
         yield stream_event("error", detail=without_keys(e) if known else f"Unexpected backend error: {without_keys(e)}")
+        return
+    _finished(ran)
 
 
 def _no_answer(route: Route, answers: Sequence[FillAnswer]) -> str:
@@ -1200,8 +1219,8 @@ def run_pipeline(
     if route is not None:
         print(f"PSNC is paused; the run goes to {route.model} on OpenRouter.")
     try:
-        return _run_route(definition, route, disable_thinking=disable_thinking, model_provider=model_provider,
-                          model_name=model_name, calls=calls, leave_out=leave_out, ran=ran, allow_fallback=fallback)
+        result = _run_route(definition, route, disable_thinking=disable_thinking, model_provider=model_provider,
+                            model_name=model_name, calls=calls, leave_out=leave_out, ran=ran, allow_fallback=fallback)
     except Exception as e:  # a run on PSNC without a result is run again on the fallback, a refused request is not
         backup = fallback_route(ran[-1]) if fallback and ran and not isinstance(e, ValueError) else None
         if backup is None:
@@ -1211,11 +1230,13 @@ def run_pipeline(
               "OpenRouter.")
         _fell_back(ran, backup)
         try:
-            return _run_route(definition, backup, disable_thinking=disable_thinking, model_provider=model_provider,
-                              model_name=model_name, calls=calls, leave_out=leave_out, ran=ran, allow_fallback=False)
+            result = _run_route(definition, backup, disable_thinking=disable_thinking, model_provider=model_provider,
+                                model_name=model_name, calls=calls, leave_out=leave_out, ran=ran, allow_fallback=False)
         except Exception:
             _failed(ran)
             raise
+    _finished(ran)
+    return result
 
 
 def _run_route(

@@ -22,15 +22,15 @@ from ..record_export import export_file_name, iter_file, write_export
 from ..schemas import (
     AccountHistoryResponse,
     AdminStatsResponse,
-    AlertsResponse,
     AlertTestResponse,
     AuditResponse,
     ModelCheckResponse,
+    MonitoringResponse,
     UserResponse,
     UsersResponse,
 )
 from ..schemas.requests import AccountActionRequest, AdminCreateUserRequest, AdminUpdateUserRequest
-from ..services import alerts
+from ..services import monitor
 from ..services.model_check import run_model_check
 from .system import readiness_checks
 
@@ -163,14 +163,17 @@ def admin_model_check(request: Request, owner: Dict[str, Any] = Depends(require_
 
 
 @router.get(
-    f"{API_PREFIX}/admin/alerts",
-    response_model=AlertsResponse,
-    dependencies=[Depends(require(Capability.MANAGE_ADMINS))],
+    f"{API_PREFIX}/admin/monitoring",
+    response_model=MonitoringResponse,
+    dependencies=[Depends(require(Capability.VIEW_ACTIVITY))],
     tags=["Admin"],
 )
-def admin_alerts() -> Dict[str, Any]:
-    """Say whether alerts go to the team's chat (``services.alerts``); the owner only, and never the webhook's URL."""
-    return {"configured": alerts.configured()}
+def admin_monitoring() -> Dict[str, Any]:
+    """List Gatus's checks with their latest results (``services.monitor``), as the backend reads them in the cluster.
+
+    Admins see them on the admin page without the VPN or a login to the cluster. Nothing here costs a token.
+    """
+    return monitor.checks()
 
 
 @router.post(
@@ -181,12 +184,12 @@ def admin_alerts() -> Dict[str, Any]:
     tags=["Admin"],
 )
 def admin_test_alert(request: Request, owner: Dict[str, Any] = Depends(require_current_user)) -> Dict[str, Any]:
-    """Post a test alert to the team's chat now and say whether the webhook took it; the owner only.
+    """Fail Gatus's test check and pass it again now, which posts twice to the team's chat; the owner only.
 
-    It waits for the webhook's answer, within ``alerts.POST_TIMEOUT_S``, so that the owner sees whether alerts arrive.
-    Every test is audited with its answer, which never holds the URL.
+    It waits for Gatus's answers, within ``monitor.TIMEOUT_S`` each; Gatus answers once it has posted, so the owner
+    sees whether alerts go out. Every test is audited with its answer, which never holds the token.
     """
-    problem = alerts.send_test()
+    problem = monitor.send_test()
     result: Dict[str, Any] = {"sent": problem is None, "detail": problem}
     auth_store.audit_event(
         action="admin.alert_tested",

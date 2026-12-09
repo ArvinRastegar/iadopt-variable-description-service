@@ -163,11 +163,14 @@ class Settings(BaseSettings):
     # OPENROUTER_API_KEY, not OpenRouter among ENABLED_MODEL_PROVIDERS.
     fallback_model_name: str = Field(default=DEFAULT_FALLBACK_MODEL_NAME, validation_alias="FALLBACK_MODEL_NAME")
 
-    # --- Alerts --------------------------------------------------------------- #
-    # A Mattermost incoming webhook (Slack's takes the same body) that the team's chat is told through: PSNC that
-    # can't be reached or answers again, runs that go to the fallback or fail on it (services.alerts). A secret:
-    # whoever has it can post to the channel. Empty switches alerts off.
-    alert_webhook_url: Optional[str] = Field(default=None, validation_alias="ALERT_WEBHOOK_URL")
+    # --- Monitoring ----------------------------------------------------------- #
+    # Gatus, the one monitoring system, which alone posts to the team's chat (services.monitor): the admin page
+    # reads its checks there, and runs that go to the fallback or fail on it are pushed to it. On the cluster
+    # http://iadopt-gatus:8080. Empty: the admin page says the monitor is not set up, and nothing is pushed.
+    monitor_url: str = Field(default="", validation_alias="MONITOR_URL")
+    # The bearer token Gatus takes pushed results with (its external-endpoints' token). A secret: whoever has it can
+    # fail or pass the run checks, which posts to the channel.
+    monitor_token: Optional[str] = Field(default=None, validation_alias="MONITOR_TOKEN")
 
     # --- PSNC client -------------------------------------------------------- #
     psnc_api_key: Optional[str] = Field(default=None, validation_alias="PSNC_API_KEY")
