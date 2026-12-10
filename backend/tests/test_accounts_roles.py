@@ -859,11 +859,12 @@ class PreviousImageTests(AccountsTestCase):
 
 class AdminRouteTests(AccountsTestCase):
     def test_the_public_user_shape_adds_the_role_everywhere(self):
-        owner = self.owner_client()
+        self.bind_owner("--username", "admin")
         for username, password, role in (("bob", "password-123", "user"), ("admin", "admin-password", "owner")):
             with self.subTest(username=username):
                 response = self.client().post("/api/auth/login", json={"username": username, "password": password})
                 self.assertEqual(response.json()["user"]["role"], role)
+        owner = self.signed_in("admin", "admin-password")  # after the loop: a sign-in ends the account's other sessions (D-065)
         self.assertEqual(owner.get("/api/auth/me").json()["user"]["role"], "owner")
         created = owner.post("/api/admin/users", json={"username": "erin", "password": "password-123"})
         self.assertEqual(created.json()["user"]["role"], "user")

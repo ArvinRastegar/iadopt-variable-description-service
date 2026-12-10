@@ -35,6 +35,8 @@ EXPECTED_PATHS = {
     "/api/auth/me",
     "/api/auth/me/orcids",
     "/api/auth/me/orcids/{orcid_id}",
+    # D-065: an account changes its own password.
+    "/api/auth/me/password",
     "/api/auth/verify",
     # oidc-identity, section 10 (increment 2).
     "/api/auth/verify/admin",
@@ -72,6 +74,7 @@ EXPECTED_SCHEMAS = {
     "RetractNanopubRequest",
     "RetractNanopubResponse",
     "LoginRequest",
+    "ChangePasswordRequest",
     "AuthUserResponse",
     "PublicUser",
     "SaveOrcidRequest",

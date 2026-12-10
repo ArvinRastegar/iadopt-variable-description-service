@@ -22,7 +22,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 
-from app import main
+from app import main, storage
 from app.core import config as core_config
 from app.core import dependencies as core_deps
 
@@ -126,8 +126,10 @@ def fake_request(cookie: Optional[str] = None) -> Request:
 def sign_in_as(client: TestClient, account_id: int) -> None:
     """Give ``client`` a session for any account, also one without a password (an identity-provider
     account), through the auth store's own session mechanism."""
-    cookie = core_deps.auth_store.create_session(account_id, fake_request())
-    client.cookies.set(core_deps.auth_store.cookie_name, cookie)
+    store = core_deps.auth_store
+    with storage.transaction(True, path=store.db_path) as conn:
+        cookie = store.start_session(conn, account_id, fake_request())
+    client.cookies.set(store.cookie_name, cookie)
 
 
 def run_cli(*argv: str) -> Tuple[int, str]:

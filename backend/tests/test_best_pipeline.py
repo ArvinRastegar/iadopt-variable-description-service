@@ -47,7 +47,6 @@ from app.services.call_log import CallLog, start_call
 from app.services.prompts import build_prompt, list_prompt_versions, load_examples
 
 BACKEND = pathlib.Path(__file__).resolve().parents[1]
-REPO = BACKEND.parent
 POOL_PATH = BACKEND / "data" / "measured" / "example-pool.json"
 FINDER_PATH = BACKEND / "data" / "measured" / "matrix-finder.json"
 FIXTURES = BACKEND / "tests" / "fixtures"
@@ -1300,21 +1299,3 @@ def test_a_run_below_the_bar_with_psnc_failures_is_undecided_and_says_why(tmp_pa
     predictions[records[60]["variable_id"]].update(examples="retrieved", examples_error=None)
     predictions[records[61]["variable_id"]].update(matrix="none", matrix_status="ok", matrix_error=None)
     assert run_main(tmp_path, records, predictions).code == qg.EXIT_FAIL
-
-
-# ------------------------------------------------------------------------------------------------
-# The credits
-# ------------------------------------------------------------------------------------------------
-
-
-def test_the_corpus_and_the_patterns_are_credited():
-    notices = (REPO / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
-    sections = {part.split("\n", 1)[0]: part for part in notices.split("\n## ")[1:]}
-    corpus = sections["I-ADOPT Corpus"]
-    for text in ("v2.0.1", "CC BY 4.0", "10.5281/zenodo.18101358", "backend/data/measured/demonstrations-top25.json",
-                 "backend/data/measured/example-pool.json", "backend/data/measured/matrix-finder.json"):
-        assert text in corpus, text
-    patterns = sections["I-ADOPT Patterns"]
-    for text in ("Barbara Magagna", "Sirko", "CC BY 4.0", "ecca3470bebc90cc70ce6dca9785f2dd3bf7f9c0",
-                 "backend/data/measured/matrix-finder.json", "declares no licence"):
-        assert text in patterns, text

@@ -32,6 +32,7 @@ const CHANGE_LABELS: Record<string, string> = {
   identity_linked: 'Identity linked',
   account_folded: 'Account folded',
   password_purged: 'Password removed',
+  password_changed: 'Password changed',
 };
 
 /** The role and block changes that came with another change, such as admin removed by an offline link. */
@@ -502,7 +503,7 @@ function ResetPasswordForm({ account, onCancel, onDone, onSignInNeeded }: FormPr
   );
 }
 
-/** Role, block, approval and identity changes of an account, newest first. */
+/** Role, block, approval, password and identity changes of an account, newest first. */
 function History({ account, onCancel, onSignInNeeded }: FormProps) {
   const [history, setHistory] = React.useState<AccountChange[] | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -525,7 +526,7 @@ function History({ account, onCancel, onSignInNeeded }: FormProps) {
     <div className="flex min-h-0 flex-col">
       <DialogHeader>
         <DialogTitle>History of {account.username}</DialogTitle>
-        <DialogDescription>Role, block, approval and identity changes, newest first.</DialogDescription>
+        <DialogDescription>Role, block, approval, password and identity changes, newest first.</DialogDescription>
       </DialogHeader>
       <DialogBody className="flex flex-col gap-4">
         {error && <Callout tone="danger">{error}</Callout>}

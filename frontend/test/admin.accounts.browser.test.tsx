@@ -124,6 +124,7 @@ test('the admin page offers each account only what section 4 allows, and sends e
     if (path === '/api/admin/audit') return json({ events: [] });
     if (path === '/api/admin/users/4/history') {
       return json({ history: [
+        { action: 'password_changed', actor: 'bob', reason: null, details: {}, created_at: '2026-11-22T10:00:00+00:00' },
         { action: 'blocked', actor: 'olivia', reason: 'Posted spam.', details: {}, created_at: '2026-11-21T10:00:00+00:00' },
         { action: 'admin_granted', actor: 'bootstrap', reason: null, details: {}, created_at: '2026-10-01T09:00:00+00:00' },
       ] });
@@ -208,6 +209,8 @@ test('the admin page offers each account only what section 4 allows, and sends e
   actionButton('bob', 'History').click();
   await expect.element(page.getByText('Posted spam.').first()).toBeVisible();
   await expect.element(page.getByText('bootstrap').first()).toBeVisible();
+  // An account's own change of its password (password-change, section 6).
+  await expect.element(page.getByText('Password changed', { exact: true })).toBeVisible();
   await userEvent.keyboard('{Escape}');
 
   // Creating an account offers no role.

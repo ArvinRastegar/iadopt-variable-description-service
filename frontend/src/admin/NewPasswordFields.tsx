@@ -17,6 +17,8 @@ export function NewPasswordFields({
   onPasswordChange,
   passwordLabel,
   confirmationLabel,
+  minLength = 8,
+  maxLength,
 }: {
   /** Id of the password field; the confirmation gets `${idPrefix}-confirm`. */
   idPrefix: string;
@@ -24,6 +26,10 @@ export function NewPasswordFields({
   onPasswordChange: (value: string) => void;
   passwordLabel: string;
   confirmationLabel: string;
+  /** The fewest characters the browser lets through: 8 for an admin's dialogs, 15 for an account's own change. */
+  minLength?: number;
+  /** The most both fields take, where the route has a limit: 1,024 for an account's own change. */
+  maxLength?: number;
 }) {
   const [confirmation, setConfirmation] = React.useState('');
   // True once the field was left or saving was tried.
@@ -45,7 +51,8 @@ export function NewPasswordFields({
         <PasswordInput
           id={idPrefix}
           autoComplete="new-password"
-          minLength={8}
+          minLength={minLength}
+          maxLength={maxLength}
           required
           value={password}
           onChange={(event) => onPasswordChange(event.target.value)}
@@ -57,6 +64,7 @@ export function NewPasswordFields({
           ref={confirmationRef}
           id={confirmationId}
           autoComplete="new-password"
+          maxLength={maxLength}
           required
           value={confirmation}
           aria-invalid={mismatch}

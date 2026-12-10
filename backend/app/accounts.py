@@ -15,6 +15,8 @@ from contextlib import AbstractContextManager
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
 
+from fastapi import Request
+
 from . import storage
 from .access.policy import MESSAGES
 from .account_model import (
@@ -54,6 +56,7 @@ _REFUSALS: Dict[str, Tuple[int, str]] = {
     "target_blocked": (400, "Unblock the account before granting admin."),
     "approval_not_needed": (400, "A local account needs no approval."),
     "approval_unchanged": (400, "This account is already approved; see its history."),
+    "wrong_password": (403, "The current password is wrong."),
 }
 """Section 4's refusals: 403 for who may not act on whom, 400 for what the target does not allow. The
 first two are access-policy's, for an actor who lost the capability while the request waited."""
@@ -507,12 +510,7 @@ class AccountStore:
         """Store an account's block state; a block ends its sessions of both kinds."""
         conn.execute("UPDATE users SET is_active = ?, updated_at = ? WHERE id = ?", (int(active), at, user_id))
         if not active:
-            self._end_sessions(conn, user_id)
-
-    def _end_sessions(self, conn: sqlite3.Connection, user_id: int) -> None:
-        """End an account's sessions of both kinds: a password's and ROHub's."""
-        conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
-        conn.execute("DELETE FROM oidc_sessions WHERE user_id = ?", (user_id,))
+            self.auth.end_sessions(conn, user_id)
 
     # ------------------------------------------------------------------ #
     # Local accounts, until the cutover (D-045)
@@ -608,6 +606,47 @@ class AccountStore:
             except sqlite3.IntegrityError as e:
                 raise ValueError("A user with that username already exists.") from e
             return self._account(conn, user_id)
+
+    def change_own_password(self, user_id: int, current: str, new: str, request: Request) -> str:
+        """Change an account's own password with its current one (password-change, section 3).
+
+        The new hash is stored only if the account is still active and still holds the hash the current
+        password was checked against. The change records ``password_changed`` with the account as actor,
+        ends its sessions of both kinds and starts the asking browser's new one, all in one transaction.
+
+        Args:
+            user_id: The account of the request's session.
+            current: Its current password.
+            new: The new one, as the request's validation left it.
+            request: The request, for the new session.
+
+        Returns:
+            The new session's cookie value.
+
+        Raises:
+            AccountRefused: ``provider_account`` for an account without a usable password, ``wrong_password``
+                for a wrong current password or an account blocked or changed since it was checked.
+        """
+        with self._transaction() as conn:
+            row = conn.execute("SELECT password_hash FROM users WHERE id = ? AND is_active = 1", (user_id,)).fetchone()
+        if row is None:
+            raise AccountRefused("wrong_password")
+        if row["password_hash"] == UNUSABLE_PASSWORD:
+            raise AccountRefused("provider_account")
+        # Both outside the write transaction: hashing a password takes a while.
+        if not self.auth.verify_password(current, row["password_hash"]):
+            raise AccountRefused("wrong_password")
+        password_hash = self.auth.hash_password(new)
+        with self._transaction(immediate=True) as conn:
+            now = utc_iso()
+            changed = conn.execute(
+                "UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ? AND is_active = 1 AND password_hash = ?",
+                (password_hash, now, user_id, row["password_hash"]),
+            )
+            if not changed.rowcount:
+                raise AccountRefused("wrong_password")
+            add_history(conn, user_id=user_id, action="password_changed", actor_kind="account", actor_user_id=user_id, at=now)
+            return self.auth.start_session(conn, user_id, request)
 
     # ------------------------------------------------------------------ #
     # Identity-provider accounts (section 7)
@@ -784,7 +823,7 @@ class AccountStore:
                 }
             }
             if previous_id is not None:
-                self._end_sessions(conn, previous_id)
+                self.auth.end_sessions(conn, previous_id)
             return self._bind(conn, account, binding, action="owner_rebound", reason=reason, details=details)
 
     def _owner_target(
@@ -829,7 +868,7 @@ class AccountStore:
         )
         self._write_roles(conn, account, admin=True, at=now)
         self._write_active(conn, account["id"], True, at=now)
-        self._end_sessions(conn, account["id"])
+        self.auth.end_sessions(conn, account["id"])
         add_history(
             conn,
             user_id=account["id"],
@@ -878,7 +917,7 @@ class AccountStore:
             now = utc_iso()
             conn.execute("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?", (password_hash, now, owner))
             add_history(conn, user_id=owner, action="owner_password_changed", actor_kind="offline", at=now)
-            self._end_sessions(conn, owner)
+            self.auth.end_sessions(conn, owner)
             return self._account(conn, owner)
 
     # ------------------------------------------------------------------ #

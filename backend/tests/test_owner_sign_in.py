@@ -17,35 +17,17 @@ import io
 import json
 import logging
 import os
-from contextlib import contextmanager
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from increment1_support import run_cli, sign_in_as
-from increment2_support import PASSWORD_COOKIE, ROHUB_COOKIE, Clock, OidcTestCase
-
-from app import guards
+from increment2_support import PASSWORD_COOKIE, ROHUB_COOKIE, OidcTestCase
 
 OWNER_LOGIN = "/api/auth/owner-login"
 REFUSAL = {"detail": "Invalid username or password."}
 OWNER_ITERATIONS = 200_000
 """The owner's hash in these tests: fewer iterations than a new hash gets."""
-
-
-class Pbkdf2Spy:
-    """Counts the PBKDF2 checks and keeps their salts and iteration counts; ``real`` computes them too."""
-
-    def __init__(self, real: bool = True) -> None:
-        self.calls: List[Tuple[bytes, int]] = []
-        self._real = hashlib.pbkdf2_hmac
-        self._compute = real
-
-    def __call__(self, hash_name: str, password: bytes, salt: bytes, iterations: int, dklen: Optional[int] = None) -> bytes:
-        self.calls.append((bytes(salt), int(iterations)))
-        if self._compute:
-            return self._real(hash_name, password, salt, iterations, dklen)
-        return b"\x00" * (dklen or 32)
 
 
 def salt_of(password_hash: str) -> Optional[bytes]:
@@ -84,12 +66,6 @@ class OwnerSignInTestCase(OidcTestCase):
         self.assertEqual(code, 0, out)
         return out
 
-    def account_id(self, username: str) -> int:
-        return int(self.rows("SELECT id FROM users WHERE username = ?", username)[0]["id"])
-
-    def password_hash(self, username: str) -> str:
-        return str(self.rows("SELECT password_hash FROM users WHERE username = ?", username)[0]["password_hash"])
-
     def owner_login(self, browser: Optional[TestClient] = None, username: str = "admin", password: str = "admin-password",
                     **kwargs: Any) -> Tuple[TestClient, Any]:
         browser = browser or self.browser()
@@ -106,17 +82,6 @@ class OwnerSignInTestCase(OidcTestCase):
 
     def history_actions(self, account_id: int) -> List[str]:
         return [row["action"] for row in self.rows("SELECT action FROM account_history WHERE user_id = ? ORDER BY id", account_id)]
-
-    @contextmanager
-    def spying(self, real: bool = True) -> Iterator[Pbkdf2Spy]:
-        spy = Pbkdf2Spy(real)
-        with patch("hashlib.pbkdf2_hmac", spy):
-            yield spy
-
-    def use_limiter_clock(self) -> Clock:
-        clock = Clock()
-        self.replace(guards, "limiter", guards.RateLimiter(clock=clock))
-        return clock
 
 
 class NoOwnerTestCase(OwnerSignInTestCase):

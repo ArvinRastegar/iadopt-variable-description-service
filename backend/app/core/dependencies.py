@@ -34,6 +34,11 @@ PASSWORD_OFF = {
     "detail": "Password sign-in is switched off. Sign in with ROHub.",
     "reason": "password_sign_in_disabled",
 }
+PASSWORD_BY_COMMAND = {
+    "detail": "Passwords are changed with the owner password command.",
+    "reason": "password_by_command",
+}
+"""Where only ROHub signs people in, no route sets a password (owner-sign-in, section 6; password-change, section 3)."""
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 LOGIN_PATH = f"{API_PREFIX}/auth/login"
 OWNER_LOGIN_PATH = f"{API_PREFIX}/auth/owner-login"
