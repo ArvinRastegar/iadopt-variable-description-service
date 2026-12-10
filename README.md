@@ -89,4 +89,4 @@ cd frontend && pnpm install --frozen-lockfile && pnpm test:unit --run && pnpm bu
 
 ## Licence and credits
 
-[MIT](LICENSE), except for the parts of `frontend/` that come from the [I-ADOPT Visualizer](https://github.com/SirkoS/iadopt-vis) by Sirko Schindler, which are under CC BY 4.0. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Contributors and thanks are listed on the service's start page.
+[MIT](LICENSE), except for the parts of `frontend/` that come from the [I-ADOPT Visualizer](https://github.com/SirkoS/iadopt-vis) by Sirko Schindler and the parts of `backend/data/measured/` that come from the [I-ADOPT Corpus](https://doi.org/10.5281/zenodo.18101358) and the [I-ADOPT Patterns](https://github.com/mabablue/I-ADOPT-patterns-playground), which are under CC BY 4.0. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Contributors and thanks are listed on the service's start page.

@@ -340,16 +340,17 @@ class AuthStore:
         except Exception:
             return False
 
-    def authenticate(self, username: str, password: str) -> Optional[Dict[str, Any]]:
-        """Validate credentials and return the user record on success.
+    def authenticate(self, username: str, password: str, request: Request) -> Optional[Tuple[Dict[str, Any], str]]:
+        """Validate credentials and, on success, start a password session (:meth:`start_session`).
 
         Args:
             username: The login name (case-insensitive).
             password: The plaintext password.
+            request: The request, for the new session.
 
         Returns:
-            The user dict on success, or ``None`` if the user is missing/inactive
-            or the password is wrong. Updates ``last_login_at`` on success.
+            The user dict and the new session's cookie value on success, or ``None`` if the user is
+            missing/inactive or the password is wrong. Updates ``last_login_at`` on success.
         """
         with self._lock, self._connect() as conn:
             row = conn.execute(
@@ -360,16 +361,12 @@ class AuthStore:
         # Checked outside the write transaction: hashing a password takes a while.
         if not self.verify_password(password, row["password_hash"]):
             return None
-        now = utc_iso()
         with self._lock, self._connect(immediate=True) as conn:
-            signed_in = conn.execute(
-                "UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ? AND is_active = 1 AND password_hash = ?",
-                (now, now, row["id"], row["password_hash"]),
-            )
-            # Nothing updated: the account was blocked or its password changed meanwhile.
-            return find_account(conn, row["id"]) if signed_in.rowcount else None
+            return self._sign_in(conn, row["id"], row["password_hash"], request)
 
-    def authenticate_owner(self, username: str, password: str) -> Optional[Dict[str, Any]]:
+    def authenticate_owner(
+        self, username: str, password: str, request: Request
+    ) -> Optional[Tuple[Dict[str, Any], str]]:
         """Check a name and password on the owner's route, with the same work for every name (owner-sign-in, section 3).
 
         Only the account the owner binding resolves to signs in, and no other account's hash is read: the
@@ -381,9 +378,11 @@ class AuthStore:
         Args:
             username: The name as given.
             password: The plaintext password.
+            request: The request, for the new session.
 
         Returns:
-            The owner's account on success, else ``None``. Updates ``last_login_at`` on success.
+            The owner's account and the new session's cookie value on success, else ``None``. Updates
+            ``last_login_at`` on success.
         """
         with self._lock, self._connect() as conn:
             owner = owner_id(conn)
@@ -401,16 +400,30 @@ class AuthStore:
         # Checked outside the write transaction: hashing a password takes a while.
         if not self.verify_password(password, row["password_hash"]):
             return None
-        now = utc_iso()
         with self._lock, self._connect(immediate=True) as conn:
             if owner_id(conn) != row["id"]:
                 return None  # the binding moved meanwhile
-            signed_in = conn.execute(
-                "UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ? AND is_active = 1 AND password_hash = ?",
-                (now, now, row["id"], row["password_hash"]),
-            )
-            # Nothing updated: the account was blocked or its password changed meanwhile.
-            return find_account(conn, row["id"]) if signed_in.rowcount else None
+            return self._sign_in(conn, row["id"], row["password_hash"], request)
+
+    def _sign_in(
+        self, conn: sqlite3.Connection, user_id: int, password_hash: str, request: Request
+    ) -> Optional[Tuple[Dict[str, Any], str]]:
+        """Record a password sign-in and start its session, in the caller's immediate transaction.
+
+        Only an account that is still active and still holds the hash the password was checked against
+        signs in, so a sign-in checked before a block or a password change starts no session after it.
+
+        Returns:
+            The account and the new session's cookie value, or ``None``.
+        """
+        now = utc_iso()
+        signed_in = conn.execute(
+            "UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ? AND is_active = 1 AND password_hash = ?",
+            (now, now, user_id, password_hash),
+        )
+        # Nothing updated: the account was blocked or its password changed meanwhile.
+        account = find_account(conn, user_id) if signed_in.rowcount else None
+        return (account, self.start_session(conn, user_id, request)) if account else None
 
     def _check_stand_in(self, password: str, iterations: int) -> None:
         """Run the one password check of a refusal against a stand-in hash, which no password matches by design.
@@ -422,12 +435,16 @@ class AuthStore:
         stand_in = _hash_text(iterations, secrets.token_bytes(16), secrets.token_bytes(32))
         self.verify_password(password, stand_in)
 
-    def create_session(self, user_id: int, request: Request) -> str:
-        """Create a session for a user and return the signed cookie value.
+    def start_session(self, conn: sqlite3.Connection, user_id: int, request: Request) -> str:
+        """Start a password session in the caller's immediate transaction and return the signed cookie value.
+
+        The account's other sessions end, of both kinds, and so does a ROHub session of the same browser,
+        in the transaction that starts the new one (password-change, section 8).
 
         Args:
+            conn: A connection inside the caller's immediate transaction.
             user_id: The user to create the session for.
-            request: The request (used for IP/user-agent capture).
+            request: The request (used for IP/user-agent capture and the browser's ROHub cookie).
 
         Returns:
             The ``<token>.<signature>`` cookie value; only the SHA-256 of the token
@@ -435,27 +452,34 @@ class AuthStore:
             opens nothing.
         """
         token = secrets.token_urlsafe(32)
-        token_hash = self._hash_session_token(token)
         now = utc_now()
-        expires_at = now + self.session_ttl
-
-        with self._lock, self._connect() as conn:
-            conn.execute(
-                """
-                INSERT INTO sessions (token_hash, user_id, created_at, expires_at, ip_address, user_agent)
-                SELECT ?, id, ?, ?, ?, ? FROM users WHERE id = ? AND is_active = 1
-                """,
-                (
-                    token_hash,
-                    utc_iso(now),
-                    utc_iso(expires_at),
-                    self.client_ip(request),
-                    request.headers.get("user-agent", ""),
-                    user_id,
-                ),
-            )
-
+        self.end_sessions(conn, user_id)
+        self._delete_rohub_session(conn, request)
+        conn.execute(
+            """
+            INSERT INTO sessions (token_hash, user_id, created_at, expires_at, ip_address, user_agent)
+            SELECT ?, id, ?, ?, ?, ? FROM users WHERE id = ? AND is_active = 1
+            """,
+            (
+                self._hash_session_token(token),
+                utc_iso(now),
+                utc_iso(now + self.session_ttl),
+                self.client_ip(request),
+                request.headers.get("user-agent", ""),
+                user_id,
+            ),
+        )
         return f"{token}.{self._sign_session_token(token)}"
+
+    def end_sessions(self, conn: sqlite3.Connection, user_id: int) -> None:
+        """End an account's sessions of both kinds, a password's and ROHub's, in the caller's transaction.
+
+        Args:
+            conn: A connection inside the caller's transaction.
+            user_id: The account.
+        """
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM oidc_sessions WHERE user_id = ?", (user_id,))
 
     def set_session_cookie(self, response: Response, cookie_value: str) -> None:
         """Set the session cookie on a response (httponly, samesite=lax).
@@ -504,19 +528,6 @@ class AuthStore:
         token = self._rohub_token(request)
         if token:
             oidc_store.delete_session(conn, self._hash_session_token(token))
-
-    def end_rohub_session(self, request: Request, response: Response) -> None:
-        """End the ROHub session a request's browser has and remove its cookie (no-op if absent).
-
-        Args:
-            request: The request.
-            response: The response to clear the cookie on.
-        """
-        if exact_cookie(request, self.rohub_cookie_name) is None:
-            return
-        with self._lock, self._connect() as conn:
-            self._delete_rohub_session(conn, request)
-        self.clear_rohub_cookie(request, response)
 
     @property
     def rohub_cookie_name(self) -> str:

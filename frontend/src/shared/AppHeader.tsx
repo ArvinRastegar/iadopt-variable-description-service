@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { BookOpenIcon, CheckIcon, EraserIcon, LogOutIcon, MenuIcon, ShieldCheckIcon } from 'lucide-react';
+import { BookOpenIcon, CheckIcon, EraserIcon, KeyRoundIcon, LogOutIcon, MenuIcon, ShieldCheckIcon } from 'lucide-react';
 import logoUrl from '../../logo.svg';
 import logoDarkUrl from '../../logo-dark.svg';
 import { Button } from '@/components/ui/button';
@@ -8,6 +8,7 @@ import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, Dia
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/menus';
 import { cn } from '@/lib/utils';
 import { displayName, initials, type useAuth } from './auth';
+import { ChangePasswordDialog } from './ChangePasswordDialog';
 import { ThemeToggle } from './theme';
 
 export interface NavItem {
@@ -27,7 +28,10 @@ export function Brand({ href = './index.html#/', compact = false }: { href?: str
   );
 }
 
-type HeaderAuth = Pick<ReturnType<typeof useAuth>, 'user' | 'ready' | 'isAdmin' | 'waitingForApproval' | 'openSignIn' | 'signOut' | 'signOutAndClear'>;
+type HeaderAuth = Pick<
+  ReturnType<typeof useAuth>,
+  'user' | 'ready' | 'isAdmin' | 'waitingForApproval' | 'canChangePassword' | 'changePassword' | 'openSignIn' | 'signOut' | 'signOutAndClear'
+>;
 
 export function AppHeader({
   nav,
@@ -95,7 +99,8 @@ export function AppHeader({
         I-ADOPT guide
       </a>
       <ThemeToggle />
-      <AccountButton auth={auth} />
+      {/* Another account, or none: the menu's dialogs start closed, also when the page was signed out while one was open. */}
+      <AccountButton key={auth.user?.id ?? 'signed-out'} auth={auth} />
     </header>
   );
 }
@@ -103,6 +108,7 @@ export function AppHeader({
 function AccountButton({ auth }: { auth: HeaderAuth }) {
   const [busy, setBusy] = React.useState(false);
   const [clearing, setClearing] = React.useState(false);
+  const [changingPassword, setChangingPassword] = React.useState(false);
 
   /** Sign out, or show that it failed; nothing is cleared or left then. */
   async function run(signOut: () => Promise<void>) {
@@ -155,6 +161,12 @@ function AccountButton({ auth }: { auth: HeaderAuth }) {
               </a>
             </DropdownMenuItem>
           )}
+          {auth.canChangePassword && (
+            <DropdownMenuItem onSelect={() => setChangingPassword(true)}>
+              <KeyRoundIcon aria-hidden="true" />
+              Change password
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem disabled={busy} onSelect={() => void run(auth.signOut)}>
             <LogOutIcon aria-hidden="true" />
             Sign out
@@ -165,6 +177,12 @@ function AccountButton({ auth }: { auth: HeaderAuth }) {
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      <ChangePasswordDialog
+        open={changingPassword}
+        onOpenChange={setChangingPassword}
+        username={auth.user.username}
+        changePassword={auth.changePassword}
+      />
       <Dialog open={clearing} onOpenChange={setClearing}>
         <DialogContent className="max-w-md">
           <DialogHeader>

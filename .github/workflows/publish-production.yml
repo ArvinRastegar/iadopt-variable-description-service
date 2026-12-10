@@ -1,4 +1,4 @@
-name: Publish Portainer production
+name: Publish production images
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
   packages: write
 
 concurrency:
-  group: portainer-production
+  group: publish-production
   cancel-in-progress: false
 
 env:
@@ -51,24 +51,8 @@ jobs:
           context: ${{ matrix.component }}
           push: true
           platforms: linux/amd64
-          cache-from: type=gha,scope=portainer-${{ matrix.component }}
-          cache-to: type=gha,mode=max,scope=portainer-${{ matrix.component }}
+          cache-from: type=gha,scope=publish-${{ matrix.component }}
+          cache-to: type=gha,mode=max,scope=publish-${{ matrix.component }}
           tags: |
             ${{ env.IMAGE_REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/iadopt-${{ matrix.component }}:${{ github.sha }}
             ${{ env.IMAGE_REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/iadopt-${{ matrix.component }}:prod
-
-  redeploy:
-    runs-on: ubuntu-latest
-    needs: publish
-    environment: portainer-production
-    steps:
-      - name: Trigger Portainer GitOps webhook
-        env:
-          PORTAINER_WEBHOOK_URL: ${{ secrets.PORTAINER_WEBHOOK_URL }}
-        run: |
-          if [ -z "$PORTAINER_WEBHOOK_URL" ]; then
-            echo "PORTAINER_WEBHOOK_URL is not configured; images were published without redeployment."
-            exit 0
-          fi
-          echo "::add-mask::$PORTAINER_WEBHOOK_URL"
-          curl --fail --silent --show-error --request POST "$PORTAINER_WEBHOOK_URL"

@@ -253,6 +253,16 @@ class OwnerLoginRequest(BaseModel):
     password: str = Field(..., min_length=1, max_length=1024)
 
 
+class ChangePasswordRequest(BaseModel):
+    """Input for ``POST /api/auth/me/password`` (password-change, section 3).
+
+    Both are taken as sent. The new password has the length ``owner password`` asks for.
+    """
+
+    current_password: str = Field(..., min_length=1, max_length=1024)
+    new_password: str = Field(..., min_length=15, max_length=1024)
+
+
 class SaveOrcidRequest(BaseModel):
     """Input for ``POST /api/auth/me/orcids``.
 

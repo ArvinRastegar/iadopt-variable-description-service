@@ -35,6 +35,8 @@ ROUTE_CAPABILITIES: Dict[Tuple[str, str], Optional[Capability]] = {
     ("GET", f"{API_PREFIX}/auth/verify"): Capability.SESSION,
     ("GET", f"{API_PREFIX}/auth/me"): Capability.SESSION,
     ("POST", f"{API_PREFIX}/auth/logout"): Capability.SESSION,
+    # password-change, section 3: the account's own password, with its current one.
+    ("POST", f"{API_PREFIX}/auth/me/password"): Capability.SESSION,
     ("POST", f"{API_PREFIX}/events"): Capability.SESSION,
     ("GET", f"{API_PREFIX}/docs"): Capability.SESSION,
     ("GET", f"{API_PREFIX}/redoc"): Capability.SESSION,

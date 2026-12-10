@@ -8,8 +8,8 @@ import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, Dia
 import { Input, Label, PasswordInput } from '@/components/ui/fields';
 import { clearWork, navigation, rohubSignInAddress, saveWork } from '@/lib/leaving';
 import {
-  ADMIN_PAGE_CAPABILITIES, allows, AuthRequiredError, fetchSession, isRecordedAccount, onOutdatedSession, postEvent, refusalMessage,
-  SessionError, signIn, signInAsOwner, signOut,
+  ADMIN_PAGE_CAPABILITIES, allows, AuthRequiredError, changePassword as sendPasswordChange, fetchSession, isRecordedAccount,
+  onOutdatedSession, postEvent, refusalMessage, SessionError, signIn, signInAsOwner, signOut,
   type Capabilities, type SignInMethod, type User,
 } from './api';
 
@@ -44,12 +44,19 @@ interface AuthContextValue {
   retractRefusal: string | null;
   /** Whether the account is not approved yet, which an admin does. */
   waitingForApproval: boolean;
+  /** Whether the account menu offers "Change password": a password session where passwords sign people in. */
+  canChangePassword: boolean;
   /** True when signed in; otherwise opens the sign-in dialog and resolves false. */
   requireUser: (action: string) => Promise<boolean>;
   /** Run a protected request; a 401 signs the visitor out locally and asks them to sign in. */
   runProtected: <T>(request: () => Promise<T>, action: string) => Promise<T>;
   /** Run a background request; a 401 signs the visitor out locally without asking, like expired telemetry. */
   runQuietly: <T>(request: () => Promise<T>) => Promise<T>;
+  /**
+   * Change the account's own password. The change replaces this page's session, so a 401 to a request sent with the
+   * replaced one signs nobody out; a 401 to the change itself does, as with `runProtected`.
+   */
+  changePassword: (current: string, next: string) => Promise<void>;
   openSignIn: (action?: string) => void;
   /** Sign out and keep the work in this browser; with a ROHub session the page then goes to ROHub. */
   signOut: () => Promise<void>;
@@ -84,11 +91,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = React.useState(false);
   const [authEnabled, setAuthEnabled] = React.useState<boolean | null>(null);
   const [methods, setMethods] = React.useState<SignInMethod[]>(['password']);
+  // What started the session, as the backend says.
+  const [startedWith, setStartedWith] = React.useState<SignInMethod | null>(null);
   const [dialogReason, setDialogReason] = React.useState<string | null>(null);
   // Where the page goes although its work could not be saved, once the person said so.
   const [unsavedAddress, setUnsavedAddress] = React.useState<string | null>(null);
   const userRef = React.useRef<User | null>(null);
   const revisionRef = React.useRef(0);
+  // True while a password change runs: the change ends the session background requests were sent with.
+  const changingRef = React.useRef(false);
 
   const account = isRecordedAccount(user, authEnabled);
   const recordRefusal = account ? refusalMessage(capabilities, 'save_and_review') : null;
@@ -100,11 +111,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     recordedRef.current = recorded;
   }, [recorded]);
 
-  const setUser = React.useCallback((next: User | null, nextCapabilities: Capabilities = {}) => {
+  const setUser = React.useCallback((next: User | null, nextCapabilities: Capabilities = {}, signIn: SignInMethod | null = null) => {
     userRef.current = next;
     revisionRef.current += 1;
     setUserState(next);
     setCapabilities(nextCapabilities);
+    setStartedWith(signIn);
   }, []);
 
   const refresh = React.useCallback(async (): Promise<User | null> => {
@@ -114,7 +126,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (session.authEnabled !== null) setAuthEnabled(session.authEnabled);
       setMethods(session.methods);
       // A slow probe must not overwrite a newer sign-in or sign-out.
-      if (revision === revisionRef.current) setUser(session.user, session.capabilities);
+      if (revision === revisionRef.current) setUser(session.user, session.capabilities, session.signIn);
     } catch (error) {
       console.error(error);
       if (error instanceof SessionError) setMethods(error.methods);
@@ -130,8 +142,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const session = await fetchSession();
       if (revision !== revisionRef.current) return;
       // Another tab may have signed out, or signed in somebody else: then the page is theirs as a whole.
-      if (session.user && session.user.id === userRef.current?.id) setCapabilities(session.capabilities);
-      else setUser(session.user, session.capabilities);
+      if (session.user && session.user.id === userRef.current?.id) {
+        setCapabilities(session.capabilities);
+        setStartedWith(session.signIn);
+      } else setUser(session.user, session.capabilities, session.signIn);
     } catch (error) {
       console.error(error);
     }
@@ -139,12 +153,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   React.useEffect(() => onOutdatedSession(refresh, readIfPossible), [readIfPossible, refresh]);
 
-  /** Learn what a session that just started may do: the sign-in answers only who it is. */
+  /** Learn what a session that just started may do, and what started it: the sign-in answers only who it is. */
   const loadCapabilities = React.useCallback(async () => {
     const revision = revisionRef.current;
     try {
       const session = await fetchSession();
-      if (revision === revisionRef.current) setCapabilities(session.capabilities);
+      if (revision !== revisionRef.current) return;
+      setCapabilities(session.capabilities);
+      // With authentication switched off a sign-in answers with the development user, whose session no password started.
+      setStartedWith(session.signIn);
     } catch (error) {
       console.error(error);
     }
@@ -197,10 +214,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return await request();
     } catch (error) {
       // Background work (the record of edits and checks) must not interrupt editing with a login prompt.
-      if (error instanceof AuthRequiredError && revision === revisionRef.current) setUser(null);
+      if (error instanceof AuthRequiredError && revision === revisionRef.current && !changingRef.current) setUser(null);
       throw error;
     }
   }, [setUser]);
+
+  const doChangePassword = React.useCallback(async (current: string, next: string) => {
+    changingRef.current = true;
+    try {
+      await runProtected(() => sendPasswordChange(current, next), 'change your password');
+      // The page has a new session now: answers to what was asked with the old one belong to an older session.
+      revisionRef.current += 1;
+    } finally {
+      changingRef.current = false;
+    }
+  }, [runProtected]);
 
   const logEvent = React.useCallback((action: string, payload: Record<string, unknown> = {}, metadata: Record<string, unknown> = {}) => {
     if (!userRef.current) return;
@@ -209,7 +237,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     (recordedRef.current ? postEvent(action, payload, metadata) : postEvent(action))
       .then((response) => {
         // Expired telemetry must not interrupt local editing or export with a login prompt.
-        if (response.status === 401 && revision === revisionRef.current) setUser(null);
+        if (response.status === 401 && revision === revisionRef.current && !changingRef.current) setUser(null);
       })
       .catch((error) => console.error(error));
   }, [setUser]);
@@ -249,16 +277,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     publishRefusal: account ? refusalMessage(capabilities, 'publish') : null,
     retractRefusal: account ? refusalMessage(capabilities, 'retract_own') : null,
     waitingForApproval,
+    canChangePassword: startedWith === 'password' && methods.includes('password'),
     requireUser,
     runProtected,
     runQuietly,
+    changePassword: doChangePassword,
     openSignIn,
     signOut: doSignOut,
     signOutAndClear: doSignOutAndClear,
     logEvent,
   }), [
-    account, authEnabled, capabilities, doSignOut, doSignOutAndClear, logEvent, openSignIn, ready, recordRefusal, recorded, requireUser,
-    runProtected, runQuietly, user, waitingForApproval,
+    account, authEnabled, capabilities, doChangePassword, doSignOut, doSignOutAndClear, logEvent, methods, openSignIn, ready,
+    recordRefusal, recorded, requireUser, runProtected, runQuietly, startedWith, user, waitingForApproval,
   ]);
 
   return (
@@ -269,7 +299,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         methods={methods}
         onClose={() => setDialogReason(null)}
         onSignedIn={(next) => {
-          setUser(next);
+          // The dialog signs in with a password only.
+          setUser(next, {}, 'password');
           setDialogReason(null);
           void loadCapabilities();
           // Signing in never runs a decomposition or publishes anything by itself.

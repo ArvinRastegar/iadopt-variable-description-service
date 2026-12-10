@@ -629,6 +629,14 @@ Once any account exists they change nothing, and the log says so at each start.
 password on the admin page, always as ordinary users, and edit them. Where only ROHub signs people in,
 the admin page resets no password, and a local account other than the owner's cannot sign in.
 
+**Changing a password.** Where passwords sign people in, a signed-in account changes its own password
+under **Change password** in the account menu, the owner's account too. It asks for the current password
+and a new one of 15 to 1,024 characters, takes 10 tries per account in 10 minutes, then one a minute, and
+the account's history shows the change. A change signs the account out in every other browser; the one
+that asked stays signed in. A forgotten password is still reset by an admin on the admin page, and the
+owner's with `owner password`. Signing in with a password also signs the account out in its other
+browsers.
+
 **Approving ROHub accounts.** An account that ROHub signs in waits until an admin or the owner approves
 it on the admin page, which lists the waiting accounts first. Until then it can use the public tools and
 keeps its saved ORCID iDs; decomposing, saving work, publishing and retracting are refused with

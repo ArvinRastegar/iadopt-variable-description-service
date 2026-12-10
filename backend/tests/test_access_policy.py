@@ -89,6 +89,8 @@ EXPECTED_ROUTES: Dict[Tuple[str, str], Optional[Capability]] = {
     ("GET", "/api/auth/verify"): C.SESSION,
     ("GET", "/api/auth/me"): C.SESSION,
     ("POST", "/api/auth/logout"): C.SESSION,
+    # password-change, section 3 (D-065).
+    ("POST", "/api/auth/me/password"): C.SESSION,
     ("POST", "/api/events"): C.SESSION,
     ("GET", "/api/docs"): C.SESSION,
     ("GET", "/api/redoc"): C.SESSION,

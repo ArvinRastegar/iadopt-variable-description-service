@@ -41,6 +41,8 @@ Compared on 25 November 2026, commit `96f2c4b` of this repository, with commit `
 
 The other 80 files of `frontend/` do not exist under the same path in the source at that commit.
 
+Since then, `frontend/Changelog.md` has been removed.
+
 ## I-ADOPT Corpus
 
 The definitions and decompositions in `backend/data/measured/demonstrations-top25.json`,

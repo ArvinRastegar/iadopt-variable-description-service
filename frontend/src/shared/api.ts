@@ -370,6 +370,8 @@ export interface Session {
   capabilities: Capabilities;
   /** What a page may offer to sign in with. */
   methods: SignInMethod[];
+  /** What started the session; null without one, and for the development user. */
+  signIn: SignInMethod | null;
 }
 
 /** The sign-in methods an answer names; a backend that names none signs people in with a password. */
@@ -396,9 +398,11 @@ export async function fetchSession(): Promise<Session> {
   const methods = signInMethods(response);
   if (response.status === 401) {
     csrfToken = null;
-    return { user: null, authEnabled: true, capabilities: {}, methods };
+    return { user: null, authEnabled: true, capabilities: {}, methods, signIn: null };
   }
-  const data = (await readBody(response)) as { user?: User; auth_enabled?: unknown; capabilities?: Capabilities; csrf_token?: unknown };
+  const data = (await readBody(response)) as {
+    user?: User; auth_enabled?: unknown; capabilities?: Capabilities; sign_in?: unknown; csrf_token?: unknown;
+  };
   if (!response.ok) throw new SessionError(detailOf(data, 'Could not check your login.'), response.status, methods);
   csrfToken = typeof data.csrf_token === 'string' && data.csrf_token ? data.csrf_token : null;
   return {
@@ -406,6 +410,7 @@ export async function fetchSession(): Promise<Session> {
     authEnabled: typeof data.auth_enabled === 'boolean' ? data.auth_enabled : null,
     capabilities: data.capabilities ?? {},
     methods,
+    signIn: data.sign_in === 'password' || data.sign_in === 'rohub' ? data.sign_in : null,
   };
 }
 
@@ -448,6 +453,18 @@ async function signInThrough(path: string, username: string, password: string): 
   const data = (await readBody(response)) as { user?: User };
   if (!response.ok || !data.user) throw new ApiError(detailOf(data, 'Login failed.'), response.status);
   return data.user;
+}
+
+/**
+ * Change the signed-in account's own password (password-change, section 3). The backend ends the account's
+ * other sessions and starts a new one for this browser, so the page stays signed in.
+ */
+export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  await requestJson(
+    '/auth/me/password',
+    { method: 'POST', body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }) },
+    'Could not change the password.',
+  );
 }
 
 /** End the session; returns the address that signs the person out at ROHub too, or null when there is none. */

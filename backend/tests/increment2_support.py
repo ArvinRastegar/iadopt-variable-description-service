@@ -7,8 +7,10 @@ real provider.
 
 from __future__ import annotations
 
+import hashlib
 import sqlite3
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from contextlib import contextmanager
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 from unittest.mock import patch
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit
 
@@ -78,6 +80,12 @@ class OidcTestCase(TempDatabaseTestCase):
         self.replace(provider_module, "clock", clock)
         return clock
 
+    def use_limiter_clock(self) -> Clock:
+        """Replace the limiter with one on a clock the test moves."""
+        clock = Clock()
+        self.replace(guards, "limiter", guards.RateLimiter(clock=clock))
+        return clock
+
     def browser(self, **kwargs: Any) -> TestClient:
         """A browser of its own, at the public URL, that follows no redirect by itself."""
         headers = {"User-Agent": AGENT, **kwargs.pop("headers", {})}
@@ -138,6 +146,19 @@ class OidcTestCase(TempDatabaseTestCase):
     def audit(self, action: str) -> List[Dict[str, Any]]:
         return self.rows("SELECT * FROM audit_events WHERE action = ? ORDER BY id", action)
 
+    def account_id(self, username: str) -> int:
+        return int(self.rows("SELECT id FROM users WHERE username = ?", username)[0]["id"])
+
+    def password_hash(self, username: str) -> str:
+        return str(self.rows("SELECT password_hash FROM users WHERE username = ?", username)[0]["password_hash"])
+
+    @contextmanager
+    def spying(self, real: bool = True) -> Iterator[Pbkdf2Spy]:
+        """Observe the password checks the auth store makes, as calls of ``hashlib.pbkdf2_hmac``."""
+        spy = Pbkdf2Spy(real)
+        with patch("hashlib.pbkdf2_hmac", spy):
+            yield spy
+
     def rohub_sessions(self) -> List[Dict[str, Any]]:
         return self.rows("SELECT * FROM oidc_sessions ORDER BY created_at")
 
@@ -180,6 +201,21 @@ class Clock:
 
     def advance(self, seconds: float) -> None:
         self.now += seconds
+
+
+class Pbkdf2Spy:
+    """Counts the PBKDF2 checks and keeps their salts and iteration counts; ``real`` computes them too."""
+
+    def __init__(self, real: bool = True) -> None:
+        self.calls: List[Tuple[bytes, int]] = []
+        self._real = hashlib.pbkdf2_hmac
+        self._compute = real
+
+    def __call__(self, hash_name: str, password: bytes, salt: bytes, iterations: int, dklen: Optional[int] = None) -> bytes:
+        self.calls.append((bytes(salt), int(iterations)))
+        if self._compute:
+            return self._real(hash_name, password, salt, iterations, dklen)
+        return b"\x00" * (dklen or 32)
 
 
 def query_of(location: str) -> Dict[str, List[str]]:

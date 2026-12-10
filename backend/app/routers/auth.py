@@ -14,20 +14,35 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
-from ..access.dependencies import require
+from ..access.dependencies import AccessRefused, require
 from ..access.policy import AccessState, Capability, Decision, decide
 from ..access.state import access_state
+from ..accounts import AccountRefused
 from ..auth import PASSWORD, ROHUB
-from ..core.dependencies import API_PREFIX, OWNER_LOGIN_PATH, auth_store, public_user, require_current_user
-from ..guards import OWNER_SIGN_IN, refuse_if_limited
+from ..core.dependencies import (
+    API_PREFIX,
+    OWNER_LOGIN_PATH,
+    PASSWORD_BY_COMMAND,
+    account_store,
+    auth_store,
+    public_user,
+    require_current_user,
+)
+from ..guards import OWNER_SIGN_IN, PASSWORD_CHANGE, account_key, refuse_if_limited
 from ..oidc import flow
+from ..oidc.settings import current as sign_in_settings
 from ..schemas import AuthUserResponse, CurrentUserResponse, SavedOrcidsResponse, SignOutResponse
-from ..schemas.requests import LoginRequest, OwnerLoginRequest, SaveOrcidRequest
+from ..schemas.requests import ChangePasswordRequest, LoginRequest, OwnerLoginRequest, SaveOrcidRequest
 from ..services.orcid import cached_orcid_display_name, canonical_orcid_uri
 
 router = APIRouter()
 
 END_SESSION_PATH = f"{API_PREFIX}/auth/end-session"
+
+PASSWORDS_NEED_ACCOUNTS = {
+    "detail": "Passwords need accounts, and authentication is disabled.",
+    "reason": "accounts_disabled",
+}
 
 
 async def request_body(request: Request) -> bytes:
@@ -47,8 +62,10 @@ def login(req: LoginRequest, request: Request) -> JSONResponse:
     authentication middleware refuses it where only ROHub signs people in.
     """
     start = time.perf_counter()
-    user = auth_store.authenticate(req.username, req.password) if auth_store.enabled else auth_store.user_from_request(request)
-    return password_sign_in(request, req.username, user, start)
+    if not auth_store.enabled:
+        return password_sign_in(request, req.username, auth_store.user_from_request(request), None, start)
+    user, cookie = auth_store.authenticate(req.username, req.password, request) or (None, None)
+    return password_sign_in(request, req.username, user, cookie, start)
 
 
 @router.post(OWNER_LOGIN_PATH, response_model=AuthUserResponse, tags=["Auth"])
@@ -62,21 +79,28 @@ def owner_login(req: OwnerLoginRequest, request: Request) -> JSONResponse:
     """
     start = time.perf_counter()
     if not auth_store.enabled:
-        return password_sign_in(request, req.username, auth_store.user_from_request(request), start, route="owner")
+        return password_sign_in(request, req.username, auth_store.user_from_request(request), None, start, route="owner")
     refuse_if_limited(OWNER_SIGN_IN, request)
-    user = auth_store.authenticate_owner(req.username, req.password)
-    return password_sign_in(request, req.username, user, start, route="owner")
+    user, cookie = auth_store.authenticate_owner(req.username, req.password, request) or (None, None)
+    return password_sign_in(request, req.username, user, cookie, start, route="owner")
 
 
 def password_sign_in(
-    request: Request, username: str, user: Optional[Dict[str, Any]], start: float, *, route: Optional[str] = None
+    request: Request,
+    username: str,
+    user: Optional[Dict[str, Any]],
+    cookie: Optional[str],
+    start: float,
+    *,
+    route: Optional[str] = None,
 ) -> JSONResponse:
-    """Answer a password sign-in: start the session and end a ROHub one of the same browser, or refuse; audit either.
+    """Answer a password sign-in: set its session's cookie and clear a ROHub one of the same browser, or refuse; audit.
 
     Args:
         request: The request.
         username: The name as given, for the audit.
         user: The account that signed in, or ``None``.
+        cookie: The cookie value of the session the sign-in started; ``None`` with authentication disabled.
         start: When the request began, for its latency.
         route: ``owner`` for the owner's route, recorded in the audit's metadata.
 
@@ -97,9 +121,10 @@ def password_sign_in(
         raise HTTPException(status_code=401, detail="Invalid username or password.")
 
     response = JSONResponse({"user": public_user(user), "auth_enabled": auth_store.enabled})
-    if auth_store.enabled:
-        auth_store.end_rohub_session(request, response)
-        auth_store.set_session_cookie(response, auth_store.create_session(user["id"], request))
+    if cookie is not None:
+        # The store ended the browser's ROHub session with the account's others.
+        auth_store.clear_rohub_cookie(request, response)
+        auth_store.set_session_cookie(response, cookie)
     auth_store.audit_event(
         action="auth.login",
         user=user,
@@ -238,6 +263,59 @@ def logout(request: Request, user: Dict[str, Any] = Depends(require_current_user
         auth_store.clear_session_cookie(response)
     auth_store.clear_rohub_cookie(request, response)
     auth_store.audit_event(action="auth.logout", user=user, request=request, status_code=200)
+    return response
+
+
+@router.post(
+    f"{API_PREFIX}/auth/me/password",
+    status_code=204,
+    response_class=Response,
+    dependencies=[Depends(require(Capability.SESSION))],
+    tags=["Auth"],
+)
+def change_password(
+    req: ChangePasswordRequest, request: Request, user: Dict[str, Any] = Depends(require_current_user)
+) -> Response:
+    """Change the signed-in account's own password, given its current one (password-change, section 3).
+
+    A change ends every session of the account and starts a new one for this browser. The limit counts
+    each request with a valid body, per account, before a password is checked. A change and a wrong
+    current password are audited, without either password.
+
+    Raises:
+        AccessRefused: 409 without accounts, 400 where only ROHub signs people in or for an account without
+            a password, 403 for a wrong current password.
+    """
+    start = time.perf_counter()
+    if not auth_store.enabled:
+        raise AccessRefused(409, PASSWORDS_NEED_ACCOUNTS)
+    if not sign_in_settings().password:
+        raise AccessRefused(400, PASSWORD_BY_COMMAND)
+    refuse_if_limited(PASSWORD_CHANGE, request, account_key(user["id"]))
+    try:
+        cookie = account_store.change_own_password(user["id"], req.current_password, req.new_password, request)
+    except AccountRefused as e:
+        if e.reason == "wrong_password":
+            auth_store.audit_event(
+                action="auth.password_change_failed",
+                user=user,
+                request=request,
+                status_code=e.status_code,
+                latency_ms=round((time.perf_counter() - start) * 1000),
+                error=e.message,
+            )
+        raise AccessRefused(e.status_code, {"detail": e.message, "reason": e.reason}) from e
+    response = Response(status_code=204)
+    # The change ended the browser's ROHub session with the account's others.
+    auth_store.clear_rohub_cookie(request, response)
+    auth_store.set_session_cookie(response, cookie)
+    auth_store.audit_event(
+        action="auth.password_changed",
+        user=user,
+        request=request,
+        status_code=204,
+        latency_ms=round((time.perf_counter() - start) * 1000),
+    )
     return response
 
 

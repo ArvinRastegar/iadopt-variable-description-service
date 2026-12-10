@@ -141,6 +141,9 @@ SIGN_IN_RETURN = "sign_in_return"
 BACKCHANNEL_LOGOUT = "backchannel_logout"
 OWNER_SIGN_IN = "owner_sign_in"
 """The owner's password route; counted after the body's validation, and no setting changes it (owner-sign-in, section 5)."""
+PASSWORD_CHANGE = "password_change"
+"""An account's own password change; keyed by the account, counted after the body's validation, and no setting
+changes it (password-change, section 4)."""
 
 Key = Tuple[str, str]
 """What a bucket belongs to within its scope: a kind and a name, so that kinds never share one."""
@@ -159,6 +162,7 @@ _DEFAULT_LIMITS = {
     SIGN_IN_RETURN: Limit(120, 300),
     BACKCHANNEL_LOGOUT: Limit(600, 300),
     OWNER_SIGN_IN: Limit(10, 600),
+    PASSWORD_CHANGE: Limit(10, 600),
 }
 _MAX_LIMIT = Limit(100_000, 86_400)
 _LIMIT_RULE = (
@@ -305,8 +309,8 @@ def is_limited(scope: str, request: Request) -> Optional[int]:
     return limiter.check(scope, address_key(client_ip(request)))
 
 
-def refuse_if_limited(scope: str, request: Request) -> None:
-    """Count a request against its address's limit and answer 429 beyond it.
+def refuse_if_limited(scope: str, request: Request, key: Optional[Key] = None) -> None:
+    """Count a request against the limit of its address, or of ``key``, and answer 429 beyond it.
 
     A route calls it itself where the limit counts only requests that passed something first, such as
     the validation of their body.
@@ -314,11 +318,12 @@ def refuse_if_limited(scope: str, request: Request) -> None:
     Args:
         scope: What is limited.
         request: The request.
+        key: The bucket's key where it is not the client's address, such as an account's.
 
     Raises:
         RequestRefused: 429 with ``Retry-After`` beyond the limit.
     """
-    wait = is_limited(scope, request)
+    wait = limiter.check(scope, key) if key else is_limited(scope, request)
     if wait is None:
         return
     if RequestRefused not in request.app.exception_handlers:

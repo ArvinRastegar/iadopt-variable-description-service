@@ -16,7 +16,14 @@ from ..access.policy import Capability
 from ..account_model import approval_of
 from ..accounts import AccountRefused, UnknownAccount
 from ..auth import utc_now
-from ..core.dependencies import API_PREFIX, account_store, auth_store, public_user, require_current_user
+from ..core.dependencies import (
+    API_PREFIX,
+    PASSWORD_BY_COMMAND,
+    account_store,
+    auth_store,
+    public_user,
+    require_current_user,
+)
 from ..oidc.settings import current as sign_in_settings
 from ..record_export import export_file_name, iter_file, write_export
 from ..schemas import (
@@ -35,12 +42,6 @@ from ..services.model_check import run_model_check
 from .system import readiness_checks
 
 router = APIRouter()
-
-PASSWORD_BY_COMMAND = {
-    "detail": "Passwords are changed with the owner password command.",
-    "reason": "password_by_command",
-}
-"""Where only ROHub signs people in, no route sets a password (owner-sign-in, section 6)."""
 
 
 class ExportResponse(StreamingResponse):
