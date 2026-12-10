@@ -4,7 +4,7 @@ import { registerWork } from '@/lib/leaving';
 import { PUBLISHED_NANOPUBS_KEY, REMEMBERED_ORCID_KEY, writeString } from '@/lib/storage';
 import { AuthRequiredError, fetchPublications, type NetworkProblemInfo, type PublishedVariable } from '@/shared/api';
 import { useAuth } from '@/shared/auth';
-import { nextRefresh } from './publicationRefresh';
+import { nextRefresh, SESSION_RETRY_MS } from './publicationRefresh';
 
 /*
  * The signed-in account's published variables, from the service, with each one's status from the nanopub network
@@ -45,6 +45,8 @@ export function PublicationsProvider({ children }: { children: React.ReactNode }
   const requests = React.useRef(0);
   // Answers so far, so asking again is planned after each one, a failed one too.
   const [answers, setAnswers] = React.useState(0);
+  // The last answer said "not signed in".
+  const [notSignedIn, setNotSignedIn] = React.useState(false);
   // When each publication or retraction was first seen on its way, and since when the network hasn't answered.
   const waitingSince = React.useRef(new Map<string, number>());
   const problemSince = React.useRef<number | null>(null);
@@ -73,12 +75,15 @@ export function PublicationsProvider({ children }: { children: React.ReactNode }
       setEntries(answer.publications);
       setNetworkProblem(answer.network_problem);
       setLoadError(null);
+      setNotSignedIn(false);
     } catch (error) {
       if (outdated()) return;
       console.error(error);
-      // Signed out meanwhile: the auth state answers for it.
-      if (error instanceof AuthRequiredError) setEntries(null);
-      else setLoadError(error instanceof Error && error.message ? error.message : 'Could not load your publications.');
+      // A real sign-out empties the list when the account changes (below). An answer for the session a password change
+      // replaced leaves the page signed in: the list stays as it was and is asked again with the new session.
+      setNotSignedIn(error instanceof AuthRequiredError);
+      if (error instanceof AuthRequiredError) return;
+      setLoadError(error instanceof Error && error.message ? error.message : 'Could not load your publications.');
       // This service did not answer, so nothing it said about the network still stands.
       setNetworkProblem(null);
     } finally {
@@ -98,21 +103,23 @@ export function PublicationsProvider({ children }: { children: React.ReactNode }
     setEntries(null);
     setLoadError(null);
     setNetworkProblem(null);
+    setNotSignedIn(false);
     waitingSince.current.clear();
     problemSince.current = null;
   }, [accountId]);
 
   // A publication or retraction on its way to the network is asked about again until it shows, each for a while;
-  // so is the list while the network doesn't answer. Planned again after every answer, so a failed one doesn't end it.
+  // so is the list while the network doesn't answer, and soon after a "not signed in" answer. Planned again after every
+  // answer, so a failed one doesn't end it.
   React.useEffect(() => {
     const now = Date.now();
     if (!networkProblem) problemSince.current = null;
     else problemSince.current ??= now;
-    const delay = nextRefresh(entries, waitingSince.current, problemSince.current, now);
+    const delay = notSignedIn ? SESSION_RETRY_MS : nextRefresh(entries, waitingSince.current, problemSince.current, now);
     if (delay === null) return;
     const handle = window.setTimeout(() => void refresh(), delay);
     return () => window.clearTimeout(handle);
-  }, [answers, entries, networkProblem, refresh]);
+  }, [answers, entries, networkProblem, notSignedIn, refresh]);
 
   // "Sign out and clear this browser" empties the list, with the remembered iD and what older pages stored.
   React.useEffect(() => registerWork({
@@ -122,6 +129,7 @@ export function PublicationsProvider({ children }: { children: React.ReactNode }
       setLoadError(null);
       setNetworkProblem(null);
       setLoading(false);
+      setNotSignedIn(false);
       waitingSince.current.clear();
       problemSince.current = null;
       writeString(PUBLISHED_NANOPUBS_KEY, null);

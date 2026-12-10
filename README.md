@@ -1,5 +1,16 @@
 # I-ADOPT Variable Description Service
 
+[![Technology readiness level 8](https://img.shields.io/badge/TRL-8-blue)](https://ec.europa.eu/research/participants/data/ref/h2020/wp/2014_2015/annexes/h2020-wp1415-annex-g-trl_en.pdf)
+[![CI](https://github.com/ArvinRastegar/iadopt-variable-description-service/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/ArvinRastegar/iadopt-variable-description-service/actions/workflows/ci.yml?query=branch%3Adev)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](#licence-and-credits)
+[![Try it: live service](https://img.shields.io/badge/try_it-live_service-brightgreen)](https://iadopt.apps.bst2.paas.psnc.pl/)
+[![Built on the I-ADOPT framework](https://img.shields.io/badge/built_on-I--ADOPT-blue)](https://w3id.org/iadopt/)
+[![Publishes nanopublications](https://img.shields.io/badge/publishes-nanopublications-blue)](https://nanopub.net/)
+
+[![Funded by the European Union: FAIR2Adapt](https://img.shields.io/badge/funded_by_the_European_Union-FAIR2Adapt-003399)](https://cordis.europa.eu/project/id/101188256)
+[![Funded by the European Union: CDIF4EOSC](https://img.shields.io/badge/funded_by_the_European_Union-CDIF4EOSC-003399)](https://cordis.europa.eu/project/id/101292473)
+[![Seed funding: NFDI4Earth](https://img.shields.io/badge/seed_funding-NFDI4Earth-blue)](https://nfdi4earth.de/2participate/incubator-lab)
+
 Describe what you measured in one sentence and get back a structured description that other systems can read.
 
 ![The review workspace](docs/images/workspace.jpg)

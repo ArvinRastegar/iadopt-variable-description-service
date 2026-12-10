@@ -1,5 +1,6 @@
 import logoUrl from '../../logo.svg';
 import logoDarkUrl from '../../logo-dark.svg';
+import euEmblemUrl from '../../eu-emblem.svg';
 
 /** Credits, carried over from the previous footer. */
 export function SiteFooter() {
@@ -58,6 +59,35 @@ export function SiteFooter() {
               <li><strong className="font-semibold">Esteban González</strong><br /><span className="text-text-2">Ontology Engineering Group, Universidad Politécnica de Madrid</span></li>
             </ul>
           </div>
+        </div>
+        {/* The grant agreements' Article 17: the EU emblem with "Funded by the European Union", and the disclaimer. */}
+        <div className="flex flex-col gap-4 border-t border-border pt-8">
+          <h3 className="m-0 text-xs font-semibold tracking-[0.05em] text-muted-foreground uppercase">Funding</h3>
+          <div className="flex flex-wrap items-center gap-x-12 gap-y-5">
+            <div className="flex items-center gap-3">
+              {/* As tall as the I-ADOPT logo; on dark, the white border the EU's emblem rules ask for. */}
+              <img src={euEmblemUrl} alt="" className="block h-10 w-auto dark:ring-2 dark:ring-white" />
+              <p className="m-0 text-[13px] leading-5">
+                <strong className="font-semibold">Funded by the European Union</strong>
+                <br />
+                <span className="text-text-2">
+                  Horizon Europe projects{' '}
+                  <a href="https://cordis.europa.eu/project/id/101188256" target="_blank" rel="noopener noreferrer">FAIR2Adapt</a> (grant 101188256) and{' '}
+                  <a href="https://cordis.europa.eu/project/id/101292473" target="_blank" rel="noopener noreferrer">CDIF4EOSC</a> (grant 101292473)
+                </span>
+              </p>
+            </div>
+            <p className="m-0 text-[13px] leading-5">
+              <strong className="font-semibold">Seed funding</strong>
+              <br />
+              <a href="https://nfdi4earth.de/2participate/incubator-lab" target="_blank" rel="noopener noreferrer">NFDI4Earth Incubator Lab</a>
+            </p>
+          </div>
+          <p className="m-0 max-w-[760px] text-xs leading-[17px] text-muted-foreground">
+            Views and opinions expressed are however those of the author(s) only and do not necessarily reflect those of the
+            European Union or the European Research Executive Agency (REA). Neither the European Union nor the granting authority
+            can be held responsible for them.
+          </p>
         </div>
         <div className="flex flex-wrap justify-between gap-3 border-t border-border pt-5 text-xs leading-[17px] text-muted-foreground">
           <span>
