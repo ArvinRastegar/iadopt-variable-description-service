@@ -276,6 +276,39 @@ test.each<[string, boolean]>([['while the change runs', true], ['after the chang
   },
 );
 
+test('a list of publications that a 401 for the replaced session answers stays shown and is asked again', async () => {
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const listed = (label: string) => () => json({
+    publications: [{
+      record_id: 'aaaaaaaaaaaaaaaa', label, variable_uri: 'https://w3id.org/np/RAexample/variable',
+      publications: [{ nanopub_uri: 'https://w3id.org/np/RAexample', published_at: '2026-12-01T10:00:00+00:00', orcid: null, version: 0 }],
+      network: { status: 'current', head: 'https://w3id.org/np/RAexample', heads: [], updated_elsewhere: false },
+    }],
+    network_problem: null, checked_at: '2026-12-10T10:00:00+00:00',
+  });
+  let answerList: (response: Response) => void = () => {};
+  const answers: Answer[] = [listed('first answer'), () => new Promise((resolve) => { answerList = resolve; })];
+  stubApi({ publications: () => (answers.shift() ?? listed('asked again'))() });
+  await mountApp('#/publications');
+  await expect.element(page.getByText('first answer')).toBeVisible();
+
+  // "Check again" asks with the session the change then replaces.
+  const checkAgain = page.getByRole('button', { name: /Check again/ });
+  await checkAgain.click();
+  await expect.poll(() => calls.filter((call) => call.path === '/api/publications').length).toBe(2);
+  await openDialog();
+  await send(CURRENT, NEW, NEW);
+  await expect.element(page.getByText('Password changed')).toBeVisible();
+  const before = logged.mock.calls.length;
+  answerList(STALE());
+  await expect.poll(() => logged.mock.calls.length).toBeGreaterThan(before);
+  await expect.element(checkAgain).toBeEnabled();
+
+  expect(page.getByText('first answer').query()).not.toBeNull();
+  expect(page.getByText('Loading your publications…').query()).toBeNull();
+  await expect.element(page.getByText('asked again'), { timeout: 5_000 }).toBeVisible();
+});
+
 test('a dialog open when a background request finds the session ended stays closed after the next sign-in', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   let answerList: (response: Response) => void = () => {};

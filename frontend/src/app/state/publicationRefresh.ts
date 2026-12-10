@@ -14,6 +14,9 @@ export const WAITING_REFRESH_LIMIT_MS = 15 * 60_000;
 export const NETWORK_RETRY_MS = 30_000;
 /** … for at most this long; then "Try again" asks. */
 export const NETWORK_RETRY_LIMIT_MS = 15 * 60_000;
+/** After a "not signed in" answer the list is asked again this soon: the page may still be signed in, with the session a
+ * password change started. */
+export const SESSION_RETRY_MS = 2_000;
 
 /** One publication or retraction on its way to the network, or null for a variable that isn't on its way. */
 function waitingKey(entry: PublishedVariable): string | null {
