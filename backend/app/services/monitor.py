@@ -16,6 +16,9 @@ and one that fails is logged and dropped. Gatus answers a push once it has poste
 (:func:`send_test`) learns that Gatus took it, not that the chat did.
 
 The admin page's Monitoring card reads every check, with its latest result, from Gatus's read-only API (:func:`checks`).
+And every :data:`WATCH_S` seconds the backend reads Gatus's own check of PSNC (:func:`watch_psnc`): while it fails, PSNC's
+breaker holds requests back, so runs go to the fallback without trying PSNC (``provider_health``, the owner,
+2026-12-12).
 
 Depends on ``core.config`` and ``clients.http``.
 """
@@ -24,6 +27,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -33,6 +37,7 @@ import requests
 
 from ..clients.http import get_http_session
 from ..core.config import settings
+from . import provider_health
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +55,19 @@ RUNS_FINISH = "runs_runs-finish"
 
 TEST = "test_alert-test"
 """The check the owner's test alert fails and passes again; the admin page leaves it out."""
+
+PSNC_CHECK = "outside-services_psnc-model-api"
+"""Gatus's own check of PSNC from the cluster, every minute ("PSNC model API" in the group "Outside services")."""
+
+WATCH_S = 30
+"""How often the backend reads :data:`PSNC_CHECK` (:func:`watch_psnc`)."""
+
+FRESH_S = 180
+"""How old the check's latest result may be to count: three of Gatus's one-minute rounds."""
+
+HOLD_S = 2 * WATCH_S + 5
+"""How long a failing result holds PSNC back unless the next read renews or lifts it: a watcher that stopped lifts
+the hold within about a minute."""
 
 PUSHED: Dict[str, Tuple[str, str]] = {PSNC_ANSWERS: ("Runs", "PSNC answers runs"), RUNS_FINISH: ("Runs", "Runs finish")}
 """Group and name of the checks runs push to, as Gatus's configuration has them. Gatus lists one only after its
@@ -179,6 +197,85 @@ def checks() -> Dict[str, Any]:
     listed = set(keys)
     shown += [_no_result(key) for key in PUSHED if key not in listed]
     return {"configured": True, "problem": None, "checks": shown}
+
+
+def psnc_verdict(now: Optional[datetime] = None) -> Optional[str]:
+    """Why Gatus's latest check of PSNC failed, when it failed at most :data:`FRESH_S` seconds ago; else ``None``.
+
+    A Gatus that cannot be read raises ``requests.RequestException`` (``JSONDecodeError`` too), one that answers in an
+    unknown shape ``AttributeError``, ``KeyError``, ``TypeError`` or ``ValueError``, as in :func:`checks`.
+
+    Args:
+        now: The time to judge the result's age by; ``None`` for now.
+    """
+    status = _get(f"/api/v1/endpoints/{quote(PSNC_CHECK)}/statuses", page=1, pageSize=1)
+    results: List[Dict[str, Any]] = status.get("results") or []
+    latest = results[-1] if results else None  # Gatus lists the oldest first
+    if latest is None or latest["success"]:
+        return None
+    checked = _moment(latest["timestamp"])
+    if ((now or datetime.now(timezone.utc)) - datetime.fromisoformat(checked)).total_seconds() > FRESH_S:
+        return None
+    failed = list(latest.get("errors") or []) or [c["condition"] for c in latest.get("conditionResults") or []
+                                                   if not c["success"]]
+    return f"Gatus's check of PSNC failed at {checked}: {'; '.join(failed) or 'no reason given'}."
+
+
+_watch_stop = threading.Event()
+_watcher: Optional[threading.Thread] = None
+_watched = "up"
+"""What the last read found: ``up``, ``down`` or ``unread``, so the log tells only changes."""
+
+
+def read_psnc() -> None:
+    """Read Gatus's check of PSNC once and hand the verdict to PSNC's breaker; a check that cannot be read is none."""
+    global _watched
+    try:
+        verdict = psnc_verdict()
+        state, problem = ("down" if verdict else "up"), ""
+    except (requests.RequestException, AttributeError, KeyError, TypeError, ValueError) as error:
+        verdict, state, problem = None, "unread", type(error).__name__
+    provider_health.PSNC.monitored(verdict, valid_s=HOLD_S)
+    if state == _watched:
+        return
+    if state == "down":
+        logger.warning("%s Requests go to the fallback without trying PSNC until the check passes.", verdict)
+    elif state == "unread":
+        logger.warning("Gatus's check of PSNC could not be read (%s): PSNC's breaker decides alone.", problem)
+    else:
+        logger.info("Gatus's check of PSNC passes again: requests go to PSNC.")
+    _watched = state
+
+
+def _watch() -> None:
+    while True:
+        try:
+            read_psnc()
+        except Exception as unexpected:  # the thread's end, where nothing else would see it
+            logger.warning("Reading Gatus's check of PSNC failed: %s", type(unexpected).__name__)
+        if _watch_stop.wait(WATCH_S):
+            return
+
+
+def watch_psnc() -> None:
+    """Read Gatus's check of PSNC now and every :data:`WATCH_S` seconds, in a background thread.
+
+    It reads until :func:`stop_watching`; without a monitor, nothing.
+    """
+    global _watcher
+    if not _url() or (_watcher is not None and _watcher.is_alive()):
+        return
+    _watch_stop.clear()
+    _watcher = threading.Thread(target=_watch, name="monitor-psnc", daemon=True)
+    _watcher.start()
+
+
+def stop_watching() -> None:
+    """Stop reading Gatus's check of PSNC, and lift the hold it put on PSNC."""
+    _watch_stop.set()
+    if _watcher is not None:
+        _watcher.join(timeout=sum(READ_TIMEOUT_S))
+    provider_health.PSNC.monitored(None, valid_s=0)
 
 
 def _get(path: str, **params: Any) -> Any:

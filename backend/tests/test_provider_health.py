@@ -115,6 +115,40 @@ class BreakerTests(unittest.TestCase):
         self.assertEqual(self.breaker.health(), Health(False, 0, None, None))
 
 
+class MonitorHoldTests(unittest.TestCase):
+    """While the monitor's check of the provider fails, requests are held back as in a pause, and none tests it."""
+
+    def setUp(self) -> None:
+        self.clock = Clock()
+        self.breaker = Breaker("PSNC", failures_to_pause=2, pause_s=120, clock=self.clock)
+
+    def test_a_failing_verdict_holds_requests_back_until_it_lapses(self):
+        self.breaker.monitored("Gatus's check of PSNC failed.", valid_s=65)
+        self.assertTrue(self.breaker.paused())
+        self.assertEqual(self.breaker.health(), Health(True, 0, "Gatus's check of PSNC failed.", None))
+        with self.assertRaises(PsncPaused) as raised:
+            self.breaker.before_request()
+        # The monitor's words stay in its log: they may name addresses or carry answers.
+        self.assertEqual(str(raised.exception), "PSNC is held back while the monitor's check of it fails.")
+        self.clock.now += 65
+        self.assertFalse(self.breaker.paused())  # not renewed: a watcher that stopped holds nothing back
+        self.breaker.before_request()
+
+    def test_a_passing_verdict_lifts_the_hold_but_not_the_breakers_own_pause(self):
+        self.breaker.monitored("Gatus's check of PSNC failed.", valid_s=65)
+        self.breaker.monitored(None, valid_s=65)
+        self.assertFalse(self.breaker.paused())
+        self.breaker.not_reached("ConnectionError")
+        self.breaker.not_reached("ConnectionError")
+        self.breaker.monitored(None, valid_s=65)
+        self.assertTrue(self.breaker.paused())
+
+    def test_a_reset_forgets_the_verdict(self):
+        self.breaker.monitored("Gatus's check of PSNC failed.", valid_s=65)
+        self.breaker.reset()
+        self.breaker.before_request()
+
+
 class OutageTests(unittest.TestCase):
     """The breaker tells its listener once when an outage begins and once when it ends (``Change``), which
     ``pipeline`` logs (``test_monitor.py``)."""
@@ -331,5 +365,5 @@ class PausedCallSitesTests(unittest.TestCase):
 
     def test_the_catalogue_lookup(self):
         with self.assertRaises(catalogue_lookup.NoVectors) as raised:
-            catalogue_lookup._post(["Definition"], 5)
+            catalogue_lookup._post(catalogue_lookup.PSNC, ["Definition"], 5)
         self.assertEqual(raised.exception.reason, "unreachable")

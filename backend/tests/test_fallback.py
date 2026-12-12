@@ -263,6 +263,15 @@ def test_a_run_while_psnc_is_paused_goes_to_openrouter_at_once(network):
     assert [call.provider for call in log.calls()] == ["openrouter"] * 5  # no PSNC call to record as not sent
 
 
+def test_a_run_while_gatus_check_of_psnc_fails_goes_to_openrouter_without_trying_psnc(network):
+    """The owner, 2026-12-12: while Gatus's own check of PSNC fails, runs go to the fallback at once."""
+    fake = network(None, openrouter_answers())
+    provider_health.PSNC.monitored("Gatus's check of PSNC failed.", valid_s=65)
+    result, _ = run(model_provider=None)
+    assert fake.psnc.requests == []
+    assert result["model_provider"] == "openrouter"
+
+
 def test_a_stream_psnc_answers_none_of_says_so_and_goes_on_on_openrouter(network):
     fake = network(psnc_answers_none(stream=True), openrouter_answers(stream=True))
     events, log = stream()

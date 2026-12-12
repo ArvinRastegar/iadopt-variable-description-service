@@ -15,6 +15,18 @@ export interface NavItem {
   href: string;
   label: string;
   current?: boolean;
+  /** How many things the page found, shown beside the label when there are any. */
+  count?: number;
+}
+
+function NavCount({ count }: { count?: number }) {
+  if (!count) return null;
+  return (
+    <>
+      <span aria-hidden="true" className="flex h-[18px] min-w-5 items-center justify-center rounded-full bg-surface-3 px-1.5 text-[11px] font-semibold text-text-2">{count}</span>
+      <span className="sr-only"> ({count} found)</span>
+    </>
+  );
 }
 
 export function Brand({ href = './index.html#/', compact = false }: { href?: string; compact?: boolean }) {
@@ -64,7 +76,7 @@ export function AppHeader({
             {nav.map((item) => (
               <DropdownMenuItem key={item.href} asChild>
                 <a href={item.href} aria-current={item.current ? 'page' : undefined} className="justify-between text-foreground no-underline">
-                  {item.label}
+                  <span className="flex items-center gap-1.5">{item.label}<NavCount count={item.count} /></span>
                   {item.current && <CheckIcon aria-hidden="true" />}
                 </a>
               </DropdownMenuItem>
@@ -79,12 +91,13 @@ export function AppHeader({
             href={item.href}
             aria-current={item.current ? 'page' : undefined}
             className={cn(
-              'flex h-8 items-center rounded-md px-2.5 text-sm font-medium whitespace-nowrap no-underline transition-colors',
+              'flex h-8 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium whitespace-nowrap no-underline transition-colors',
               // The current page carries the tabs' underline, not only a tint.
               item.current ? 'bg-surface-2 text-foreground shadow-[inset_0_-2px_0_var(--foreground)]' : 'text-text-2 hover:bg-surface-2 hover:text-foreground',
             )}
           >
             {item.label}
+            <NavCount count={item.count} />
           </a>
         ))}
       </nav>

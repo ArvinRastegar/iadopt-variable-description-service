@@ -2,7 +2,7 @@ import * as React from 'react';
 
 import { kindOfBoxClass, KIND_NAMES } from '@/lib/iadopt/kinds';
 import { HEADER_HEIGHT, LAYOUT_WIDTH, layoutHeight, type Layout, type LayoutBox, type LayoutText } from '@/lib/iadopt/layout';
-import { describeLink, isLinkableRole, isVocabularyLink, labelOf, type Component } from '@/lib/iadopt/model';
+import { describeLink, isLinkableRole, isResolvableLink, labelOf, type Component } from '@/lib/iadopt/model';
 import type { DiagramPalette } from '@/lib/iadopt/palette';
 
 /*
@@ -70,7 +70,7 @@ function TextLine({ text, palette, fg, exportLinks }: { text: LayoutText; palett
 
 function LinkGlyph({ x, y, color }: { x: number; y: number; color: string }) {
   return (
-    <svg x={x} y={y} width={12} height={12} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg data-glyph="link" x={x} y={y} width={12} height={12} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" />
       <path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />
     </svg>
@@ -79,7 +79,7 @@ function LinkGlyph({ x, y, color }: { x: number; y: number; color: string }) {
 
 function WarningGlyph({ x, y, color }: { x: number; y: number; color: string }) {
   return (
-    <svg x={x} y={y} width={12} height={12} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg data-glyph="warning" x={x} y={y} width={12} height={12} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M10.3 3.9 2.6 17.5A2 2 0 0 0 4.3 20.5h15.4a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" />
       <path d="M12 9v4" />
       <path d="M12 17h.01" />
@@ -171,8 +171,9 @@ export function DiagramSvg({
         const descLines = box.texts.filter((text) => text.className === 'desc');
         const role = box.comp.getRole();
         const link = describeLink(box.comp);
-        const showLink = live && isLinkableRole(role) && isVocabularyLink(link);
-        const showWarning = live && isLinkableRole(role) && (link.source === 'Local' || link.source === 'None');
+        // Any link that opens shows the symbol, also one a person set to another vocabulary.
+        const showLink = live && isLinkableRole(role) && isResolvableLink(link);
+        const showWarning = live && isLinkableRole(role) && !isResolvableLink(link);
         const checked = live && Boolean(isChecked?.(box.comp));
 
         const interactive = live

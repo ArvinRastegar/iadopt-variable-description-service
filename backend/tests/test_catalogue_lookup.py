@@ -1,7 +1,8 @@
 """Is the variable already in the I-ADOPT catalogue? The lookup of issue 7.
 
 Only the same definition, case, spaces and punctuation aside but not the signs that carry a value, says that a
-variable exists; otherwise the three nearest by PSNC's embeddings are listed for a person to judge. The catalogue is
+variable exists; otherwise up to three whose similarity by PSNC's embeddings reaches the cutoff are listed for a person
+to judge, else the closest alone, as an example. The catalogue is
 what its own query lists on the nanopub network, which is the fake of ``network_support``; PSNC is a fake here too.
 Catalogue variables are signed with the real library and a key made in memory.
 """
@@ -22,7 +23,7 @@ from test_records import RecordTestCase
 from test_variable_ids import ORCID_ID, conf
 
 from app.core.config import settings
-from app.services import catalogue_lookup, nanopub_network, nanopub_service
+from app.services import catalogue_lookup, nanopub_network, nanopub_service, provider_health
 from app.services.catalogue_lookup import match_key
 
 IOP_VARIABLE = URIRef("https://w3id.org/iadopt/ont/Variable")
@@ -33,6 +34,11 @@ DIMENSIONS = 1024
 def vector(*weights: float) -> List[float]:
     """A 1,024-number vector with these first numbers and zeros after them."""
     return [*weights, *([0.0] * (DIMENSIONS - len(weights)))]
+
+
+def vector_8b(*weights: float) -> List[float]:
+    """The same for OpenRouter's embedding model, which answers with 4,096 numbers."""
+    return [*weights, *([0.0] * (4096 - len(weights)))]
 
 
 def variable_nanopub(name: str, *, definition: Optional[str] = None, comment: Optional[str] = None,
@@ -194,16 +200,18 @@ class SameDefinitionTests(CatalogueCase):
         self.assertEqual(result["exact"][0]["label"], "Area A")
         self.assertEqual(result["exact"][0]["text_field"], "skos:definition")
         self.assertEqual(result["nearest"], [])
+        self.assertFalse(result["similar"])
         self.assertIsNone(result["nearest_problem"])
         self.assertEqual(self.psnc.requests, [])
 
-    def test_a_changed_value_is_no_match_and_the_twin_is_listed_first(self):
+    def test_a_changed_value_is_no_match_and_the_twin_is_listed_as_similar(self):
         self.add("five", definition="Gold layer 5 nm thick", weights=(1.0, 0.1))
         self.add("other", definition="Sea water potential temperature", weights=(0.0, 1.0))
         self.psnc.vectors["Gold layer 20 nm thick"] = vector(1.0, 0.2)
         result = catalogue_lookup.lookup("Gold layer 20 nm thick")
         self.assertEqual(result["exact"], [])
-        self.assertEqual([entry["label"] for entry in result["nearest"]], ["five", "other"])
+        self.assertEqual([entry["label"] for entry in result["nearest"]], ["five"])
+        self.assertTrue(result["similar"])
 
     def test_the_text_is_the_definition_else_the_comment(self):
         self.add("both", definition="Salinity of sea surface water", comment="Salt in water (g/kg) or PSU")
@@ -237,7 +245,8 @@ class NearestTests(CatalogueCase):
             uris[name] = self.add(name, definition=f"Variable {name}", weights=weights)
         self.psnc.vectors["Dissolved oxygen in sea water"] = vector(3.0, 0.0)
         result = catalogue_lookup.lookup("Dissolved oxygen in sea water")
-        self.assertEqual([entry["label"] for entry in result["nearest"]], ["a", "b", "c"])
+        self.assertEqual([entry["label"] for entry in result["nearest"]], ["a", "b", "c"])  # d reaches 0.71 too
+        self.assertTrue(result["similar"])
         self.assertEqual(result["nearest"][0]["similarity"], 1.0)
         self.assertEqual(result["nearest"][1]["similarity"], round(0.9 / (0.9**2 + 0.1**2) ** 0.5, 9))
         self.assertEqual(result["nearest"][0]["nanopub_uri"], uris["a"])
@@ -286,7 +295,30 @@ class NearestTests(CatalogueCase):
 
         with patch.object(self.psnc, "post", post):
             result = catalogue_lookup.lookup("Like b")
-        self.assertEqual([entry["label"] for entry in result["nearest"]], ["b", "a"])
+        self.assertEqual([entry["label"] for entry in result["nearest"]], ["b"])  # "a" is at 0, below the cutoff
+
+
+class CutoffTests(CatalogueCase):
+    """Similar are only those whose similarity reaches the cutoff; when none does, the closest is shown as an example."""
+
+    def test_only_variables_that_reach_the_cutoff_are_listed(self):
+        self.add("same", definition="Variable same", weights=(1.0, 0.0))
+        self.add("at", definition="Variable at", weights=(0.7, (1 - 0.7**2) ** 0.5))
+        self.add("below", definition="Variable below", weights=(0.69, (1 - 0.69**2) ** 0.5))
+        self.psnc.vectors["Dissolved oxygen"] = vector(1.0)
+        result = catalogue_lookup.lookup("Dissolved oxygen")
+        self.assertEqual([(entry["label"], entry["similarity"]) for entry in result["nearest"]],
+                         [("same", 1.0), ("at", 0.7)])
+        self.assertTrue(result["similar"])
+
+    def test_with_none_similar_the_closest_is_listed_alone_as_an_example(self):
+        self.add("closer", definition="Variable closer", weights=(0.6, 0.8))
+        self.add("farther", definition="Variable farther", weights=(0.5, 0.75**0.5))
+        self.psnc.vectors["Dissolved oxygen"] = vector(1.0)
+        result = catalogue_lookup.lookup("Dissolved oxygen")
+        self.assertEqual([(entry["label"], entry["similarity"]) for entry in result["nearest"]], [("closer", 0.6)])
+        self.assertFalse(result["similar"])
+        self.assertIsNone(result["nearest_problem"])
 
 
 class PsncFailureTests(CatalogueCase):
@@ -299,7 +331,7 @@ class PsncFailureTests(CatalogueCase):
 
     def assert_not_listed(self, reason: str, message: str) -> None:
         result = catalogue_lookup.lookup("Something new")
-        self.assertEqual(result["nearest"], [])
+        self.assertEqual((result["nearest"], result["similar"]), ([], False))
         self.assertEqual(result["nearest_problem"], {
             "source": "psnc", "reason": reason, "message": f"The similar variables couldn't be listed. {message}",
         })
@@ -342,6 +374,88 @@ class PsncFailureTests(CatalogueCase):
         result = catalogue_lookup.lookup("Something new")
         self.assertIsNone(result["nearest_problem"])
         self.assertEqual([entry["label"] for entry in result["nearest"]], ["exists"])
+
+
+class Providers:
+    """The lookup's HTTP session on the fallback: OpenRouter's fake for its address, PSNC's for the rest."""
+
+    def __init__(self, psnc: FakePsnc, openrouter: FakePsnc) -> None:
+        self.psnc, self.openrouter = psnc, openrouter
+
+    def post(self, url: str, **kwargs: Any) -> requests.Response:
+        fake = self.openrouter if url == catalogue_lookup.OPENROUTER_EMBEDDINGS_URL else self.psnc
+        return fake.post(url, **kwargs)
+
+
+class FallbackTests(CatalogueCase):
+    """While runs may fall back to OpenRouter, so may the lookup: when PSNC gives no vectors or is held back."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.openrouter = FakePsnc()
+        for target, name, value in (
+            (catalogue_lookup, "get_http_session", lambda: Providers(self.psnc, self.openrouter)),
+            (catalogue_lookup, "openrouter_chat_headers", lambda: {"Authorization": "Bearer no-secret", "Content-Type": "application/json"}),
+            (settings, "fallback_model_name", "qwen/qwen3.8-27b"),
+            (settings, "openrouter_api_key", "no-secret-openrouter-key"),
+        ):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.add("close", definition="Variable close", weights=(1.0, 0.0))
+        self.add("far", definition="Variable far", weights=(0.0, 1.0))
+        self.psnc.vectors["Something new"] = vector(1.0)
+        for text, weights in (("Variable close", (1.0, 0.0)), ("Variable far", (0.0, 1.0)), ("Something new", (1.0,))):
+            self.openrouter.vectors[text] = vector_8b(*weights)
+
+    def test_when_psnc_gives_no_vectors_openrouter_does(self):
+        self.psnc.fail = 500
+        result = catalogue_lookup.lookup("Something new")
+        self.assertEqual(([entry["label"] for entry in result["nearest"]], result["similar"]), (["close"], True))
+        self.assertIsNone(result["nearest_problem"])
+        self.assertEqual(self.psnc.sent(), [["Something new"]])
+        self.assertEqual(self.openrouter.sent(), [["Something new"], ["Variable close", "Variable far"]])
+        self.assertEqual({request["json"]["model"] for request in self.openrouter.requests}, {"qwen/qwen3-embedding-8b"})
+
+    def test_openrouters_scores_go_by_their_own_cutoff(self):
+        self.psnc.fail = 500
+        below = catalogue_lookup.FALLBACK_CUTOFF - 0.01
+        self.assertGreaterEqual(below, catalogue_lookup.CUTOFF)  # similar on PSNC's scale
+        self.openrouter.vectors["Variable close"] = vector_8b(below, (1 - below**2) ** 0.5)
+        result = catalogue_lookup.lookup("Something new")
+        self.assertEqual(([entry["label"] for entry in result["nearest"]], result["similar"]), (["close"], False))
+
+    def test_while_psnc_is_held_back_it_is_not_asked(self):
+        provider_health.PSNC.monitored("Gatus's check of PSNC failed.", valid_s=60)
+        result = catalogue_lookup.lookup("Something new")
+        self.assertEqual([entry["label"] for entry in result["nearest"]], ["close"])
+        self.assertEqual(self.psnc.requests, [])
+        self.assertEqual(len(self.openrouter.requests), 2)
+
+    def test_with_both_failing_the_answer_tells_both(self):
+        self.psnc.fail, self.openrouter.fail = "down", 402
+        result = catalogue_lookup.lookup("Something new")
+        self.assertEqual(result["nearest"], [])
+        self.assertEqual(result["nearest_problem"], {
+            "source": "openrouter", "reason": "refused",
+            "message": "The similar variables couldn't be listed. This service couldn't reach PSNC. "
+                       "OpenRouter refused the request.",
+        })
+
+    def test_the_two_providers_vectors_are_never_compared(self):
+        catalogue_lookup.lookup("Something new")  # PSNC's vectors of the catalogue are kept
+        self.psnc.fail = "timeout"
+        result = catalogue_lookup.lookup("Something new")
+        self.assertEqual([entry["label"] for entry in result["nearest"]], ["close"])
+        self.assertEqual(self.openrouter.sent(), [["Something new"], ["Variable close", "Variable far"]])
+
+    def test_without_the_runs_fallback_openrouter_is_never_asked(self):
+        with patch.object(settings, "fallback_model_name", ""):
+            provider_health.PSNC.monitored("Gatus's check of PSNC failed.", valid_s=60)
+            result = catalogue_lookup.lookup("Something new")
+        self.assertEqual(result["nearest_problem"]["source"], "psnc")
+        self.assertEqual(result["nearest_problem"]["reason"], "unreachable")
+        self.assertEqual((self.psnc.requests, self.openrouter.requests), ([], []))
 
 
 class CatalogueListTests(CatalogueCase):

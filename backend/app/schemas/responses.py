@@ -451,7 +451,7 @@ class LookupProblem(BaseModel):
     """Why a lookup lists no similar variables.
 
     Attributes:
-        source: ``psnc``.
+        source: The provider asked last: ``psnc``, or ``openrouter`` on the fallback.
         reason: ``not_configured``, ``timeout``, ``unreachable``, ``refused`` or ``bad_answer``.
         message: Sentences for the person.
     """
@@ -467,8 +467,10 @@ class CatalogueLookupResponse(BaseModel):
     Attributes:
         exact: The variables whose text is the definition, case, spaces and punctuation aside but not the signs that
             carry a value. Only these already exist.
-        nearest: When there is no such variable, the three most similar, the most similar first, for the person to
-            judge; empty when they could not be listed.
+        nearest: When there is no such variable, up to three whose similarity reaches the cutoff, the most similar
+            first, for the person to judge; when none reaches it, the closest one alone, as an example. Empty when
+            they could not be listed.
+        similar: Whether the variables in ``nearest`` reach the cutoff; ``false`` for the closest shown as an example.
         nearest_problem: Why ``nearest`` is empty although the catalogue holds variables.
         catalogue: What was compared.
         catalogue_problem: Set when the list compared with is the one from before the network failed to list the
@@ -478,6 +480,7 @@ class CatalogueLookupResponse(BaseModel):
 
     exact: List[CatalogueEntry]
     nearest: List[CatalogueNeighbour]
+    similar: bool = False
     nearest_problem: Optional[LookupProblem] = None
     catalogue: CatalogueInfo
     catalogue_problem: Optional[NetworkProblemInfo] = None

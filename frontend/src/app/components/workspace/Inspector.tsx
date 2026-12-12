@@ -25,7 +25,7 @@ import {
   type ShapeChoice,
 } from '@/lib/iadopt/editing';
 import { KIND_CHIP, KIND_DOT, KIND_NAMES } from '@/lib/iadopt/kinds';
-import { describeLink, isLinkableRole, isVocabularyLink, labelOf, type ComponentInfo } from '@/lib/iadopt/model';
+import { describeLink, isLinkableRole, isResolvableLink, labelOf, linkSourceName, type ComponentInfo } from '@/lib/iadopt/model';
 import { cn } from '@/lib/utils';
 import { Entity, Variable } from '@/model/models.js';
 import { useWorkspace } from '../../state/workspace';
@@ -401,15 +401,16 @@ function ShapePicker({ value, onChange }: { value: ShapeChoice; onChange: (value
 }
 
 function VocabularyLink({ link }: { link: ReturnType<typeof describeLink> }) {
-  if (isVocabularyLink(link) && link.iri) {
+  if (isResolvableLink(link) && link.iri) {
+    const source = linkSourceName(link);
     return (
       <div className="flex flex-col gap-2">
         <span className="text-[13px] font-medium text-text-2">Vocabulary link</span>
         <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-surface p-3">
           <div className="flex items-center gap-2.5">
-            <span className="inline-flex h-[22px] shrink-0 items-center rounded-md bg-surface-3 px-2 font-mono text-[11px] font-semibold text-text-2">{link.source}</span>
+            <span className="inline-flex h-[22px] shrink-0 items-center rounded-md bg-surface-3 px-2 font-mono text-[11px] font-semibold text-text-2">{source}</span>
             <span className="min-w-0 flex-1 truncate font-semibold">{link.name}</span>
-            <a href={link.iri} target="_blank" rel="noopener noreferrer" aria-label={`Open ${link.source} entry in a new tab`} className="flex size-7 shrink-0 items-center justify-center rounded-md text-text-2 hover:bg-surface-2">
+            <a href={link.iri} target="_blank" rel="noopener noreferrer" aria-label={`Open ${source} entry in a new tab`} className="flex size-7 shrink-0 items-center justify-center rounded-md text-text-2 hover:bg-surface-2">
               <ExternalLinkIcon className="size-[15px]" aria-hidden="true" />
             </a>
           </div>
@@ -428,8 +429,8 @@ function VocabularyLink({ link }: { link: ReturnType<typeof describeLink> }) {
       <div className="flex gap-2.5 rounded-xl border border-warning-line bg-warning-soft p-3 text-[13px] leading-[18px] text-warning-foreground">
         <AlertTriangleIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
         <div>
-          <strong className="font-semibold">No Wikidata, QUDT or OM link.</strong>{' '}
-          {link.iri ? 'It keeps a local IRI.' : 'It is a blank node.'} To link it, paste the IRI of a matching entry into the IRI field above. A component without a link can still be published.
+          <strong className="font-semibold">{link.source === 'Unresolvable' ? 'Not a link.' : 'No vocabulary link.'}</strong>{' '}
+          {link.source === 'Unresolvable' ? 'A link starts with https:// or http://.' : link.iri ? 'It keeps a local IRI.' : 'It is a blank node.'} To link it, paste the IRI of a matching entry into the IRI field above. A component without a link can still be published.
         </div>
       </div>
     </div>

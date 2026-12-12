@@ -114,12 +114,12 @@ def _finite(value: Any) -> bool:
         return False
 
 
-def _vector_problem(vector: Sequence[Any]) -> Optional[Tuple[str, str]]:
-    """What makes a vector unusable, and its hint; ``None`` for 1,024 finite numbers of non-zero length."""
+def _vector_problem(vector: Sequence[Any], dimensions: int = DIMENSIONS) -> Optional[Tuple[str, str]]:
+    """What makes a vector unusable, and its hint; ``None`` for ``dimensions`` finite numbers of non-zero length."""
     if not all(type(x) in (int, float) for x in vector):
         return "holds a value that is not a number", "PSNC's answer is not in the expected form."
-    if len(vector) != DIMENSIONS:
-        return f"has {len(vector)} numbers, not {DIMENSIONS:,}", "PSNC may have changed its embedding model."
+    if len(vector) != dimensions:
+        return f"has {len(vector)} numbers, not {dimensions:,}", "PSNC may have changed its embedding model."
     if not all(_finite(x) for x in vector):
         return "holds a number that is not finite", "PSNC's answer is damaged."
     length = math.sqrt(sum(float(x) * float(x) for x in vector))

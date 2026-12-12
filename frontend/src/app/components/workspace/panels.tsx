@@ -7,7 +7,7 @@ import { Callout, Pill, Spinner } from '@/components/ui/feedback';
 import { Kbd, SectionLabel, Textarea } from '@/components/ui/fields';
 import { findHighlights } from '@/lib/iadopt/highlight';
 import { KIND_CHIP, KIND_DOT, KIND_HIGHLIGHT } from '@/lib/iadopt/kinds';
-import { isLinkableRole, isVocabularyLink, type ComponentInfo } from '@/lib/iadopt/model';
+import { isLinkableRole, isResolvableLink, linkSourceName, type ComponentInfo } from '@/lib/iadopt/model';
 import { SUBMIT_SHORTCUT_KEYS, submitShortcutLabel } from '@/lib/shortcut';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/shared/auth';
@@ -153,7 +153,7 @@ export function RunPanel() {
 /* --------------------------------- Review -------------------------------- */
 
 export function needsLink(item: ComponentInfo): boolean {
-  return isLinkableRole(item.role) && !isVocabularyLink(item.link) && (item.link.source === 'Local' || item.link.source === 'None');
+  return isLinkableRole(item.role) && !isResolvableLink(item.link);
 }
 
 export function ReviewPanel({ onMarkBest }: { onMarkBest?: () => void }) {
@@ -235,7 +235,7 @@ function linkText(item: ComponentInfo): string {
   if (item.role === 'Constraint') {
     return item.constrains.length ? `narrows ${item.constrains.map((comp) => comp.getLabel(false)).join(', ')}` : 'narrows nothing';
   }
-  if (isVocabularyLink(item.link)) return `${item.link.source} · ${item.link.name ?? item.link.iri}`;
+  if (isResolvableLink(item.link)) return `${linkSourceName(item.link)} · ${item.link.name ?? item.link.iri}`;
   if (needsLink(item)) return 'No vocabulary link';
   return item.link.iri ?? 'Blank node';
 }
