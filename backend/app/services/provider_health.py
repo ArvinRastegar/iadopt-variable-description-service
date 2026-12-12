@@ -8,6 +8,11 @@ requests go out again: any answer ends the streak, and one more request that can
 is the circuit breaker of Nygard's *Release It!* (closed, open, half-open). It lives in memory, one per process, so a
 restart forgets it.
 
+The monitor holds PSNC back too (:meth:`Breaker.monitored`): while Gatus's own check of PSNC from the cluster fails,
+requests are held back as in a pause, and none goes out to test PSNC, since Gatus tests it every minute (the owner,
+2026-12-12: runs go to OpenRouter "without trying the faulty one"). ``services.monitor`` reads that check every 30
+seconds; a check it cannot read lifts the hold, and the breaker decides alone again.
+
 Only an unreachable PSNC pauses it. An answer of any status means PSNC was reached: a refused key, a limit or a
 server error comes back at once, so there is no wait to save, and a slow answer is no outage. A run such answers
 fail is retried on the fallback model all the same (``pipeline``).
@@ -157,13 +162,27 @@ class Breaker:
         self._paused_until = 0.0
         self._paused_until_utc: Optional[str] = None
         self._outage: Optional[Tuple[float, datetime, str]] = None  # began on the clock, began in UTC, why
+        self._held: Optional[str] = None  # why the monitor's check of the provider fails
+        self._held_until = 0.0
         self.on_change: Optional[Callable[[Change], None]] = None
 
     def reset(self) -> None:
-        """Forget every failure and the outage, telling nobody: requests go out."""
+        """Forget every failure, the outage and the monitor's verdict, telling nobody: requests go out."""
         with self._lock:
             self._close()
             self._outage = None
+            self._held, self._held_until = None, 0.0
+
+    def monitored(self, reason: Optional[str], *, valid_s: float) -> None:
+        """Take the monitor's latest verdict on the provider: why its own check of it fails, or ``None``.
+
+        A failing verdict holds requests back as a pause does, for ``valid_s`` seconds unless the next verdict renews
+        or lifts it; no request goes out to test the provider meanwhile, since the monitor tests it. ``None`` lifts the
+        hold; a pause of the breaker's own runs on.
+        """
+        with self._lock:
+            self._held = reason
+            self._held_until = self._clock() + valid_s if reason else 0.0
 
     def _close(self) -> None:
         """End the streak and the pause; the caller holds the lock."""
@@ -173,15 +192,18 @@ class Breaker:
         self._paused_until_utc = None
 
     def paused(self) -> bool:
-        """Whether requests are held back now."""
+        """Whether requests are held back now: by the breaker's own pause, or by the monitor's verdict."""
         with self._lock:
-            return self._clock() < self._paused_until
+            now = self._clock()
+            return now < self._paused_until or now < self._held_until
 
     def health(self) -> Health:
         """What the breaker knows now."""
         with self._lock:
-            paused = self._clock() < self._paused_until
-            return Health(paused, self._failures, self._reason, self._paused_until_utc if paused else None)
+            now = self._clock()
+            held, paused = now < self._held_until, now < self._paused_until
+            return Health(held or paused, self._failures, self._held if held else self._reason,
+                          self._paused_until_utc if paused else None)
 
     def before_request(self) -> float:
         """Let a request go out, unless the provider is paused.
@@ -190,10 +212,14 @@ class Breaker:
             When it goes out, on the breaker's clock, for :meth:`reached`.
 
         Raises:
-            PsncPaused: While it is paused; nothing is sent then.
+            PsncPaused: While it is paused or held back; nothing is sent then.
         """
         with self._lock:
             now = self._clock()
+            if now < self._held_until:
+                # Fixed words: this message reaches the browser and the call logs; the monitor's own words, which
+                # may carry addresses and answers, stay in its log line.
+                raise PsncPaused(f"{self.name} is held back while the monitor's check of it fails.")
             if now < self._paused_until:
                 raise PsncPaused(
                     f"{self.name} is paused until {self._paused_until_utc} after {self._failures} requests that could "

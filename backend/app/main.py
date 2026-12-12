@@ -34,6 +34,7 @@ from .core.logging import configure_logging
 from .guards import BodyBoundMiddleware, RequestRefused, request_refused_response
 from .oidc import settings as sign_in_settings
 from .pipeline import warmup_assets
+from .services import monitor
 from .routers import admin, auth, catalogue, decompose, nanopub, publications, records, system
 
 logger = logging.getLogger(__name__)
@@ -64,7 +65,9 @@ async def lifespan(_: FastAPI):
     auth_store.init()
     release_interrupted()
     warmup_assets()
+    monitor.watch_psnc()
     yield
+    monitor.stop_watching()
     store_ends(auth_store.db_path)
 
 

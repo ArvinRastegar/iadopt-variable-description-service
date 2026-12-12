@@ -643,16 +643,21 @@ export interface CatalogueNeighbour extends CatalogueEntry {
 export interface CatalogueLookup {
   /** The variables whose text is the definition, case, spaces and punctuation aside: only these already exist. */
   exact: CatalogueEntry[];
-  /** With no such variable, the three most similar, the most similar first, for the person to judge. */
+  /**
+   * With no such variable, up to three similar ones, the most similar first, for the person to judge; when none is
+   * similar, the closest one alone, as an example of a published variable.
+   */
   nearest: CatalogueNeighbour[];
-  /** Why `nearest` is empty although the catalogue holds variables (PSNC gave no vectors). */
+  /** Whether `nearest` holds similar variables rather than the closest one as an example. */
+  similar: boolean;
+  /** Why `nearest` is empty although the catalogue holds variables (no provider gave vectors). */
   nearest_problem: { source: string; reason: string; message: string } | null;
   catalogue: { variables: number; listed_at: string; unread: number; query: string };
   /** The network could not list the catalogue, so an earlier list was used. */
   catalogue_problem: NetworkProblemInfo | null;
 }
 
-/** Whether a definition's variable is already in the I-ADOPT catalogue, or which come nearest. */
+/** Whether a definition's variable is already in the I-ADOPT catalogue, or which are similar. */
 export function lookupCatalogue(definition: string): Promise<CatalogueLookup> {
   return requestJson<CatalogueLookup>(
     '/catalogue/lookup',

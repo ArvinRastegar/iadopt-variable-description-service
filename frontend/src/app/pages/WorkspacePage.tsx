@@ -9,19 +9,21 @@ import { EXAMPLE_TURTLE } from '@/lib/iadopt/example';
 import { MarkBestButton, MarkBestDialog, useMarkBestDialog } from '../components/MarkBestDialog';
 import { OpenTurtleButtons, useOpenTurtle } from '../components/OpenTurtle';
 import { PublishDialog, usePublishDialog } from '../components/PublishDialog';
-import { CataloguePanel } from '../components/workspace/CataloguePanel';
 import { DiagramView } from '../components/workspace/DiagramView';
 import { ExportMenu, useExport } from '../components/workspace/ExportMenu';
 import { Inspector } from '../components/workspace/Inspector';
 import { ComponentsTable, DecomposeProgress, DefinitionPanel, ModelOutputView, ReviewPanel, RunPanel, StatusPill } from '../components/workspace/panels';
 import { TurtleEditor } from '../components/workspace/TurtleEditor';
-import { navigate } from '../router';
+import { navigate, routeHref } from '../router';
 import { useWorkspace, variableTitle } from '../state/workspace';
 
 type Tab = 'diagram' | 'components' | 'turtle' | 'output';
 
 export function WorkspacePage() {
   const workspace = useWorkspace();
+  // The one word on the catalogue here: the same definition is already published (the rest is on its own tab).
+  const { catalogue } = workspace;
+  const catalogueCopy = catalogue.status === 'done' && catalogue.result.exact.length > 0 && catalogue.definition === workspace.definition.trim();
   const publish = usePublishDialog();
   const markBest = useMarkBestDialog();
   const [tab, setTab] = React.useState<Tab>('diagram');
@@ -77,7 +79,11 @@ export function WorkspacePage() {
         {/* One order on every screen: what you see first is what Tab and screen readers reach first. */}
         <aside aria-label="Definition and review" className="flex flex-col gap-6 border-b border-border bg-surface px-4 pt-[18px] pb-6 lg:w-[296px] lg:shrink-0 lg:overflow-y-auto lg:border-b-0 lg:border-r">
           <DefinitionPanel />
-          <CataloguePanel />
+          {catalogueCopy && (
+            <Callout tone="warning">
+              Already in the I-ADOPT catalogue: see <a href={routeHref('similar')}>Similar variables</a>.
+            </Callout>
+          )}
           {!workspace.decomposing && (
             <>
               <RunPanel />

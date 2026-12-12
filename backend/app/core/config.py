@@ -160,7 +160,8 @@ class Settings(BaseSettings):
     default_model_provider_raw: str = Field(default="", validation_alias="DEFAULT_MODEL_PROVIDER")
     # The OpenRouter model a run of the measured configuration on PSNC_MODEL_NAME falls back to when PSNC fails or
     # cannot be reached (the other PSNC models have no fallback); empty switches the fallback off. It needs
-    # OPENROUTER_API_KEY, not OpenRouter among ENABLED_MODEL_PROVIDERS.
+    # OPENROUTER_API_KEY, not OpenRouter among ENABLED_MODEL_PROVIDERS. The same switch lets the catalogue lookup ask
+    # OpenRouter's embedding model when PSNC gives no vectors (services.catalogue_lookup).
     fallback_model_name: str = Field(default=DEFAULT_FALLBACK_MODEL_NAME, validation_alias="FALLBACK_MODEL_NAME")
 
     # --- Monitoring ----------------------------------------------------------- #

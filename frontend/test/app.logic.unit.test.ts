@@ -3,7 +3,7 @@ import { Parser } from 'n3';
 
 import { findHighlights } from '../src/lib/iadopt/highlight';
 import { kindOfBoxClass } from '../src/lib/iadopt/kinds';
-import { describeLink, listComponents } from '../src/lib/iadopt/model';
+import { describeLink, linkSourceName, listComponents } from '../src/lib/iadopt/model';
 import { addableToVariable, addConstraint, applyEdit, canDelete, deleteComponent, shapeOf } from '../src/lib/iadopt/editing';
 import { readNdjson } from '../src/lib/ndjson';
 import { safeRedirect } from '../src/lib/safeRedirect';
@@ -221,6 +221,19 @@ describe('the I-ADOPT model views', () => {
     expect(describeLink(parsed.getProperty())).toMatchObject({ source: 'QUDT', name: 'MassConcentration' });
     expect(describeLink(parsed.getObjectOfInterest())).toMatchObject({ source: 'Wikidata', name: 'Q629' });
     expect(describeLink(parsed.getMatrix()).source).toBe('Local');
+  });
+
+  test('takes any web address a person sets as a link, and text that no browser can open as none', async () => {
+    const matrix = (await variable()).getMatrix()!;
+    const linkTo = (iri: string) => {
+      applyEdit(matrix, { label: 'sea water', iri, comment: '' });
+      return describeLink(matrix);
+    };
+    expect(linkTo('http://vocab.nerc.ac.uk/collection/P07/current/CFSN0335/')).toMatchObject({ source: 'External', name: 'CFSN0335' });
+    expect(linkSourceName(linkTo('https://purl.obolibrary.org/obo/ENVO_00002149'))).toBe('purl.obolibrary.org');
+    for (const text of ['ENVO_00002149', 'wd:Q183', 'https://', 'https://example.org/sea water']) {
+      expect(linkTo(text).source, text).toBe('Unresolvable');
+    }
   });
 
   test('maps layout box classes to kinds, including system parts', () => {

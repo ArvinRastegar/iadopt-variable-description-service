@@ -31,7 +31,7 @@ and cannot publish.
 The user can:
 
 1. describe a variable in plain text on the start page and click **Decompose**, watching the model output stream in
-2. review the draft in the **Workspace**: the **I-ADOPT diagram**, the list of components with their Wikidata, QUDT or OM links, the **Turtle**, and the **raw model output** with the **JSON schema validation** result
+2. review the draft in the **Workspace**: the **I-ADOPT diagram**, the list of components with their vocabulary links, the **Turtle**, and the **raw model output** with the **JSON schema validation** result
 3. correct components in the inspector (label, IRI, description, shape, constraints) and mark each one as checked
 4. open or paste existing Turtle to visualize, edit and export it, without an account
 5. mark the version they stand behind as **best**, with an optional note on what they changed and why
@@ -110,6 +110,11 @@ handshake. Two things keep a run from waiting on it:
   minutes, and each step that would have asked it says so. Any answer from PSNC, even an error, resets
   the count; entity linking keeps its own retries and does not count. The pause is kept per backend process and ends
   by itself.
+* **Gatus first.** With `MONITOR_URL` set, the backend reads Gatus's own check of PSNC ("PSNC model API", see
+  Monitoring) at start and every 30 seconds. While its latest result is a failure at most 3 minutes old, the backend
+  sends PSNC nothing, as during a pause: runs start on the fallback, and the catalogue lookup asks OpenRouter, without
+  trying PSNC first. A passing, older or unreadable result lifts that hold, and the pause above decides alone; the log
+  says when the hold begins and ends.
 * **The fallback.** A run of the measured configuration on `PSNC_MODEL_NAME` that ends without a result, or starts
   while PSNC is paused, goes on with the same model on OpenRouter (`FALLBACK_MODEL_NAME`, by default
   `qwen/qwen3.8-27b`) and the same pipeline, but for the examples: PSNC's embedding chooses those, so the prompt shows
@@ -165,18 +170,23 @@ settings are gone.
 text (its `skos:definition`, else its `rdfs:comment`) is the same definition, case, spaces and
 punctuation aside, already exists. Signs that carry a value stay: a minus, decimal point, comma,
 slash, colon or plus next to a digit, and `<`, `>`, `≤`, `≥`, `±`, `%`. So `kg m-2` is not `kg m2`.
-Otherwise the answer lists the three catalogue variables whose texts come nearest by PSNC's
-`Qwen3-Embedding-0.6B` (the definition alone, as the examples are chosen). Their similarity orders
-the list and never decides: the lab's test of 2026-12-01 found that a close but different variable
-scores like the same variable in other words. In that test the right variable of every reworded
-definition was among the first three (first for 202 of 206), so three are listed.
+Otherwise the answer lists up to three catalogue variables whose similarity reaches 0.70, the most
+similar first: the cosine of PSNC's `Qwen3-Embedding-0.6B` vectors of the two texts (the definition
+alone, as the examples are chosen). When none reaches it, the closest one is listed alone, as an
+example of a published variable, and `similar` is false. The similarity orders the list and never
+decides: the lab's test of 2026-12-01 found that a close but different variable scores like the same
+variable in other words. At 0.70, 203 of its 206 reworded definitions still reach their own
+variable.
 
 The catalogue is what its own query on the nanopub network lists (the "I-ADOPT LLM Service
 Variables" query `RAtgmu16…`, in its latest version), so the lookup needs no GitHub and is as
 current as the network. The list is reused for 5 minutes; each variable is read from the registry
 once and embedded once (100 texts per request), and the vectors stay in memory, so a restart
-embeds them again. When PSNC gives no vector, the answer still says whether the same definition is
-there, and `nearest_problem` says why nothing similar is listed. When the network cannot list the
+embeds them again. When PSNC gives no vectors, or is held back ("When PSNC cannot answer"), while
+runs may fall back to OpenRouter, OpenRouter's `qwen/qwen3-embedding-8b` gives them instead, with a
+cutoff (0.75) and vectors of its own: the two models' similarities are never compared. When neither gives
+vectors, the answer still says whether the same definition is there, and `nearest_problem` says
+why nothing similar is listed. When the network cannot list the
 catalogue, or lists no variable or leaves out most of the last list (as a query instance that is
 still loading can; the catalogue's export does not believe such lists either), the last list is used,
 `catalogue_problem` says so, and the network is asked again after a minute. With no list yet, the
@@ -396,16 +406,22 @@ My system is measuring air temperature at a height of 1.7m
 3. The **Workspace** opens and shows the model output while it streams. Then you see the
    I-ADOPT diagram, with the words of your definition highlighted where each component was found.
 
-   Next to the definition, **In the I-ADOPT catalogue** says whether the variable is already
+   The **Similar variables** tab, next to Workspace, says whether the variable is already
    published: *Already in the catalogue* when a catalogue variable has the same definition, case,
-   spaces and punctuation aside. Otherwise it shows the closest catalogue variable for you to judge,
-   and **Show more** the next two; a score cannot tell a variable from a close but different one,
-   so the closest is a candidate to check, not a match. Reuse a variable that already exists
-   rather than publishing it again. The check runs with every decomposition; **Check again**
+   spaces and punctuation aside, which the workspace says too. Otherwise it lists up to three
+   similar published variables for you to judge or, when none is similar, the closest one, as an
+   example of how a variable is described. A score cannot tell a variable from a close but
+   different one, so a similar variable is a candidate to check, not a match, and no score is
+   shown. Reuse a variable that already exists rather than publishing it again. The check runs
+   with every decomposition, and the tab's name counts what it found; **Check again** on the tab
    repeats it after you change the definition.
 
 4. Select each component in the diagram or the review list and check its label and vocabulary
    link in the inspector; fix it there or in the **Turtle** tab, then mark it as checked.
+   The link symbol on a box means its IRI opens, whether the model linked it to Wikidata, QUDT or
+   OM or you pasted another web address into the **IRI** field; the warning sign means no link
+   yet: a local IRI, a blank node, or text that is not a web address (one starts with `https://`
+   or `http://`).
    The **Model output** tab shows the raw response and the JSON schema validation.
 
 5. When the decomposition is right, click **Mark as best** next to **Publish**. A note on what you
@@ -509,7 +525,8 @@ usage error.
 backend and the outside services the service needs (PSNC's model API, OpenRouter's fallback model, the nanopub
 registry and its query service), keeps their history, and alone posts to the team's chat: when a check fails, and
 again when it passes. Since it runs outside the backend, it also sees the backend itself go down. The backend's log
-still says when the backend pauses PSNC and when PSNC answers again ("When PSNC cannot answer").
+still says when the backend pauses PSNC and when PSNC answers again, and the backend reads Gatus's PSNC check to
+send PSNC nothing while it fails ("When PSNC cannot answer").
 
 Two things only the backend sees reach Gatus as results the backend pushes after runs, to `MONITOR_URL` (on the cluster
 `http://iadopt-gatus:8080`) with `MONITOR_TOKEN` as bearer token:

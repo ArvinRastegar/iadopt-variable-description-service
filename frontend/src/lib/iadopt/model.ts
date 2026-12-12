@@ -8,7 +8,7 @@ import { KIND_NAMES, type Kind } from './kinds';
 
 export type Component = Concept;
 
-export type LinkSource = 'Wikidata' | 'QUDT' | 'OM' | 'Local' | 'External' | 'None';
+export type LinkSource = 'Wikidata' | 'QUDT' | 'OM' | 'Local' | 'External' | 'Unresolvable' | 'None';
 
 export interface LinkInfo {
   source: LinkSource;
@@ -38,8 +38,13 @@ const WIKIDATA = /^https?:\/\/(?:www\.)?wikidata\.org\/(?:entity|wiki)\/(Q\d+)\b
 const QUDT_QUANTITY_KIND = 'http://qudt.org/vocab/quantitykind/';
 const OM = /^https?:\/\/(?:www\.)?ontology-of-units-of-measure\.org\/resource\/om-2\/([^/#?]+)/i;
 const LOCAL_VARIABLE = 'https://w3id.org/iadopt/variable/';
+/** A web address a browser can open: http or https, a host, no spaces. */
+const WEB_ADDRESS = /^https?:\/\/([^\s/?#]+)\S*$/i;
 
-/** Recognise where an IRI points: the vocabularies the backend links to, a local IRI, or elsewhere. */
+/**
+ * Recognise where an IRI points: the vocabularies the backend links to, a local IRI, another web address (any
+ * vocabulary a person links to), or text that no browser can open.
+ */
 export function describeLink(comp: Component): LinkInfo {
   if (comp.isBlank()) return { source: 'None', iri: null, name: null };
   const iri = comp.getIri();
@@ -52,11 +57,18 @@ export function describeLink(comp: Component): LinkInfo {
   const om = OM.exec(iri);
   if (om) return { source: 'OM', iri, name: om[1] };
   if (iri.startsWith(LOCAL_VARIABLE)) return { source: 'Local', iri, name: null };
+  if (!WEB_ADDRESS.test(iri)) return { source: 'Unresolvable', iri, name: null };
   return { source: 'External', iri, name: iri.split(/[/#]/).filter(Boolean).pop() ?? null };
 }
 
-export function isVocabularyLink(link: LinkInfo): boolean {
-  return link.source === 'Wikidata' || link.source === 'QUDT' || link.source === 'OM';
+/** A link that opens: to the vocabularies the backend links to, or to any other web address a person set. */
+export function isResolvableLink(link: LinkInfo): boolean {
+  return ['Wikidata', 'QUDT', 'OM', 'External'].includes(link.source);
+}
+
+/** Where a link points, as its card names it: the vocabulary, or another web address's host. */
+export function linkSourceName(link: LinkInfo): string {
+  return link.source === 'External' ? (WEB_ADDRESS.exec(link.iri ?? '')?.[1] ?? link.source) : link.source;
 }
 
 /** Roles the backend tries to link to Wikidata, QUDT or OM. */

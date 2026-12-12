@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any, Dict, List
 
@@ -288,3 +289,96 @@ class MonitoringRouteTests(TempDatabaseTestCase):
         response = self.admin().post("/api/admin/alerts/test")
         self.assertEqual((response.status_code, response.json().get("reason")), (403, "owner_required"))
         self.assertEqual((gatus.requests, self.audited()), ([], []))
+
+
+# ------------------------------------------------------------------------------------------------
+# Gatus's own check of PSNC holds PSNC back (the owner, 2026-12-12)
+# ------------------------------------------------------------------------------------------------
+
+
+def psnc_check(success: bool, seconds_ago: float) -> Dict[str, Any]:
+    """Gatus's status of its check of PSNC, with one result this many seconds old, its time in nanoseconds."""
+    moment = (datetime.now(timezone.utc) - timedelta(seconds=seconds_ago)).strftime("%Y-%m-%dT%H:%M:%S.%f")
+    result: Dict[str, Any] = {"success": success, "timestamp": f"{moment}123Z", "duration": 10003000000}
+    if not success:
+        result.update(errors=['Get "https://llm.hpc.psnc.pl/v1/models": context deadline exceeded'],
+                      conditionResults=[{"condition": "[CONNECTED] (false) == true", "success": False}])
+    return status(monitor.PSNC_CHECK, "Outside services", "PSNC model API", [result])
+
+
+@pytest.fixture
+def watched_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The last read found PSNC's check passing, as at the start."""
+    monkeypatch.setattr(monitor, "_watched", "up")
+
+
+def test_a_fresh_failure_of_gatus_check_holds_psnc_back_and_is_logged_once(monkeypatch, caplog, watched_up):
+    gatus = install(monkeypatch, statuses=by_key(psnc_check(False, 30)))
+    with caplog.at_level(logging.INFO, logger="app.services.monitor"):
+        monitor.read_psnc()
+        monitor.read_psnc()
+    assert provider_health.PSNC.paused()
+    reason = provider_health.PSNC.health().reason
+    assert reason.startswith("Gatus's check of PSNC failed at ") and reason.endswith(
+        ': Get "https://llm.hpc.psnc.pl/v1/models": context deadline exceeded.')
+    assert [record.getMessage() for record in caplog.records] == [
+        f"{reason} Requests go to the fallback without trying PSNC until the check passes."]
+    assert [request["url"].removeprefix(URL) for request in gatus.requests] == [
+        f"/api/v1/endpoints/{monitor.PSNC_CHECK}/statuses"] * 2
+
+
+def test_a_passing_check_lifts_the_hold_and_says_so(monkeypatch, caplog, watched_up):
+    gatus = install(monkeypatch, statuses=by_key(psnc_check(False, 30)))
+    monitor.read_psnc()
+    gatus.statuses = by_key(psnc_check(True, 10))
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="app.services.monitor"):
+        monitor.read_psnc()
+    assert not provider_health.PSNC.paused()
+    assert [record.getMessage() for record in caplog.records] == ["Gatus's check of PSNC passes again: requests go to PSNC."]
+
+
+def test_a_failure_older_than_three_rounds_holds_nothing(monkeypatch, watched_up):
+    install(monkeypatch, statuses=by_key(psnc_check(False, monitor.FRESH_S + 5)))
+    monitor.read_psnc()
+    assert not provider_health.PSNC.paused()
+
+
+def test_a_check_that_cannot_be_read_lifts_the_hold_and_the_breaker_decides(monkeypatch, caplog, watched_up):
+    gatus = install(monkeypatch, statuses=by_key(psnc_check(False, 30)))
+    monitor.read_psnc()
+    gatus.answers = [requests.ConnectTimeout("no answer")]
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="app.services.monitor"):
+        monitor.read_psnc()
+    assert not provider_health.PSNC.paused()
+    assert [record.getMessage() for record in caplog.records] == [
+        "Gatus's check of PSNC could not be read (ConnectTimeout): PSNC's breaker decides alone."]
+
+
+def test_without_a_monitor_nothing_watches_psnc(monkeypatch):
+    monkeypatch.setattr(monitor, "_watcher", None)
+    monitor.watch_psnc()
+    assert monitor._watcher is None
+
+
+def test_the_watcher_reads_at_once_and_stopping_it_lifts_the_hold(monkeypatch):
+    gatus = install(monkeypatch, statuses=by_key(psnc_check(False, 30)))
+    monkeypatch.setattr(monitor, "_watcher", None)
+    read = threading.Event()
+    real_read = monitor.read_psnc
+
+    def read_and_tell() -> None:
+        real_read()
+        read.set()
+
+    monkeypatch.setattr(monitor, "read_psnc", read_and_tell)
+    monitor.watch_psnc()
+    try:
+        assert read.wait(5)
+        assert provider_health.PSNC.paused()
+    finally:
+        monitor.stop_watching()
+    assert not provider_health.PSNC.paused()
+    assert not monitor._watcher.is_alive()
+    assert len(gatus.requests) == 1

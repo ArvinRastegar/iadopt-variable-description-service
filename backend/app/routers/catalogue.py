@@ -1,7 +1,8 @@
 """Catalogue route: whether a definition's variable is already in the I-ADOPT catalogue (issue 7).
 
-The lookup itself is ``services.catalogue_lookup``. It sends one embedding request to PSNC for the definition (and,
-the first time, for the catalogue's texts), so it is open to the accounts that may decompose. Nothing of it is kept:
+The lookup itself is ``services.catalogue_lookup``. It sends one embedding request for the definition (and, the
+first time, for the catalogue's texts) to PSNC, or to OpenRouter when PSNC gives no vectors or is held back while runs
+may fall back there, so it is open to the accounts that may decompose. Nothing of it is kept:
 neither the definition nor the answer goes into a record or the audit log.
 """
 
@@ -30,9 +31,10 @@ NO_DEFINITION = "Enter a definition to look for in the catalogue."
 def lookup_definition(req: CatalogueLookupRequest) -> CatalogueLookupResponse:
     """Say whether a definition's variable already exists in the I-ADOPT catalogue, or which come nearest.
 
-    Only a variable whose text is the same definition already exists; the nearest are listed for the person to
-    judge, and their similarity never decides it. When PSNC gives no vectors, the answer still says whether the same
-    definition is there, and ``nearest_problem`` says why nothing similar is listed.
+    Only a variable whose text is the same definition already exists. Otherwise up to three similar ones are listed
+    for the person to judge, or the closest as an example when none is similar; their similarity never says that a
+    variable exists. When PSNC gives no vectors, the answer still says whether the same definition is there, and
+    ``nearest_problem`` says why nothing similar is listed.
 
     Raises:
         HTTPException: 400 for a definition of nothing but spaces.

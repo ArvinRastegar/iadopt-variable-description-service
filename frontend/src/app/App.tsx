@@ -10,16 +10,17 @@ import { useWorkspace, WorkspaceProvider } from './state/workspace';
 import { PublicationsProvider } from './state/publications';
 import { StartPage } from './pages/StartPage';
 import { WorkspacePage } from './pages/WorkspacePage';
+import { SimilarVariablesPage } from './pages/SimilarVariablesPage';
 import { PublicationsPage } from './pages/PublicationsPage';
 
 const SITE_NAME = 'I-ADOPT Variable Description Service';
-const ROUTE_TITLES = { workspace: 'Workspace', publications: 'Publications' } as const;
+const ROUTE_TITLES = { workspace: 'Workspace', similar: 'Similar variables', publications: 'Publications' } as const;
 
 function Shell() {
   const auth = useAuth();
   const { theme } = useTheme();
   const route = useRoute();
-  const { openedFromUrl } = useWorkspace();
+  const { openedFromUrl, catalogue } = useWorkspace();
 
   // A shared ?ttl= link opens straight in the workspace, as it did before (first load only).
   const firstRoute = React.useRef(route);
@@ -42,9 +43,12 @@ function Shell() {
     return () => window.cancelAnimationFrame(frame);
   }, [route]);
 
+  // The tab counts what the latest check found: the variable itself, else the similar ones, never the example.
+  const found = catalogue.status !== 'done' ? 0 : catalogue.result.exact.length || (catalogue.result.similar ? catalogue.result.nearest.length : 0);
   const nav = [
     { href: routeHref('start'), label: 'New variable', current: route === 'start' },
     { href: routeHref('workspace'), label: 'Workspace', current: route === 'workspace' },
+    { href: routeHref('similar'), label: 'Similar variables', current: route === 'similar', count: found },
     { href: routeHref('publications'), label: 'Publications', current: route === 'publications' },
   ];
 
@@ -67,6 +71,7 @@ function Shell() {
       <AppHeader nav={nav} auth={auth} brandHref={routeHref('start')} />
       {route === 'start' && <StartPage />}
       {route === 'workspace' && <WorkspacePage />}
+      {route === 'similar' && <SimilarVariablesPage />}
       {route === 'publications' && <PublicationsPage />}
       <Toaster theme={theme} />
     </div>
