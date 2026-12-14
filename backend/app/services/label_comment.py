@@ -3,8 +3,7 @@
 The measured template says verbatim "Do not regenerate the definition, label, or
 comment", but ``rdf_ttl`` needs both — it falls back to the literal string
 "generated variable" and to "" respectively. A second, separate LLM call supplies
-them. See ``iadopt-variable-description-service-docs/decisions.md`` D-002 and
-``iadopt-variable-description-service-docs/components/label-comment.md``.
+them.
 
 This module is **not** part of the measured configuration and carries none of its
 evidence. Its prompt has never been scored against anything.
@@ -172,7 +171,7 @@ def generate_label_and_comment(
         )
         parsed = _parse_label_comment(raw)
         if not _usable(parsed.get("label")) and not _usable(parsed.get("comment")):
-            # The call returned text, but none of it can be used: record why (D-037, stage 2).
+            # The call returned text, but none of it can be used: record why.
             mark_unusable(calls, "label", "The answer held no usable label or comment.")
     except Exception as exc:  # noqa: BLE001 - labelling must never break a decomposition
         print(f"Label/comment generation failed: {without_keys(exc)}")

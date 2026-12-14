@@ -1,8 +1,7 @@
 """The access decision: one pure function from an access state to a decision per capability.
 
-Contract: ``components/access-policy.md`` in the private workflow repository, sections 2 to 6,
-approved under gate G-017. This module imports only the standard library and reads no clock,
-database, settings or network: equal states always give equal decisions.
+This module imports only the standard library and reads no clock, database, settings or
+network: equal states always give equal decisions.
 """
 
 from __future__ import annotations
@@ -14,7 +13,7 @@ from typing import Dict, Optional
 
 
 class Capability(str, Enum):
-    """The capabilities of section 3; each value is its key in ``GET /api/auth/me``."""
+    """The capabilities; each value is its key in ``GET /api/auth/me``."""
 
     PUBLIC_TOOLS = "public_tools"
     SESSION = "session"
@@ -54,7 +53,7 @@ MESSAGES: Dict[str, str] = {
     "owner_required": "Only the owner can do this.",
     "daily_limit": "No decompositions left today.",
 }
-"""The message of each reason that has one message whatever the capability (section 6)."""
+"""The message of each reason that has one message whatever the capability."""
 
 _APPROVAL_REQUIRED: Dict[Capability, str] = {
     Capability.PUBLISH: "Publishing needs an approved account.",
@@ -75,7 +74,7 @@ _ACCOUNTS_DISABLED: Dict[Capability, str] = {
 
 @dataclass(frozen=True)
 class AccessState:
-    """The inputs of section 2.
+    """The inputs of the access decision.
 
     Attributes:
         account_id: The signed-in account's id, or ``None`` for an anonymous visitor. The
@@ -109,7 +108,7 @@ class AccessState:
 
 @dataclass(frozen=True)
 class Decision:
-    """One capability's decision; a refusal carries its reason code and message (section 6).
+    """One capability's decision; a refusal carries its reason code and message.
 
     Attributes:
         allowed: Whether the capability is granted.
@@ -130,7 +129,7 @@ ALLOWED = Decision(allowed=True)
 
 
 def decide(state: AccessState) -> Dict[Capability, Decision]:
-    """Decide every capability for an access state by the first matching rule of section 4.
+    """Decide every capability for an access state by the first matching rule.
 
     Args:
         state: The request's access state.
@@ -199,7 +198,7 @@ def _decompose(state: AccessState) -> Decision:
 
 
 def _administration(role: str) -> Dict[Capability, Decision]:
-    """The admin capabilities, by role; the current terms do not matter here (D-018)."""
+    """The admin capabilities, by role; the current terms do not matter here."""
     admin = ALLOWED if role in ("admin", "owner") else _refused("admin_required")
     return {
         **{capability: admin for capability in ADMINISTRATION},

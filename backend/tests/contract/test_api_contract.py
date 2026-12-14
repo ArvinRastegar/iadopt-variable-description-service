@@ -6,7 +6,7 @@ proxies ``/api`` to the backend through nginx). Authed tests additionally need
 ``IADOPT_CONTRACT_USERNAME`` / ``IADOPT_CONTRACT_PASSWORD``.
 
 They assert that each endpoint still returns the response *shape* captured at the
-Phase 0 baseline. Scalar leaf values are compared by type, not value, so that
+baseline. Scalar leaf values are compared by type, not value, so that
 LLM output, timestamps, and counts do not cause spurious failures.
 
 Coverage and deliberate exclusions:
@@ -15,7 +15,7 @@ Coverage and deliberate exclusions:
   real LLM call; enabled only when ``IADOPT_CONTRACT_RUN_LLM=1``).
 * ``/api/nanopub/publish`` and ``/api/nanopub/retract``: only the 401/422 error
   paths are asserted. The success paths write irreversibly to the public nanopub
-  registry and are NEVER exercised here (see iadopt-variable-description-service-docs/CONTRACTS.md).
+  registry and are NEVER exercised here.
 """
 
 from __future__ import annotations

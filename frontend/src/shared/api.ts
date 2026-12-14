@@ -3,8 +3,8 @@ import { bareOrcid } from '@/lib/orcid';
 
 /*
  * Thin client for the backend API. Request bodies and paths are the ones the previous frontend
- * sent, with these additions: the saved ORCID iD routes (`/auth/me/orcids`, D-035), the
- * decomposition record of a signed-in account (D-037): the `/records` routes, `client` on
+ * sent, with these additions: the saved ORCID iD routes (`/auth/me/orcids`), the
+ * decomposition record of a signed-in account: the `/records` routes, `client` on
  * decompose and publish, and `record_id` on publish; and what the session may do
  * (`capabilities` of `/auth/me`) with the admin page's role, block and history routes; and the
  * owner's own sign-in (`/auth/owner-login`). With a session that has a CSRF token (one ROHub
@@ -121,7 +121,7 @@ export interface PreparationOptions {
   created_with_label: string;
 }
 
-/** Device and screen of the browser, kept with each recorded step (D-037); the server adds IP and browser. */
+/** Device and screen of the browser, kept with each recorded step; the server adds IP and browser. */
 export interface ClientInfo {
   screen?: { width?: number; height?: number; pixel_ratio?: number };
   device?: { platform?: string; mobile?: boolean; touch_points?: number };
@@ -149,7 +149,7 @@ export interface DecomposeResult {
   model_name?: string | null;
 }
 
-/* ------------------------------ Records (D-037) ---------------------------- */
+/* ------------------------------ Records ---------------------------- */
 
 /** The kinds of change a recorded step can list (the backend's `RecordOperation`). */
 export type RecordOperation =
@@ -250,7 +250,7 @@ export class ApiError extends Error {
 }
 
 /**
- * The nanopublication network, not this service, could not do something (D-059): it did not answer, took too long,
+ * The nanopublication network, not this service, could not do something: it did not answer, took too long,
  * refused a nanopublication or does not know one. The backend marks these answers with
  * `detail.source = "nanopub_network"`, so pages show them apart from the service's own errors.
  */
@@ -415,7 +415,7 @@ export async function fetchSession(): Promise<Session> {
 }
 
 /**
- * Whether this session's work is recorded (D-037): a signed-in account with an id. The
+ * Whether this session's work is recorded: a signed-in account with an id. The
  * development user of a deployment with authentication switched off has id 0 and is never
  * recorded, as the backend decides too.
  */
@@ -431,8 +431,8 @@ export function signIn(username: string, password: string): Promise<User> {
 export const SIGN_IN_REQUEST_FAILED = 'The sign-in request failed. Check your connection and try again.';
 
 /**
- * The owner's own password sign-in, which works where only ROHub signs everybody else in
- * (owner-sign-in). Its session's token comes, as every session's, from `/auth/me`.
+ * The owner's own password sign-in, which works where only ROHub signs everybody else in.
+ * Its session's token comes, as every session's, from `/auth/me`.
  */
 export async function signInAsOwner(username: string, password: string): Promise<User> {
   try {
@@ -456,7 +456,7 @@ async function signInThrough(path: string, username: string, password: string): 
 }
 
 /**
- * Change the signed-in account's own password (password-change, section 3). The backend ends the account's
+ * Change the signed-in account's own password. The backend ends the account's
  * other sessions and starts a new one for this browser, so the page stays signed in.
  */
 export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
@@ -594,16 +594,21 @@ interface StreamEvent {
 
 /**
  * Run `/api/decompose/stream`, calling `onDelta` for every raw output chunk, and resolve with
- * the final payload. A 401 before the stream starts becomes AuthRequiredError.
+ * the final payload. A 401 before the stream starts becomes AuthRequiredError. `signal` stops the
+ * run: the stream closes, and the backend ends the run at its next step. A step that sends nothing,
+ * such as labelling and linking the result, runs to its end first, so a run stopped there finishes
+ * and is recorded as done; requests the run has already sent keep going.
  */
 export async function streamDecomposition(
   body: DecomposeRequest,
   handlers: { onStart?: () => void; onDelta: (delta: string) => void },
+  signal?: AbortSignal,
 ): Promise<DecomposeResult> {
   const response = await apiFetch('/decompose/stream', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal,
   });
   if (response.status === 401) throw new AuthRequiredError();
   if (!response.ok) throw await errorOf(response, await readBody(response), 'Backend request failed.');
@@ -689,8 +694,8 @@ export function postRecordEvent(recordId: string, body: RecordEventBody): Promis
 /* ------------------------------ Nanopublications -------------------------- */
 
 /**
- * Publish the visible Turtle. Publishing needs the record whose version was marked as best
- * (D-037); the backend answers 409 without an account, without `record_id` or when the Turtle
+ * Publish the visible Turtle. Publishing needs the record whose version was marked as best;
+ * the backend answers 409 without an account, without `record_id` or when the Turtle
  * is not the marked version.
  */
 export function publishNanopub(
@@ -706,7 +711,7 @@ export function publishNanopub(
         ttl,
         creator_orcid_id: creatorOrcidUri,
         ...(record.recordId ? { record_id: record.recordId } : {}),
-        // A new version of a published variable names the version it replaces (D-059).
+        // A new version of a published variable names the version it replaces.
         ...(record.replaces ? { replaces: record.replaces } : {}),
         ...(record.client ? { client: record.client } : {}),
       }),
@@ -715,7 +720,7 @@ export function publishNanopub(
   );
 }
 
-/** Retract a nanopublication by a pasted reference: an admin's tool (D-059). */
+/** Retract a nanopublication by a pasted reference: an admin's tool. */
 export function retractNanopub(nanopubUri: string, creatorOrcidUri: string): Promise<RetractResult> {
   return requestJson<RetractResult>(
     '/nanopub/retract',
@@ -727,7 +732,7 @@ export function retractNanopub(nanopubUri: string, creatorOrcidUri: string): Pro
 /* ------------------------------ Publications ------------------------------ */
 
 /**
- * What the nanopub network says about a published variable (D-059): `current`; `waiting` (published moments ago,
+ * What the nanopub network says about a published variable: `current`; `waiting` (published moments ago,
  * not shown by the network yet); `missing` (published a while ago, still not shown); `retracting` (retracted
  * moments ago, the network does not show the retraction yet); `retracted`; `forked` (two current versions);
  * `unknown` (the network could not be asked).
@@ -965,7 +970,7 @@ export const adminApi = {
   changeUser: (id: number, change: AccountChangeRoute, reason: string) =>
     requestJson<{ user: Account }>(`/admin/users/${id}/${change}`, { method: 'POST', body: JSON.stringify(reason ? { reason } : {}) }),
   userHistory: (id: number) => requestJson<{ history: AccountChange[] }>(`/admin/users/${id}/history`),
-  /** Every decomposition record as a ZIP with summary.csv, edits.csv and records.jsonld (D-041), named as the server names it. */
+  /** Every decomposition record as a ZIP with summary.csv, edits.csv and records.jsonld, named as the server names it. */
   exportRecords: async (): Promise<{ blob: Blob; fileName: string }> => {
     const response = await apiFetch('/admin/records/export');
     if (response.status === 401) throw new AuthRequiredError();

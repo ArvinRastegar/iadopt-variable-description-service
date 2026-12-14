@@ -1,4 +1,4 @@
-"""The sign-in switch and the ROHub settings, judged at startup (oidc-identity, section 3).
+"""The sign-in switch and the ROHub settings, judged at startup.
 
 The settings stay text in ``app.core.config`` until they are judged here. :func:`judge` decides
 whether the application may start, with one message that names every setting at fault and no value
@@ -110,7 +110,7 @@ class _Address:
 
     @property
     def is_loopback(self) -> bool:
-        """Whether the address is the machine itself, by the names section 3 allows ``http`` for."""
+        """Whether the address is the machine itself, by the names that may use ``http``."""
         return self.host in ("localhost", "127.0.0.1", "[::1]") or self.host.endswith(".localhost")
 
 

@@ -16,11 +16,11 @@ import {
 } from '@/shared/api';
 import { useAuth } from '@/shared/auth';
 import { navigate } from '../router';
-import { useWorkspace } from '../state/workspace';
+import { type OpenOptions, useWorkspace } from '../state/workspace';
 import { NetworkProblem, networkTitle } from './NetworkProblem';
 
 /*
- * Opening a published variable (D-059): one of the account's own opens as a new version of it, which keeps its IRI
+ * Opening a published variable: one of the account's own opens as a new version of it, which keeps its IRI
  * and replaces the version opened; anything else opens as a copy, which becomes a new variable. A variable signed
  * with another key, as in Nanodash, can only be copied: a new version counts only when the same key signs it.
  */
@@ -37,10 +37,18 @@ function networkToast(error: NetworkError) {
   toast.warning('The nanopublication network didn’t answer', { description: error.message });
 }
 
-export function useOpenPublished() {
+/** Nothing opened: the work changed, a decomposition began, or the browser was cleared while the variable was read. */
+export function notOpenedToast() {
+  toast('The published variable wasn’t opened', { description: 'Your work changed while it was read, so it stays as it is. Open the variable again to replace it.' });
+}
+
+/** With `keep`, as on the Similar variables tab, each opening keeps the person's work it replaces. */
+export function useOpenPublished({ keep = false }: OpenOptions = {}) {
   const auth = useAuth();
   const workspace = useWorkspace();
-  const { continuePublished, openTurtle } = workspace;
+  const { continuePublished, contentMark, openTurtle, showsOwnWork } = workspace;
+  // An opening that keeps the work it replaces says where it is.
+  const keptNotice = keep && showsOwnWork ? ' Your draft is kept under Publications.' : '';
 
   /**
    * Open one of the account's published variables to make a new version of it; false when that did not happen.
@@ -48,16 +56,25 @@ export function useOpenPublished() {
    * version the network holds; it still replaces that version and keeps the IRI.
    */
   const edit = React.useCallback(async (recordId: string, opened?: string) => {
+    const mark = contentMark();
     try {
       const latest = await auth.runProtected(() => fetchLatestPublication(recordId), 'open a published variable');
+      // The work changed while the network was asked, a decomposition began, or the browser was cleared: it stays, and
+      // the person is told.
+      if (mark !== contentMark()) {
+        notOpenedToast();
+        return false;
+      }
       navigate('workspace');
-      const drawn = await continuePublished(opened ? { ...latest, turtle: opened } : latest);
+      const drawn = await continuePublished(opened ? { ...latest, turtle: opened } : latest, { keep });
+      // Other work took its place before it was drawn: nothing to tell.
+      if (drawn === null) return false;
       toast(`Opened ${latest.label ?? 'the published variable'}`, {
-        description: opened
+        description: (opened
           ? 'Your Turtle is the new version. Check it, mark it as best, then publish it.'
           : latest.status === 'waiting'
             ? 'The network doesn’t show its latest version yet; publishing still replaces it.'
-            : 'Make your change, mark it as best, then publish it as a new version.',
+            : 'Make your change, mark it as best, then publish it as a new version.') + keptNotice,
       });
       return drawn;
     } catch (error) {
@@ -67,15 +84,17 @@ export function useOpenPublished() {
       else toastError(error instanceof Error && error.message ? error.message : 'Could not open the published variable.');
       return false;
     }
-  }, [auth, continuePublished]);
+  }, [auth, contentMark, continuePublished, keep, keptNotice]);
 
   /** Open a description as a copy, which becomes a new variable, and say why it is one. */
   const copy = React.useCallback(async (turtle: string, why: string) => {
     navigate('workspace');
-    const drawn = await openTurtle(turtle);
-    toast('Opened as a copy', { description: COPY_NOTICE[why] ?? COPY_NOTICE.another_account, duration: 12_000 });
+    const drawn = await openTurtle(turtle, { keep });
+    // Other work took its place before it was drawn: nothing to tell.
+    if (drawn === null) return false;
+    toast('Opened as a copy', { description: (COPY_NOTICE[why] ?? COPY_NOTICE.another_account) + keptNotice, duration: 12_000 });
     return drawn;
-  }, [openTurtle]);
+  }, [keep, keptNotice, openTurtle]);
 
   /** What a resolved link leads to: a new version of the account's own variable, or a copy. */
   const openResolved = React.useCallback(async (found: ResolvedPublication) => {
@@ -92,6 +111,7 @@ export function useOpenPublished() {
 /** "Open a published variable": paste a link, and it opens as a new version or a copy. */
 export function OpenPublishedDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const auth = useAuth();
+  const { contentMark } = useWorkspace();
   const { openResolved } = useOpenPublished();
   const [reference, setReference] = React.useState('');
   const [busy, setBusy] = React.useState(false);
@@ -111,9 +131,16 @@ export function OpenPublishedDialog({ open, onOpenChange }: { open: boolean; onO
     setBusy(true);
     setError(null);
     setNetworkError(null);
+    const mark = contentMark();
     try {
       const found = await auth.runProtected(() => resolvePublication(value), 'open a published variable');
       onOpenChange(false);
+      // The page may have been left while the link was read: what changed meanwhile, such as a decomposition that
+      // began, stays.
+      if (mark !== contentMark()) {
+        notOpenedToast();
+        return;
+      }
       await openResolved(found);
     } catch (caught) {
       console.error(caught);
@@ -172,9 +199,9 @@ export function OpenPublishedDialog({ open, onOpenChange }: { open: boolean; onO
   );
 }
 
-export function OpenPublishedButton({ onClick }: { onClick: () => void }) {
+export function OpenPublishedButton({ onClick, disabled = false }: { onClick: () => void; disabled?: boolean }) {
   return (
-    <Button variant="outline" size="sm" onClick={onClick}>
+    <Button variant="outline" size="sm" disabled={disabled} onClick={onClick}>
       <LinkIcon aria-hidden="true" />Open a published variable
     </Button>
   );

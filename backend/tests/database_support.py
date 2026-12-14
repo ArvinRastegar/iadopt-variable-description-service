@@ -1,4 +1,4 @@
-"""Shared helpers of the increment-1 tests (app-storage, access-policy, accounts-roles).
+"""Shared helpers of the storage, access and account tests.
 
 The tests reconfigure the process-wide auth store in place, as ``test_records`` does, and point
 ``Settings.auth_db_path`` at the same temporary file, so the routes, the stores, startup and the
@@ -83,7 +83,7 @@ class TempDatabaseTestCase(unittest.TestCase):
 
     def client(self, **kwargs: Any) -> TestClient:
         """A client of the application, without running its startup."""
-        return TestClient(main.app, headers={"User-Agent": "Increment1Test/1.0"}, **kwargs)
+        return TestClient(main.app, headers={"User-Agent": "DatabaseTest/1.0"}, **kwargs)
 
     def login(self, client: TestClient, username: str, password: str = "password-123") -> Dict[str, Any]:
         """Sign ``client`` in through the login route and return the user it answers."""
@@ -113,7 +113,7 @@ class TempDatabaseTestCase(unittest.TestCase):
 
 def fake_request(cookie: Optional[str] = None) -> Request:
     """A request as the routes hand it to the stores, optionally carrying a session cookie."""
-    headers = [(b"user-agent", b"Increment1Test/1.0")]
+    headers = [(b"user-agent", b"DatabaseTest/1.0")]
     if cookie:
         headers.append((b"cookie", f"iadopt_session={cookie}".encode("ascii")))
     return Request({
@@ -147,7 +147,7 @@ def run_cli(*argv: str) -> Tuple[int, str]:
 
 @contextmanager
 def free_space(free_bytes: int) -> Iterator[None]:
-    """Make every ``shutil.disk_usage`` report ``free_bytes`` free (the agreed space seam)."""
+    """Make every ``shutil.disk_usage`` report ``free_bytes`` free (the storage tests' seam for free space)."""
     usage = _Usage(total=10 * 1024 * MiB, used=10 * 1024 * MiB - free_bytes, free=free_bytes)
     with patch.object(shutil, "disk_usage", return_value=usage):
         yield
@@ -157,5 +157,5 @@ def free_space(free_bytes: int) -> Iterator[None]:
 def started_app() -> Iterator[TestClient]:
     """Run the application's startup (and shutdown) around a client; asset warm-up is skipped."""
     with patch.object(main, "warmup_assets"):
-        with TestClient(main.app, headers={"User-Agent": "Increment1Test/1.0"}) as client:
+        with TestClient(main.app, headers={"User-Agent": "DatabaseTest/1.0"}) as client:
             yield client

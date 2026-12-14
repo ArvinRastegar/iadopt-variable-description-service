@@ -1,4 +1,4 @@
-"""A ROHub account decomposes once it is approved, on a development machine as anywhere (the owner, 2026-11-25).
+"""A ROHub account decomposes once it is approved, on a development machine as anywhere.
 
 People accept the terms by email for now and an admin's approval stands for that, so the application asks
 nobody for them, and there is no daily cap unless one is switched on. What an approval is and who gives it
@@ -10,8 +10,8 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
-from increment1_support import run_cli, sign_in_as
-from increment2_support import OidcTestCase
+from database_support import run_cli, sign_in_as
+from oidc_support import OidcTestCase
 from test_records import PIPELINE_RESULT
 
 from app.access.policy import AccessState, Capability, decide
@@ -59,7 +59,7 @@ class DevelopmentMachineTests(OidcTestCase):
         allowed = {name for name, entry in capabilities.items() if entry["allowed"]}
         self.assertEqual(allowed, {"public_tools", "session", "account_data", "decompose", "save_and_review", "publish", "retract_own"})
         self.assertEqual((capabilities["decompose"]["uses_left_today"], capabilities["decompose"]["resets_at"]), (None, None))
-        for _ in range(4):  # more than the three a day of D-033
+        for _ in range(4):  # more than three a day
             response, pipeline = self.decompose(self.ada)
             self.assertEqual(response.status_code, 200, response.text)
             pipeline.assert_called_once()
@@ -67,7 +67,7 @@ class DevelopmentMachineTests(OidcTestCase):
     def test_the_owner_with_a_rohub_account_decomposes_and_may_publish(self):
         code, out = run_cli("owner", "bind", "--issuer", self.provider.issuer, "--subject", "subject-ada")
         self.assertEqual(code, 0, out)
-        self.ada = self.signed_in(sub="subject-ada", email="ada@example.org", preferred_username="ada")  # owner bind ended the session (owner-sign-in, section 4)
+        self.ada = self.signed_in(sub="subject-ada", email="ada@example.org", preferred_username="ada")  # owner bind ended the session
         capabilities = self.me(self.ada)["capabilities"]
         self.assertTrue(capabilities["decompose"]["allowed"] and capabilities["publish"]["allowed"])
         self.assertEqual(self.decompose(self.ada)[0].status_code, 200)

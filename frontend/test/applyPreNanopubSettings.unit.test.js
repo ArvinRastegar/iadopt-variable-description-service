@@ -234,7 +234,7 @@ ex:Temperature rdfs:seeAlso ex:Temperature .
     assert.isNotNull( match, 'identifier should be a resolvable <.../variable/<datetime>-NN> IRI' );
   } );
 
-  test( 'a new version keeps its published IRI; anyone else’s published IRI gets a draft IRI (D-059)', async () => {
+  test( 'a new version keeps its published IRI; anyone else’s published IRI gets a draft IRI', async () => {
     const published = 'https://w3id.org/iadopt/variable/RA2_rVPGgTGzlTikdhtRbmQRvppCvXUY5PTNAtJGuVx68';
     const turtle = NORMAL_TURTLE.replaceAll( '<http://example.org/Salinity>', `<${published}>` );
 

@@ -1,9 +1,9 @@
-"""The model calls of one decomposition run, one by one (D-037, stage 2).
+"""The model calls of one decomposition run, one by one.
 
 A run asks models several things: the decomposition itself (streamed, with retries and a
 non-streamed fallback), on the measured path the examples' embedding, the matrix finder and three
 fill answers of which the most typical is kept (the lab's best pipeline), a label and comment, and
-one linking question per distinct label (D-038). Each request sent to a model is one :class:`ModelCall`: what it
+one linking question per distinct label. Each request sent to a model is one :class:`ModelCall`: what it
 was for, which try it was, the provider and model, when it started and how long it took,
 the tokens sent and received when the provider reports them, and whether its answer was used.
 

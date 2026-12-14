@@ -1,4 +1,4 @@
-"""The release quality gate's own logic (D-043), without the lab and without a model.
+"""The release quality gate's own logic, without the lab and without a model.
 
 The lab's scorer and corpus, and the backend container, are replaced by fakes: these tests
 check how the gate counts answers, decides, reports and talks to the container. The real

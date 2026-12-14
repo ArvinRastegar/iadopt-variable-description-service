@@ -34,7 +34,7 @@ import httpx
 import openai
 import requests
 from fastapi.testclient import TestClient
-from increment1_support import TempDatabaseTestCase
+from database_support import TempDatabaseTestCase
 
 from app import main, pipeline
 from app.clients import openai_client, psnc_client

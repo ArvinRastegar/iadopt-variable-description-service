@@ -8,7 +8,7 @@ exactly as before.
 
 No normalizing validators are attached to the original requests. The audit log no
 longer echoes every request value: whole Turtle, definitions and results are left
-out, because the decomposition record keeps them (D-024, D-036). The record requests
+out, because the decomposition record keeps them. The record requests
 check that their fields fit the step type, and browser-reported device and screen
 data that does not fit its bounds is dropped instead of failing the request.
 """
@@ -131,7 +131,7 @@ class DecomposeRequest(BaseModel):
             provider default.
         model_provider: Model provider to use; defaults to the configured default.
         disable_thinking: When true, request the model without reasoning effort.
-        client: Device and screen for the decomposition record (D-036), if the browser sends them.
+        client: Device and screen for the decomposition record, if the browser sends them.
     """
 
     definition: str = Field(..., min_length=1, description="Variable definition in plain text")
@@ -161,7 +161,7 @@ class PublishNanopubRequest(BaseModel):
         creator_orcid_id: The publishing person's ORCID (required; no server default).
         record_id: The decomposition record the TTL is a version of. Publishing needs it,
             and the TTL must be the version most recently marked as best, plus at most
-            nanopublication metadata (D-036).
+            nanopublication metadata.
         client: Device and screen of the browser, kept with the publication in its record.
     """
 
@@ -179,7 +179,7 @@ class PublishNanopubRequest(BaseModel):
         max_length=200,
         description=(
             "For a new version of a published variable: the nanopublication the person opened. Publishing is "
-            "refused when the network holds another one as current (D-059)."
+            "refused when the network holds another one as current."
         ),
     )
     client: LenientClientInfo = Field(
@@ -244,7 +244,7 @@ class LoginRequest(BaseModel):
 
 
 class OwnerLoginRequest(BaseModel):
-    """Credentials for ``POST /api/auth/owner-login`` (owner-sign-in, section 3).
+    """Credentials for ``POST /api/auth/owner-login``.
 
     Bounded, so that the work of a refusal and the username its audit row keeps stay small.
     """
@@ -254,7 +254,7 @@ class OwnerLoginRequest(BaseModel):
 
 
 class ChangePasswordRequest(BaseModel):
-    """Input for ``POST /api/auth/me/password`` (password-change, section 3).
+    """Input for ``POST /api/auth/me/password``.
 
     Both are taken as sent. The new password has the length ``owner password`` asks for.
     """

@@ -1,4 +1,4 @@
-"""What an account is in the database (accounts-roles, section 3).
+"""What an account is in the database.
 
 The leaf below the auth store, which signs accounts in, and the account store, which changes them:
 how a role is derived, what an account's dict holds, and how its history is written.
@@ -75,7 +75,7 @@ def account_from_row(row: sqlite3.Row) -> Dict[str, Any]:
 
 
 def is_legacy(account: Mapping[str, Any]) -> bool:
-    """Return whether an account is a legacy local one: a usable password and no identity (accounts-roles, section 3).
+    """Return whether an account is a legacy local one: a usable password and no identity.
 
     Args:
         account: The account's dict.

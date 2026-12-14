@@ -1,6 +1,6 @@
 """The OpenRouter fallback: a run of the best pipeline on PSNC that ends without a result goes on there (``pipeline``).
 
-The owner chose it while PSNC could not be reached from the cluster: the same model on OpenRouter
+It was added while PSNC could not be reached from the cluster: the same model on OpenRouter
 (``FALLBACK_MODEL_NAME``), with the same pipeline but for the examples, which PSNC's embedding chooses. The result,
 the record and the admin page name the model that answered.
 
@@ -176,7 +176,7 @@ def stream(model_provider: Optional[str] = "psnc") -> Tuple[List[Dict[str, Any]]
 
 @pytest.fixture
 def fallback_on(monkeypatch: pytest.MonkeyPatch, measured: None) -> None:  # noqa: F811
-    """The measured path on PSNC as prod runs it, with the fallback on as the owner chose it."""
+    """The measured path on PSNC as prod runs it, with the fallback on."""
     for name, value in FALLBACK_SETTINGS.items():
         monkeypatch.setattr(settings, name, value)
 
@@ -264,7 +264,7 @@ def test_a_run_while_psnc_is_paused_goes_to_openrouter_at_once(network):
 
 
 def test_a_run_while_gatus_check_of_psnc_fails_goes_to_openrouter_without_trying_psnc(network):
-    """The owner, 2026-12-12: while Gatus's own check of PSNC fails, runs go to the fallback at once."""
+    """While Gatus's own check of PSNC fails, runs go to the fallback at once."""
     fake = network(None, openrouter_answers())
     provider_health.PSNC.monitored("Gatus's check of PSNC failed.", valid_s=65)
     result, _ = run(model_provider=None)

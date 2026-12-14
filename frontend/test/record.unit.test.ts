@@ -9,7 +9,7 @@ import { Entity, Variable } from '../src/model/models.js';
 import type { RecordChange } from '../src/shared/api';
 
 /*
- * The decomposition record's view of an applied change (D-037): each change is named with the
+ * The decomposition record's view of an applied change: each change is named with the
  * record's vocabulary and kept within the backend's bounds, and the browser reports its device
  * and screen only within the bounds the backend keeps.
  */

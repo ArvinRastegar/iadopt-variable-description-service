@@ -460,8 +460,8 @@ function buildIdentifierSuffix( createdTimestamp, randomSuffix ) {
  * else (example.org, urn:, blank-derived, etc.) is replaced with a freshly minted resolvable URI.
  *
  * A published variable's own IRI, made from its first nanopublication's artifact code
- * (`https://w3id.org/iadopt/variable/RA…`, D-057), counts too when it is `keepUri`: the IRI of
- * the variable a new version is being made of (D-059). Anyone else's published IRI is replaced,
+ * (`https://w3id.org/iadopt/variable/RA…`), counts too when it is `keepUri`: the IRI of
+ * the variable a new version is being made of. Anyone else's published IRI is replaced,
  * so a copy never claims another variable's identity.
  *
  * @param   {string}  uri
@@ -576,7 +576,7 @@ function rewriteTermOccurrences( text, prefixes, fromUri, replacementText ) {
  * Pass `requireCreator: false` to check everything except the creator (the publish flow adds the
  * creator afterwards).
  *
- * `keepVariableUri` is the IRI of the published variable a new version is made of (D-059); it
+ * `keepVariableUri` is the IRI of the published variable a new version is made of; it
  * counts as resolvable.
  *
  * @param   {string} inputTurtle
@@ -858,7 +858,7 @@ function applySystemLabels( turtle, prefixes, rdfsAlias ) {
  * timestamp, no re-minted URI, no system labels.
  *
  * @param   {string} inputTurtle
- * `keepVariableUri` is the IRI of the published variable a new version is made of (D-059): it is
+ * `keepVariableUri` is the IRI of the published variable a new version is made of: it is
  * kept, where any other published IRI would get a fresh draft IRI.
  *
  * @param   {{creatorOrcid?:string, creatorOnly?:boolean, conformsToUri:string, createdWithLabel:string, createdAt?:Date, randomSuffix?:number, keepVariableUri?:?string}} options

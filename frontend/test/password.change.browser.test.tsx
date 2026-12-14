@@ -3,9 +3,9 @@ import { page, userEvent } from 'vitest/browser';
 import { toast } from 'sonner';
 
 /*
- * password-change (components/password-change.md, D-065), section 6, on the main page: where the account menu
- * shows "Change password", what its dialog sends, and what it shows after a refusal and after a success. The
- * admin page's history label is in admin.accounts.browser.test.tsx. No request reaches a real API.
+ * An account's own password change on the main page: where the account menu shows "Change password", what
+ * its dialog sends, and what it shows after a refusal and after a success. The admin page's history label
+ * is in admin.accounts.browser.test.tsx. No request reaches a real API.
  */
 
 interface Call { method: string; path: string; body: string }
@@ -212,7 +212,7 @@ test.each(REFUSED)('after %s the dialog shows the message, empties the current p
 });
 
 test('after a 401 the page asks to sign in again, and the dialog does not come back by itself', async () => {
-  // A password sign-in in another browser ended this one's session (section 8).
+  // A password sign-in in another browser ended this one's session.
   stubApi({ change: () => json({ detail: 'Authentication required.' }, 401, { 'X-IADOPT-Sign-In': 'password' }) });
   await mountApp();
   await openDialog();
@@ -317,7 +317,7 @@ test('a dialog open when a background request finds the session ended stays clos
   await expect.poll(() => calls.some((call) => call.path === '/api/publications')).toBe(true);
   await openDialog();
 
-  // A password sign-in in another browser ended this one's session (section 8).
+  // A password sign-in in another browser ended this one's session.
   answerList(STALE());
   await expect.element(dialog()).not.toBeInTheDocument();
   await signInAgain(CURRENT);

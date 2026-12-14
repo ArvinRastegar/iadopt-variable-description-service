@@ -1,11 +1,9 @@
 """The application's one SQLite database: connections, transactions, migrations, backups, space.
 
-Contract: ``components/app-storage.md`` in the private workflow repository, approved under gate
-G-017. The modules follow its sections: ``connections`` (section 3), ``migrations`` with their text
-in ``schema`` (section 4), ``backups`` (section 5), ``space`` and ``report`` (section 6) and
-``errors`` (section 9).
+The modules: ``connections``, ``migrations`` with their text in ``schema``, ``backups``,
+``space`` and ``report``, and ``errors``.
 
-Seams agreed at the tests gate (beyond the contract's names):
+Seams for the tests:
 
 * Every function takes ``path``; ``None`` means the path ``Settings.auth_db_path`` resolves.
 * ``transaction`` and ``connect`` take ``busy_timeout`` in seconds (30 unless a caller passes

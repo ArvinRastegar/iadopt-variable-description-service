@@ -1,8 +1,8 @@
-"""An account's own password change, and what a password sign-in ends (D-065), through the routes.
+"""An account's own password change, and what a password sign-in ends, through the routes.
 
-Behavioural tests of ``components/password-change.md``. The pages are tested in
-``frontend/test/password.change.browser.test.tsx``. Every test runs on a temporary database with the fake provider of
-increment 2, so nothing reaches a real provider.
+The pages are tested in
+``frontend/test/password.change.browser.test.tsx``. Every test runs on a temporary database with the fake identity
+provider, so nothing reaches a real provider.
 
 Seams the implementation keeps: the password checks are observed as calls of ``hashlib.pbkdf2_hmac``, which the auth
 store makes; the new hash is made by the auth store's ``hash_password`` after the current password was checked and
@@ -20,8 +20,8 @@ from typing import Any, Callable, Dict, List
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from increment1_support import run_cli
-from increment2_support import PASSWORD_COOKIE, ROHUB_COOKIE, OidcTestCase
+from database_support import run_cli
+from oidc_support import PASSWORD_COOKIE, ROHUB_COOKIE, OidcTestCase
 
 from app.storage import StorageBusy
 
@@ -75,7 +75,7 @@ class PasswordChangeTestCase(OidcTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 3: the route
+# The route
 # ------------------------------------------------------------------------------------------------
 
 
@@ -99,7 +99,7 @@ class ChangeTests(PasswordChangeTestCase):
         browser = self.password_browser("bob", OLD)
         rohub, another = self.signed_in(), self.signed_in()  # the same account through ROHub, in two more browsers
         self.assertEqual(self.me(rohub)["user"]["id"], self.bob["id"])
-        # A password session from before a sign-in ended the others (section 8).
+        # A password session from before a sign-in ended the others.
         self.execute(
             "INSERT INTO sessions (token_hash, user_id, created_at, expires_at, ip_address, user_agent) "
             "SELECT 'an-earlier-session', user_id, created_at, expires_at, ip_address, user_agent FROM sessions WHERE user_id = ?",
@@ -262,7 +262,7 @@ class RaceTests(PasswordChangeTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 3: where no password signs in, and accounts without one
+# Where no password signs in, and accounts without one
 # ------------------------------------------------------------------------------------------------
 
 
@@ -308,7 +308,7 @@ class ModeTests(PasswordChangeTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 4: the limit
+# The limit
 # ------------------------------------------------------------------------------------------------
 
 
@@ -337,7 +337,7 @@ class LimitTests(PasswordChangeTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 5: audit and logs
+# Audit and logs
 # ------------------------------------------------------------------------------------------------
 
 
@@ -370,7 +370,7 @@ class AuditTests(PasswordChangeTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 8: a sign-in ends the account's other sessions
+# A sign-in ends the account's other sessions
 # ------------------------------------------------------------------------------------------------
 
 

@@ -12,7 +12,7 @@ import { componentName, recordRole, snapshotComponents, type ComponentState } fr
 import { DEFAULT_ORDER, layoutVariable, type Layout } from '@/lib/iadopt/layout';
 import { labelOf, listComponents, stableKey, type ComponentInfo } from '@/lib/iadopt/model';
 import { dropTabCopy, readTabCopy, registerWork, saveTabCopy } from '@/lib/leaving';
-import { readJson, WORKSPACE_DRAFT_KEY, writeJson, writeString } from '@/lib/storage';
+import { readJson, WORKSPACE_DRAFT_KEY, WORKSPACE_KEPT_DRAFTS_KEY, writeJson, writeString } from '@/lib/storage';
 import {
   AuthRequiredError,
   fetchModelOptions,
@@ -31,7 +31,7 @@ import { markStatusOf, restoredRecord, sameTurtle, useRecorder, type MarkResult,
 /*
  * Everything the workspace shows and edits. The visible Turtle is the source of truth for export
  * and publishing, as before; the diagram model is rebuilt from it whenever the user applies it.
- * For a signed-in account, the work is also recorded step by step (D-037, see ./recording).
+ * For a signed-in account, the work is also recorded step by step (see ./recording).
  */
 
 export interface RunSettings {
@@ -51,7 +51,7 @@ export interface RenderError {
 }
 
 /**
- * The published variable the workspace makes a new version of (D-059): publishing replaces `head`, the version the
+ * The published variable the workspace makes a new version of: publishing replaces `head`, the version the
  * person opened, and keeps the variable's IRI.
  */
 export interface UpdateTarget {
@@ -92,10 +92,37 @@ interface Draft {
   checks: Record<string, true>;
   run: RunInfo | null;
   savedAt: string;
-  /** The record of this work, for the account it belongs to (D-037). */
+  /** The record of this work, for the account it belongs to. */
   record?: RecordState | null;
-  /** The published variable this work is a new version of (D-059). */
+  /** The published variable this work is a new version of. */
   update?: UpdateTarget | null;
+}
+
+/** A draft kept on this device while variables opened from Similar variables are worked on. */
+interface KeptDraft {
+  id: string;
+  /** Its definition, else its variable's label. */
+  name: string;
+  draft: Draft;
+}
+
+function readKeptDrafts(): KeptDraft[] {
+  const stored = readJson<unknown>(WORKSPACE_KEPT_DRAFTS_KEY, []);
+  if (!Array.isArray(stored)) return [];
+  // Anything else under the key, such as an entry edited by hand, is left out rather than breaking the page.
+  return stored.filter((kept): kept is KeptDraft => (
+    typeof kept?.id === 'string' && typeof kept.name === 'string' && typeof kept.draft === 'object' && kept.draft !== null
+  ));
+}
+
+/** How an opening treats the work it replaces: one from Similar variables keeps the person's. */
+export interface OpenOptions {
+  keep?: boolean;
+}
+
+/** A mark of the work shown, for telling whether it changed (see `contentMark`). */
+function markOf(generation: number, decompositions: number, definition: string, turtle: string): string {
+  return `${generation}\u0000${decompositions}\u0000${definition}\u0000${turtle}`;
 }
 
 interface WorkspaceValue {
@@ -106,6 +133,8 @@ interface WorkspaceValue {
   schemaValid: boolean | null;
   decomposeError: string | null;
   decomposing: boolean;
+  /** A decomposition runs whose result hasn't come yet: until it comes, Stop can end the run. */
+  stoppable: boolean;
   decomposeStartedAt: number | null;
   run: RunInfo | null;
   runSettings: RunSettings;
@@ -141,6 +170,8 @@ interface WorkspaceValue {
   /** The page was opened with a shared ?ttl= link. */
   openedFromUrl: boolean;
   decompose: () => Promise<void>;
+  /** Stop the running decomposition: its result never comes, and the previous one is shown again. */
+  stopDecomposition: () => void;
   /** The latest catalogue check of the definition. */
   catalogue: CatalogueCheck;
   /** Check the definition as it is now against the I-ADOPT catalogue. */
@@ -148,13 +179,17 @@ interface WorkspaceValue {
   visualize: (turtle: string, options?: { log?: boolean }) => Promise<boolean>;
   /** "Update diagram": draw the visible Turtle and record it as an applied change. */
   applyTurtle: () => Promise<boolean>;
-  openTurtle: (turtle: string) => Promise<boolean>;
+  /**
+   * Open Turtle in place of the work; with `keep`, from Similar variables, the person's work it replaces is kept.
+   * Whether it was drawn; null when other work took the workspace before it was.
+   */
+  openTurtle: (turtle: string, options?: OpenOptions) => Promise<boolean | null>;
   /** Apply an edit to the model; true when it was saved into the Turtle. */
   mutate: (change: () => { syncVariableLabels?: boolean } | void) => Promise<boolean>;
   applyNanopubMetadata: () => Promise<boolean>;
   reset: () => void;
 
-  /** The record of this work, when the signed-in account is recorded (D-037). */
+  /** The record of this work, when the signed-in account is recorded. */
   record: RecordState | null;
   /** Whether the version the person sees is the one marked as best. */
   markStatus: MarkStatus;
@@ -168,17 +203,31 @@ interface WorkspaceValue {
   /** The backend refused a publication: the best mark does not hold, or the record is gone. */
   publicationRefused: (reason: 'outdated' | 'gone') => void;
 
-  /** The published variable this work is a new version of, when it is one (D-059). */
+  /** The published variable this work is a new version of, when it is one. */
   update: UpdateTarget | null;
   /**
    * Carry on with one of the account's published variables: draw the version the network holds and continue its
-   * record, so publishing makes a new version that keeps the IRI and replaces the version opened.
+   * record, so publishing makes a new version that keeps the IRI and replaces the version opened. With `keep`, from
+   * Similar variables, the person's work it replaces is kept. Whether it was drawn; null when other work took the
+   * workspace before it was.
    */
-  continuePublished: (latest: LatestPublication) => Promise<boolean>;
+  continuePublished: (latest: LatestPublication, options?: OpenOptions) => Promise<boolean | null>;
   /** A publication went out: further publications from this work are new versions of it. */
   publicationDone: (result: PublishResult, recordId: string) => void;
-  /** A mark of the work shown now: it changes when other work is opened or the definition or Turtle is edited. */
+  /**
+   * A mark of the work shown now: it changes when other work is opened, a decomposition begins, or the definition or
+   * Turtle is edited.
+   */
   contentMark: () => string;
+
+  /** The drafts kept on this device while variables opened from Similar variables are worked on, newest first. */
+  keptDrafts: { id: string; name: string; savedAt?: string }[];
+  /** Whether the work shown now is the person's, which an opening from Similar variables keeps. */
+  showsOwnWork: boolean;
+  /** Carry on with a kept draft; the work shown now, when it is the person's, is kept in its place. */
+  restoreKept: (id: string) => void;
+  /** Let a kept draft go; its notice takes it back until the notice is closed. */
+  discardKept: (id: string) => void;
 }
 
 const WorkspaceContext = React.createContext<WorkspaceValue | null>(null);
@@ -242,6 +291,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [schemaValid, setSchemaValid] = React.useState<boolean | null>(draft?.schemaValid ?? null);
   const [decomposeError, setDecomposeError] = React.useState<string | null>(null);
   const [decomposing, setDecomposing] = React.useState(false);
+  const [stoppable, setStoppable] = React.useState(false);
   const [decomposeStartedAt, setDecomposeStartedAt] = React.useState<number | null>(null);
   const [run, setRun] = React.useState<RunInfo | null>(draft?.run ?? null);
   const [modelOptions, setModelOptions] = React.useState<ModelOptions | null>(null);
@@ -267,6 +317,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const activeUpdate = update && ownRecord && ownRecord.id === update.recordId ? update : null;
   // Counts what replaced the workspace's work, so a slow lookup can tell that something else was opened meanwhile.
   const generationRef = React.useRef(0);
+  // What a variable opened from Similar variables showed, as long as the person has not changed it.
+  const openedMark = React.useRef<string | null>(null);
   // The recorder's functions never change, so callbacks can depend on them.
   const {
     opened: recordOpened,
@@ -298,12 +350,22 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const variableRef = React.useRef<Variable | null>(null);
   const orderRef = React.useRef(order);
   const decomposingRef = React.useRef(false);
+  // Stops the running decomposition, if one runs.
+  const stopRef = React.useRef<AbortController | null>(null);
+  // Counts decompositions begun: one begun while a published variable is read changes the work it would replace.
+  const decompositionsRef = React.useRef(0);
   const turtleRef = React.useRef(turtle);
   turtleRef.current = turtle;
   const definitionRef = React.useRef(definition);
   definitionRef.current = definition;
   const checksRef = React.useRef(checks);
   checksRef.current = checks;
+  // A drawn diagram counts too: clearing the editor to paste new text keeps the workspace open.
+  const hasContent = Boolean(definition.trim() || turtle.trim() || rawOutput.trim() || layout);
+  // The work shown now, as last rendered, for the openings and the kept drafts, which run outside rendering.
+  const shown = { draft: { definition, rawOutput, validationErrors, schemaValid, turtle, checks, run, record, update }, hasContent };
+  const shownRef = React.useRef(shown);
+  shownRef.current = shown;
   /** The components of the drawn variable now, for the record. */
   const currentStates = React.useCallback((): ComponentState[] | null => (variableRef.current ? snapshotComponents(variableRef.current) : null), []);
   // Whether a shared ?ttl= link's record was started or is no longer due (see below).
@@ -435,7 +497,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       duration: Infinity,
       action: {
         label: 'Restore draft',
-        onClick: () => {
+        onClick: (event) => {
+          // A running decomposition's result would take the draft's place; the notice stays for later.
+          if (decomposingRef.current) {
+            event.preventDefault();
+            toast('Restoring waits until the decomposition ends', { description: 'Its result would take the draft’s place. Restore the draft once it has ended.' });
+            return;
+          }
           if (seen === clearings.current) restoreDraft(earlier);
         },
       },
@@ -496,12 +564,100 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     }
   }, [logEvent, relayout]);
 
+  /* ------------------------------ the kept drafts ----------------------------- */
+
+  // One list per browser: every tab shows the stored list and follows what other tabs change in it.
+  const [keptDrafts, setKeptDrafts] = React.useState<KeptDraft[]>(readKeptDrafts);
+  // The list as this tab holds it, also when the browser refuses to store it.
+  const keptRef = React.useRef(keptDrafts);
+  const changeKept = React.useCallback((change: (drafts: KeptDraft[]) => KeptDraft[]) => {
+    const next = change(keptRef.current);
+    keptRef.current = next;
+    // Stored also when empty: only a clear removes the list, which tells the other tabs that the browser was cleared.
+    writeJson(WORKSPACE_KEPT_DRAFTS_KEY, next);
+    setKeptDrafts(next);
+  }, []);
+  // The clears of this browser that other tabs made.
+  const clearedElsewhere = React.useRef(0);
+  React.useEffect(() => {
+    const follow = (event: StorageEvent) => {
+      // No key: the whole storage was emptied.
+      if (event.key !== null && event.key !== WORKSPACE_KEPT_DRAFTS_KEY) return;
+      if (event.newValue === null) clearedElsewhere.current += 1;
+      const next = readKeptDrafts();
+      keptRef.current = next;
+      setKeptDrafts(next);
+    };
+    window.addEventListener('storage', follow);
+    return () => window.removeEventListener('storage', follow);
+  }, []);
+
+  const contentMark = React.useCallback(
+    () => markOf(generationRef.current, decompositionsRef.current, definitionRef.current, turtleRef.current),
+    [],
+  );
+  // The person's own work: anything but a variable opened from Similar variables and left as it opened, without a
+  // "Looks right" or a best mark either.
+  const ownWorkShown = React.useCallback(() => {
+    const { draft, hasContent: holdsWork } = shownRef.current;
+    return holdsWork && (contentMark() !== openedMark.current || Object.keys(draft.checks).length > 0);
+  }, [contentMark]);
+  const shownWork = React.useCallback((): KeptDraft | null => {
+    if (!ownWorkShown()) return null;
+    const { draft } = shownRef.current;
+    const savedAt = new Date().toISOString();
+    return {
+      id: `${savedAt}-${Math.random().toString(36).slice(2, 8)}`,
+      name: draft.definition.trim() || variableTitle(variableRef.current),
+      draft: { ...draft, savedAt },
+    };
+  }, [ownWorkShown]);
+  // Kept in the step that replaces it, so that no reload, clear or other opening comes in between.
+  const keepShownWork = React.useCallback(() => {
+    const work = shownWork();
+    if (work) changeKept((drafts) => [work, ...drafts]);
+  }, [changeKept, shownWork]);
+  const restoreKept = (id: string) => {
+    const target = keptRef.current.find((kept) => kept.id === id);
+    if (!target) return;
+    // The work shown takes its place when it is the person's.
+    const current = shownWork();
+    restoreDraft(target.draft);
+    openedMark.current = null;
+    changeKept((drafts) => [...(current ? [current] : []), ...drafts.filter((kept) => kept.id !== id)]);
+    if (current) toast(`Opened “${target.name}”`, { description: 'The work it replaced is kept under Publications.' });
+  };
+  const discardKept = (id: string) => {
+    const target = keptRef.current.find((kept) => kept.id === id);
+    if (!target) return;
+    changeKept((drafts) => drafts.filter((kept) => kept.id !== id));
+    const seen = clearings.current;
+    const seenElsewhere = clearedElsewhere.current;
+    toast('Kept draft discarded', {
+      description: target.name,
+      // A toast with an action stays until it is closed.
+      duration: Infinity,
+      action: {
+        label: 'Undo',
+        onClick: () => {
+          // Not once the browser was cleared, in this tab or another.
+          if (seen === clearings.current && seenElsewhere === clearedElsewhere.current) {
+            changeKept((drafts) => [target, ...drafts.filter((kept) => kept.id !== id)]);
+          }
+        },
+      },
+    });
+  };
+
   /**
    * Open a file, pasted Turtle or the example: like a new document, it replaces the workspace.
    * For a signed-in account it starts a record, with the opened Turtle as version 0.
    */
-  const openTurtle = React.useCallback(async (text: string) => {
+  const openTurtle = React.useCallback(async (text: string, { keep = false }: OpenOptions = {}) => {
+    if (keep) keepShownWork();
     generationRef.current += 1;
+    const generation = generationRef.current;
+    openedMark.current = keep ? markOf(generation, decompositionsRef.current, '', text) : null;
     setDefinition('');
     setRawOutput('');
     setValidationErrors(null);
@@ -513,15 +669,20 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     setUpdate(null);
     clearDiagram();
     const drawn = await visualize(text);
+    // Other work took the workspace meanwhile: what this opening would record or say no longer applies.
+    if (generation !== generationRef.current) return null;
     // Turtle that cannot be drawn is no variable description yet; its record starts once it is.
     recordOpened(drawn ? text : null, drawn ? currentStates() : null);
     return drawn;
-  }, [clearDiagram, currentStates, recordOpened, visualize]);
+  }, [clearDiagram, currentStates, keepShownWork, recordOpened, visualize]);
 
-  const continuePublished = React.useCallback(async (latest: LatestPublication) => {
+  const continuePublished = React.useCallback(async (latest: LatestPublication, { keep = false }: OpenOptions = {}) => {
     const accountId = auth.user?.id;
     if (typeof accountId !== 'number') return false;
+    if (keep) keepShownWork();
     generationRef.current += 1;
+    const generation = generationRef.current;
+    openedMark.current = keep ? markOf(generation, decompositionsRef.current, '', latest.turtle) : null;
     setDefinition('');
     setRawOutput('');
     setValidationErrors(null);
@@ -542,13 +703,15 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     });
     setUpdate({ recordId: latest.record_id, head: latest.head, variableUri: latest.variable_uri, label: latest.label });
     const drawn = await visualize(latest.turtle);
+    // Other work took the workspace meanwhile: what this opening would record or say no longer applies.
+    if (generation !== generationRef.current) return null;
     // What is drawn becomes the record's next version: the network's version, which differs from the stored one in
     // its IRI at most, or Turtle the person opened, which the recorder sends as an edit when it changes more.
     if (drawn && !sameTurtle(latest.stored_turtle, latest.turtle)) {
       void recordApplied({ type: 'metadata', beforeTurtle: latest.stored_turtle, before: null, afterTurtle: latest.turtle, after: currentStates() });
     }
     return drawn;
-  }, [auth.user?.id, clearDiagram, currentStates, recordApplied, recordRestored, visualize]);
+  }, [auth.user?.id, clearDiagram, currentStates, keepShownWork, recordApplied, recordRestored, visualize]);
 
   const publicationDone = React.useCallback((result: PublishResult, recordId: string) => {
     setUpdate((current) => ({
@@ -622,7 +785,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     const settings = {
       conformsToUri: preparationOptions.conforms_to_uri,
       createdWithLabel: preparationOptions.created_with_label,
-      // A new version keeps its variable's IRI (D-059).
+      // A new version keeps its variable's IRI.
       keepVariableUri: activeUpdate?.variableUri ?? null,
     };
     const seen = clearings.current;
@@ -711,7 +874,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     const settings: RunSettings = { provider, model };
 
     decomposingRef.current = true;
+    decompositionsRef.current += 1;
     setDecomposing(true);
+    setStoppable(true);
     setDecomposeError(null);
     setDecomposeStartedAt(Date.now());
     // Side by side with the decomposition, which never waits for it.
@@ -719,10 +884,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     // Clearing the browser ends what this run may still show.
     const started = clearings.current;
     const cleared = () => started !== clearings.current;
+    const stop = new AbortController();
+    stopRef.current = stop;
     try {
       const result = await runProtected(() => streamDecomposition(
         // Always without reasoning, the default setup; the page offers no switch for it. The
-        // device and screen go with the run's record (D-037).
+        // device and screen go with the run's record.
         { definition: text, model_provider: provider, model_name: model, disable_thinking: true, client: clientInfo() },
         {
           onStart: () => {
@@ -735,7 +902,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             if (delta && !cleared()) setRawOutput((current) => current + delta);
           },
         },
+        stop.signal,
       ), 'decompose a variable');
+      // The result has come: from here on Stop could not keep it out of the page, so it goes.
+      stopRef.current = null;
+      setStoppable(false);
       if (cleared()) return;
 
       setRawOutput((current) => result.raw_llm_output || current);
@@ -759,17 +930,26 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       clearDiagram();
       if (ttl.trim()) await visualize(ttl);
     } catch (error) {
+      // Stopped: nothing failed, and the previous result is shown again, as after a failure.
+      if (stop.signal.aborted) {
+        if (!cleared()) toast('Decomposition stopped', { description: 'Your definition stays. Decompose it again when you’re ready.' });
+        return;
+      }
       console.error(error);
       if (!(error instanceof AuthRequiredError) && !cleared()) {
         const message = error instanceof Error ? error.message : 'Unknown backend error.';
         setDecomposeError(message || 'Unknown backend error.');
       }
     } finally {
+      stopRef.current = null;
       decomposingRef.current = false;
       setDecomposing(false);
+      setStoppable(false);
       setDecomposeStartedAt(null);
     }
   }, [clearDiagram, definition, lookUp, modelOptions, recordAdopted, requireUser, runProtected, runSettings, visualize]);
+
+  const stopDecomposition = React.useCallback(() => stopRef.current?.abort(), []);
 
   /* --------------------------------- review -------------------------------- */
 
@@ -807,19 +987,22 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, [components, currentStates, keyOf, recordChecked]);
   const checkedCount = components.filter((item) => checks[item.key]).length;
 
-  const markBest = React.useCallback((note: string) => recordBest({
-    note,
-    unchecked: components.length - components.filter((item) => checksRef.current[item.key]).length,
-    turtle: renderedRef.current,
-    states: currentStates(),
-  }), [components, currentStates, recordBest]);
+  const markBest = React.useCallback(async (note: string) => {
+    const generation = generationRef.current;
+    const result = await recordBest({
+      note,
+      unchecked: components.length - components.filter((item) => checksRef.current[item.key]).length,
+      turtle: renderedRef.current,
+      states: currentStates(),
+    });
+    // Marked as best, a variable opened from Similar variables is the person's work, which the next opening keeps.
+    if (result.ok && generation === generationRef.current) openedMark.current = null;
+    return result;
+  }, [components, currentStates, recordBest]);
 
   const publicationRefused = React.useCallback((reason: 'outdated' | 'gone') => recordRefused(reason), [recordRefused]);
 
   /* --------------------------------- drafts -------------------------------- */
-
-  // A drawn diagram counts too: clearing the editor to paste new text keeps the workspace open.
-  const hasContent = Boolean(definition.trim() || turtle.trim() || rawOutput.trim() || layout);
 
   const clearRef = React.useRef(() => {});
   React.useEffect(() => {
@@ -877,6 +1060,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   clearRef.current = () => {
     clearings.current += 1;
     reset();
+    changeKept(() => []);
+    // Removed, not emptied: the other tabs take that for a clear.
+    writeString(WORKSPACE_KEPT_DRAFTS_KEY, null);
   };
 
   const value: WorkspaceValue = {
@@ -887,6 +1073,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     schemaValid,
     decomposeError,
     decomposing,
+    stoppable,
     decomposeStartedAt,
     run,
     runSettings,
@@ -915,6 +1102,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     hasContent,
     openedFromUrl: urlTurtle !== null,
     decompose,
+    stopDecomposition,
     catalogue,
     checkCatalogue,
     visualize,
@@ -930,9 +1118,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     preparePublication,
     publicationRefused,
     update: activeUpdate,
-    contentMark: () => `${generationRef.current}\u0000${definitionRef.current}\u0000${turtleRef.current}`,
+    contentMark,
     continuePublished,
     publicationDone,
+    keptDrafts: keptDrafts.map(({ id, name, draft }) => ({ id, name, savedAt: draft.savedAt })),
+    showsOwnWork: ownWorkShown(),
+    restoreKept,
+    discardKept,
   };
 
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;

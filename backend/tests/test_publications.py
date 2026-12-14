@@ -1,4 +1,4 @@
-"""An account's published variables, new versions from any machine, and retraction by the owner (D-059).
+"""An account's published variables, new versions from any machine, and retraction by the owner.
 
 The nanopub network has the final say on what is current or retracted; this service keeps who owns a variable. The
 network is the fake of ``network_support``; signing runs with the real library and keys made in memory. Nothing is
@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 import network_support
 import requests
-from increment1_support import run_cli
+from database_support import run_cli
 from nanopub import Nanopub, Profile
 from nanopub.namespaces import NPX
 from fastapi.testclient import TestClient

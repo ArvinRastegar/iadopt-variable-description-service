@@ -1,8 +1,8 @@
-"""One capability per route: the FastAPI dependency and the route table (access-policy, section 5).
+"""One capability per route: the FastAPI dependency and the route table.
 
 :func:`require` returns a dependency that carries the capability it checks as ``.capability`` and
-depends on :func:`app.access.state.access_state`; a refusal becomes the status and body of section
-6. :data:`ROUTE_CAPABILITIES` maps every ``(method, path)`` of the application to its capability, or
+depends on :func:`app.access.state.access_state`; a refusal becomes the answer :func:`refusal_of`
+builds. :data:`ROUTE_CAPABILITIES` maps every ``(method, path)`` of the application to its capability, or
 to ``None`` for a public route.
 """
 
@@ -24,7 +24,7 @@ ROUTE_CAPABILITIES: Dict[Tuple[str, str], Optional[Capability]] = {
     ("GET", f"{API_PREFIX}/readyz"): None,
     ("GET", f"{API_PREFIX}/health"): None,
     ("POST", f"{API_PREFIX}/auth/login"): None,
-    # owner-sign-in, section 3: the owner's own password route, public like the password route.
+    # The owner's own password route, public like the password route.
     ("POST", f"{API_PREFIX}/auth/owner-login"): None,
     ("GET", f"{API_PREFIX}/auth/login"): None,
     ("GET", f"{API_PREFIX}/auth/callback"): None,
@@ -35,7 +35,7 @@ ROUTE_CAPABILITIES: Dict[Tuple[str, str], Optional[Capability]] = {
     ("GET", f"{API_PREFIX}/auth/verify"): Capability.SESSION,
     ("GET", f"{API_PREFIX}/auth/me"): Capability.SESSION,
     ("POST", f"{API_PREFIX}/auth/logout"): Capability.SESSION,
-    # password-change, section 3: the account's own password, with its current one.
+    # The account's own password, changed with its current one.
     ("POST", f"{API_PREFIX}/auth/me/password"): Capability.SESSION,
     ("POST", f"{API_PREFIX}/events"): Capability.SESSION,
     ("GET", f"{API_PREFIX}/docs"): Capability.SESSION,
@@ -57,9 +57,9 @@ ROUTE_CAPABILITIES: Dict[Tuple[str, str], Optional[Capability]] = {
     ("GET", f"{API_PREFIX}/admin/monitoring"): Capability.VIEW_ACTIVITY,
     ("POST", f"{API_PREFIX}/admin/alerts/test"): Capability.MANAGE_ADMINS,
     ("POST", f"{API_PREFIX}/nanopub/publish"): Capability.PUBLISH,
-    # D-059: a pasted reference may name anyone's publication, so it is an admin's; owners retract their own below.
+    # A pasted reference may name anyone's publication, so it is an admin's; owners retract their own below.
     ("POST", f"{API_PREFIX}/nanopub/retract"): Capability.RETRACT_ANY,
-    # D-059: an account's published variables; the list and the links are records, the network gives each status.
+    # An account's published variables; the list and the links are records, the network gives each status.
     ("GET", f"{API_PREFIX}/publications"): Capability.SAVE_AND_REVIEW,
     ("POST", f"{API_PREFIX}/publications/resolve"): Capability.SAVE_AND_REVIEW,
     ("GET", f"{API_PREFIX}/publications/{{record_id}}/latest"): Capability.SAVE_AND_REVIEW,
@@ -78,10 +78,10 @@ ROUTE_CAPABILITIES: Dict[Tuple[str, str], Optional[Capability]] = {
     ("POST", f"{API_PREFIX}/admin/users/{{user_id}}/grant-admin"): Capability.MANAGE_ADMINS,
     ("POST", f"{API_PREFIX}/admin/users/{{user_id}}/revoke-admin"): Capability.MANAGE_ADMINS,
 }
-"""Section 5's table, keyed by ``(method, path)``."""
+"""The capability each route needs, keyed by ``(method, path)``; ``None`` marks a public route."""
 
 _STATUS = {"sign_in_required": 401, "daily_limit": 429, "accounts_disabled": 409}
-"""The status of each reason that is not a 403 (section 6)."""
+"""The status of each reason that is not a 403."""
 
 
 class AccessRefused(Exception):
@@ -113,7 +113,7 @@ def access_refused_response(_: Request, refusal: Exception) -> JSONResponse:
 
 
 def refusal_of(decision: Decision) -> AccessRefused:
-    """Return the HTTP refusal of a denied decision (section 6).
+    """Return the HTTP refusal of a denied decision.
 
     Args:
         decision: The denied decision.

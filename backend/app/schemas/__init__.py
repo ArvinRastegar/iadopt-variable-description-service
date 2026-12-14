@@ -6,7 +6,7 @@ pipeline *domain* objects (prediction / enriched prediction / constraints), and
 the decompose stream event protocol.
 
 Layering: ``schemas`` is a leaf — it depends only on ``app.core.config`` (also a
-leaf), never on routers/services. This keeps the Phase-2 dependency direction
+leaf), never on routers/services. This keeps the dependency direction
 (routers → services → clients → core/schemas) acyclic.
 """
 

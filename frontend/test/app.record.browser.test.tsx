@@ -5,7 +5,7 @@ import { Parser } from 'n3';
 import { toast } from 'sonner';
 
 /*
- * The decomposition record in the workspace (D-037), driven through the real interface against a
+ * The decomposition record in the workspace, driven through the real interface against a
  * fake backend. A signed-in account's work is recorded step by step: the decomposition's record is
  * kept, opened or pasted Turtle starts one, each applied change, check and uncheck is one step,
  * "Mark as best" marks the version shown, and publishing names the record and needs that mark.
@@ -210,7 +210,7 @@ function fakeBackend({ signedIn = true, user = { id: 7, username: 'reader', disp
       record.events.push('publish');
       return json({ nanopub_url: PUBLISHED, published_to: 'test', variable_identifier: 'variable', variable_uri: 'https://w3id.org/iadopt/variable/x' });
     }
-    // The account's list, which the publish dialog asks for again after publishing (D-059).
+    // The account's list, which the publish dialog asks for again after publishing.
     if (path === '/api/publications' && method === 'GET') return json({ publications: [], network_problem: null, checked_at: '2026-11-29T00:00:00Z' });
     throw new Error(`Unexpected API request: ${method} ${path}`);
   }));

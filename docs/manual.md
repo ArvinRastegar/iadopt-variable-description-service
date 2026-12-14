@@ -335,7 +335,7 @@ USE_MEASURED_CONFIGURATION=1
 ```
 
 `NANOPUB_QUERY_URL` is where the backend asks the nanopublication network which version of a
-published variable is current and whether it was retracted (D-059): the Knowledge Pixels query
+published variable is current and whether it was retracted: the Knowledge Pixels query
 service, whose router sends each request to an instance that is up. Nanopublications themselves are
 read from `NANOPUB_PUBLISH_SERVER`. The backend needs to reach both; when it cannot, the
 Publications page says the network does not answer.
@@ -405,6 +405,8 @@ My system is measuring air temperature at a height of 1.7m
 
 3. The **Workspace** opens and shows the model output while it streams. Then you see the
    I-ADOPT diagram, with the words of your definition highlighted where each component was found.
+   **Stop**, beside **Decomposing…** here and on the start page, ends a run early: your definition
+   stays, and the previous result comes back, as after a failed run.
 
    The **Similar variables** tab, next to Workspace, says whether the variable is already
    published: *Already in the catalogue* when a catalogue variable has the same definition, case,
@@ -415,6 +417,21 @@ My system is measuring air temperature at a height of 1.7m
    shown. Reuse a variable that already exists rather than publishing it again. The check runs
    with every decomposition, and the tab's name counts what it found; **Check again** on the tab
    repeats it after you change the definition.
+
+   Each listed variable has its diagram, folded under **Diagram** until you open it, drawn from
+   the version the network holds now. **Open in workspace** asks first, then opens it there: one
+   of your own published variables as a new version, any other as a copy that becomes a new
+   variable when you publish it (see [Publications](#publications-new-versions-and-retraction)).
+   Your own work is kept on this device meanwhile, as the opening's notice says: **Publications**
+   lists each piece of it that an opening replaced under **Drafts on this device**, newest first,
+   and every open tab of the site shows the same list. Its **Open in workspace** brings a draft
+   back and keeps what the workspace shows in its place when that is your work; a variable you
+   opened and left as it was, with nothing marked as checked or as best, is not kept, as the
+   network still holds it. **Discard** can be taken back with **Undo** until its notice is closed.
+   **Open in workspace** waits while a decomposition runs, whose result would take the opened
+   variable's place, and a line above the list says so, with **Stop**; for one of your own
+   variables, the dialog waits while its latest version is read. **Sign out and clear this
+   browser** deletes the kept drafts too, from every tab's list.
 
 4. Select each component in the diagram or the review list and check its label and vocabulary
    link in the inspector; fix it there or in the **Turtle** tab, then mark it as checked.
@@ -448,7 +465,7 @@ My system is measuring air temperature at a height of 1.7m
 
 The **Publications** page lists the variables your account published, on every device you sign in
 on. This service keeps whose a variable is; the nanopublication network says which version is
-current and whether it was retracted, so every status on the page is the network's (D-059):
+current and whether it was retracted, so every status on the page is the network's:
 
 * **Published**: the network holds this version as current.
 * **Waiting for the network**, **Retraction on its way**: published or retracted moments ago; the
@@ -463,6 +480,11 @@ When the network does not answer, the page says so in an amber box marked *From 
 network, not from this service*; your list still shows, and nothing is lost. A red box is this
 service's own error.
 
+Above the list, **Drafts on this device** shows your work that a variable opened from **Similar
+variables** replaced, with **Open in workspace** and **Discard** (step 3 of [How to Use the
+Application](#how-to-use-the-application)). The drafts stay in this browser, not with the account:
+other devices don't list them, and signed out the page shows none until you sign in again.
+
 **New version** opens the version the network holds in the workspace, carrying on with its record.
 Change it, mark it as best and publish: the new nanopublication keeps the variable's IRI and
 replaces the version you opened, so Nanodash shows "has a newer version". If someone published a
@@ -473,6 +495,12 @@ version; any other variable opens as a copy that becomes a new variable when you
 includes variables made in Nanodash: a new version, or a retraction, counts only when the key that
 signed the original signs it too, and this service signs with its own key. Opening or pasting Turtle
 that names one of your published variables asks whether to make a new version of it or a new variable.
+
+While a decomposition runs, these openings wait, and so do **Open file**, **Paste Turtle** and the
+example: the decomposition's result would take the place of what they open. A line says so, with
+**Stop** to end the run. A new version or a copy that is still being read from the network when a
+decomposition begins is not opened, and a notice says so. **Restore draft**, offered when a shared
+link or another tab replaced your draft, waits too: its notice stays until the decomposition ends.
 
 **Retract** publishes a retraction of the current version, signed with the service's key. Only the
 account that published a variable can retract it here; an admin can retract any nanopublication this
@@ -715,8 +743,8 @@ makes admins. In `oidc` the owner still signs in with a password, through **Owne
 sign-in.
 
 "Sign out" ends the session here and then goes to ROHub's sign-out page. "Sign out and clear this
-browser" also deletes the draft and the remembered ORCID iD from it; the publications stay with the
-account.
+browser" also deletes the draft, the drafts kept beside it and the remembered ORCID iD from it; the
+publications stay with the account.
 
 `python -m app.cli oidc check` asks the configured provider whether it is set up for us; `--pkce` also
 sees that the client requires PKCE S256, and `--refused-callback URL` that a callback is refused. It
@@ -746,10 +774,10 @@ the same moment cannot pass the limit together. Beyond it a request is refused w
 `daily_limit`, the time of the reset and `Retry-After`; `GET /api/auth/me` shows what is left.
 
 A result counts, and so does a failure of the model, of the way to it or of its output, and a run whose
-browser went away. Nothing counts when the definition, the provider or the model was not valid, when no
-request went out because a key or the address is missing or malformed, and when the provider refused
-every request with a client error other than 408, 409 and 429. A run in which the server stopped is
-given back at the next start with the limit switched on.
+browser went away or that was stopped. Nothing counts when the definition, the provider or the model
+was not valid, when no request went out because a key or the address is missing or malformed, and when
+the provider refused every request with a client error other than 408, 409 and 429. A run in which the
+server stopped is given back at the next start with the limit switched on.
 
 ---
 

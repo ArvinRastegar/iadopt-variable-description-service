@@ -13,6 +13,7 @@ import { cn } from '@/lib/utils';
 import { useAuth } from '@/shared/auth';
 import { useWorkspace } from '../../state/workspace';
 import { RunSettingsPopover } from '../RunSettingsPopover';
+import { StopDecompositionButton } from '../StopDecomposition';
 
 /* ------------------------------- Definition ------------------------------ */
 
@@ -106,15 +107,19 @@ export function DefinitionPanel() {
         </>
       )}
       <div className="flex flex-col gap-2">
-        <Button
-          variant={workspace.layout ? 'outline' : 'default'}
-          disabled={workspace.decomposing}
-          onClick={runDecompose}
-        >
-          {workspace.decomposing ? <Spinner /> : <RotateCcwIcon aria-hidden="true" />}
-          {workspace.decomposing ? 'Decomposing…' : workspace.run ? 'Run again' : 'Decompose'}
-          {!workspace.decomposing && <Kbd aria-hidden="true">{submitShortcutLabel()}</Kbd>}
-        </Button>
+        <div className="flex gap-2">
+          <Button
+            variant={workspace.layout ? 'outline' : 'default'}
+            disabled={workspace.decomposing}
+            onClick={runDecompose}
+            className="flex-1"
+          >
+            {workspace.decomposing ? <Spinner /> : <RotateCcwIcon aria-hidden="true" />}
+            {workspace.decomposing ? 'Decomposing…' : workspace.run ? 'Run again' : 'Decompose'}
+            {!workspace.decomposing && <Kbd aria-hidden="true">{submitShortcutLabel()}</Kbd>}
+          </Button>
+          <StopDecompositionButton />
+        </div>
         <div className="rounded-lg bg-surface-2 p-1">
           <RunSettingsPopover />
         </div>

@@ -1,8 +1,8 @@
-"""Where a request comes from and how much of it the backend takes (``components/request-guards.md``).
+"""Where a request comes from and how much of it the backend takes.
 
 The client's address behind the configured proxies, limits on how often an address or an account may
 do something, and bounds on the size of a request. Limits live in this process: one replica with one
-worker is a documented constraint (D-014).
+worker is a documented constraint.
 """
 
 from __future__ import annotations
@@ -61,7 +61,7 @@ def exact_cookie(request: Request, name: str) -> Optional[str]:
 
 
 # ------------------------------------------------------------------------------------------------
-# The client's address (section 3)
+# The client's address
 # ------------------------------------------------------------------------------------------------
 
 MAX_PROXY_HOPS = 10
@@ -130,7 +130,7 @@ def _parse_ip(text: str) -> Optional[IPAddress]:
 
 
 # ------------------------------------------------------------------------------------------------
-# Limits (section 4)
+# Limits
 # ------------------------------------------------------------------------------------------------
 
 MAX_BUCKETS = 10_000
@@ -140,10 +140,10 @@ SIGN_IN = "sign_in"
 SIGN_IN_RETURN = "sign_in_return"
 BACKCHANNEL_LOGOUT = "backchannel_logout"
 OWNER_SIGN_IN = "owner_sign_in"
-"""The owner's password route; counted after the body's validation, and no setting changes it (owner-sign-in, section 5)."""
+"""The owner's password route; counted after the body's validation, and no setting changes it."""
 PASSWORD_CHANGE = "password_change"
 """An account's own password change; keyed by the account, counted after the body's validation, and no setting
-changes it (password-change, section 4)."""
+changes it."""
 
 Key = Tuple[str, str]
 """What a bucket belongs to within its scope: a kind and a name, so that kinds never share one."""
@@ -347,7 +347,7 @@ def limit(scope: str) -> Callable[[Request], None]:
 
 
 # ------------------------------------------------------------------------------------------------
-# Size bounds (section 5)
+# Size bounds
 # ------------------------------------------------------------------------------------------------
 
 API_PATHS = "/api"

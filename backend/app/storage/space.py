@@ -1,4 +1,4 @@
-"""Sizes, free space and reclaiming it (app-storage, section 6)."""
+"""Sizes, free space and reclaiming it."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from .connections import BUSY_TIMEOUT_SECONDS, busy_as_storage_busy, connect, da
 from .errors import StorageError
 
 SPACE_RESERVE_BYTES = 64 * 1024 * 1024
-"""Free space kept beyond a backup and any rewrite by a maintenance migration (section 5)."""
+"""Free space kept beyond a backup and any rewrite by a maintenance migration."""
 
 CHECKPOINT_WAIT_SECONDS = 1.0
 """How long reclaiming waits for a reader at a checkpoint: writers wait as long."""

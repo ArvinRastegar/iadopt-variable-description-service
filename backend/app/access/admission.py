@@ -1,4 +1,4 @@
-"""Admitting one decomposition under the daily limit (access-policy, section 5; D-021).
+"""Admitting one decomposition under the daily limit.
 
 The route's own check (``require``) is quick and may be out of date when the run begins. :func:`admit`
 decides again from what the database holds and reserves the use in the same immediate transaction, so
@@ -144,7 +144,7 @@ def admit(account_id: int) -> Use:
 def release_interrupted() -> None:
     """At the start, give back the uses of the runs that the previous process did not end.
 
-    One process serves the application (D-014), so at its start none of its runs is under way. Should an
+    One process serves the application, so at its start none of its runs is under way. Should an
     old process still be finishing one, the end it stores replaces the interruption.
     """
     if usage.daily_limit() is None:

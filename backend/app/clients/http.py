@@ -8,7 +8,7 @@ The User-Agent names the client and gives the project's public URL, as Wikimedia
 User-Agent policy asks. It matters in practice: measured from a production-shaped
 container on 2026-10-17, Wikidata throttled the earlier generic agent after about ten
 requests in five seconds (HTTP 429, ``Retry-After`` growing to 56 s) and did not throttle
-a descriptive one in thirty requests over fourteen seconds (``decisions.md`` D-032).
+a descriptive one in thirty requests over fourteen seconds.
 """
 
 from __future__ import annotations

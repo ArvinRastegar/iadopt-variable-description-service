@@ -7,7 +7,7 @@ import { OrcidPicker, useOrcidChoice } from '../src/app/components/OrcidPicker';
 import { AuthProvider } from '../src/shared/auth';
 
 /*
- * The creator ORCID choice of the publish and retract dialogs (D-035): nothing can be chosen
+ * The creator ORCID choice of the publish and retract dialogs: nothing can be chosen
  * before the saved list arrives; then the draft's own creator comes first, then the iD this
  * browser remembered, then the most recently used saved iD; an iD that is not saved is shown in
  * the typed field; another iD is saved only when asked; answers that belong to an earlier

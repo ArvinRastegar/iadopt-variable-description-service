@@ -25,6 +25,8 @@ export interface DiagramSvgProps {
   isChecked?: (comp: Component) => boolean;
   onSelect?: (comp: Component) => void;
   fontCss?: string;
+  /** Whether an exported drawing links its labels to their IRIs; a preview inside the page does not. */
+  links?: boolean;
 }
 
 function headerPath(box: LayoutBox, radius: number): string {
@@ -98,6 +100,7 @@ export function DiagramSvg({
   isChecked,
   onSelect,
   fontCss,
+  links = true,
 }: DiagramSvgProps) {
   const live = mode === 'live';
   const height = layoutHeight(layout);
@@ -233,7 +236,7 @@ export function DiagramSvg({
               <line x1={box.x + 10} y1={box.descSeparator} x2={box.x + box.width - 10} y2={box.descSeparator} stroke={colors.line} strokeWidth={1} />
             )}
             {box.texts.map((text, textIndex) => (
-              <TextLine key={textIndex} text={text} palette={palette} fg={colors.fg} exportLinks={!live} />
+              <TextLine key={textIndex} text={text} palette={palette} fg={colors.fg} exportLinks={!live && links} />
             ))}
             {showLink && <LinkGlyph x={box.x + 8} y={box.y + 9} color={colors.fg} />}
             {showWarning && <WarningGlyph x={box.x + 8} y={box.y + 9} color={palette.warning} />}

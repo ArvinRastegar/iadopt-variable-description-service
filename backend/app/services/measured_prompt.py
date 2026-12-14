@@ -4,14 +4,13 @@ This module is the only place prompt byte-exactness is enforced. A measured Clos
 describes a specific sequence of bytes; a prompt differing by one space in the examples
 is a different prompt that nothing has measured.
 
-The examples are shown in the shape of the expected answer (D-042): ``Example n``, then
+The examples are shown in the shape of the expected answer: ``Example n``, then
 ``Definition:`` with the example's definition, then ``Output:`` with its answer as indented
-JSON in the order the model is asked to answer in. On D-001's 24 held-out variables, which
-the same test used to choose it, this layout measured Close F1 0.6117 ± 0.0190 with
-``Qwen3.8-27B`` in an exploratory side test on 2026-11-18, against 0.4924 for the earlier
+JSON in the order the model is asked to answer in. On the original measurement's 24 held-out
+variables, which the same test used to choose it, this layout measured Close F1 0.6117 ± 0.0190
+with ``Qwen3.8-27B`` in an exploratory side test on 2026-11-18, against 0.4924 for the earlier
 layout, one compact sorted-key JSON line in which each answer came before its definition
-(D-001's 0.4890). See
-``iadopt-variable-description-service-docs/components/measured-prompt-output-layout.md``.
+(0.4890 in the original measurement).
 
 Leaf service: depends only on ``core.config``. It does not call the model, does not
 decide whether the measured configuration is in use, and does not validate output.
@@ -99,7 +98,7 @@ def load_lexical_schema_text() -> str:
     The template line is ``{{schema}}\\n\\nORDERED DEMONSTRATIONS`` and the measured
     prompt has *three* newlines before ``ORDERED DEMONSTRATIONS``. The third comes
     from this file. Stripping it yields a prompt one byte short of the measured
-    one — see D-008.
+    one.
 
     Returns:
         The schema file's exact bytes as text, including its single trailing
@@ -166,7 +165,7 @@ def in_answer_order(value: Any, order: tuple[str, ...] = ANSWER_KEY_ORDER) -> An
 
 
 def encode_demonstrations(demonstrations: List[Dict[str, Any]]) -> str:
-    """Show the demonstrations in the shape of the expected answer (D-042).
+    """Show the demonstrations in the shape of the expected answer.
 
     Each demonstration becomes ``Example n``, ``Definition: <definition>`` and ``Output:``
     followed by its decomposition as indented JSON in answer order, numbered from 1 in

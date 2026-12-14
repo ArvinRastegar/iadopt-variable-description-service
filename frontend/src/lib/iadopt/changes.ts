@@ -3,7 +3,7 @@ import type { RecordChange, RecordRole } from '@/shared/api';
 
 /*
  * What changed between two states of a variable, component by component, for the decomposition
- * record (D-037). A snapshot is plain data taken before and after an applied change; the diff names
+ * record. A snapshot is plain data taken before and after an applied change; the diff names
  * each change with the record's fixed vocabulary (add, remove, relabel, relink, change_shape,
  * add_constraint, move_constraint, other). The record also keeps every version's exact Turtle, so
  * this list is a summary of the step, not the only trace of it.

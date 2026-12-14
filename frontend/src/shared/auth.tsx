@@ -30,7 +30,7 @@ interface AuthContextValue {
   /** False when the deployment has authentication switched off; null until the backend said. */
   authEnabled: boolean | null;
   /**
-   * Whether this session's work is recorded (D-037): a signed-in account that may save its work, never
+   * Whether this session's work is recorded: a signed-in account that may save its work, never
    * the auth-disabled development user.
    */
   recorded: boolean;
@@ -40,7 +40,7 @@ interface AuthContextValue {
   decomposeRefusal: string | null;
   /** Why a signed-in account may not publish, or null when nothing refuses it. */
   publishRefusal: string | null;
-  /** Why a signed-in account may not retract its own publications, or null when nothing refuses it (D-059). */
+  /** Why a signed-in account may not retract its own publications, or null when nothing refuses it. */
   retractRefusal: string | null;
   /** Whether the account is not approved yet, which an admin does. */
   waitingForApproval: boolean;
@@ -352,7 +352,7 @@ export function RohubButton({ onClick, autoFocus, size }: { onClick: () => void;
 }
 
 /**
- * The owner's own way in where only ROHub signs everybody else in (owner-sign-in, section 7): a
+ * The owner's own way in where only ROHub signs everybody else in: a
  * small link under the ROHub button that opens a password form.
  */
 export function OwnerSignInLink({ open, onToggle }: { open: boolean; onToggle: () => void }) {

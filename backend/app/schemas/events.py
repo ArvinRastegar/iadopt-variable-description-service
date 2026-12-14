@@ -11,7 +11,7 @@ discriminator. These models document that wire protocol exactly as produced by
 
 These are a *documentation* contract for the streaming response (FastAPI cannot
 attach a ``response_model`` to a raw ``StreamingResponse``); they are not yet used
-to serialize the stream. Phase 2 may route ``_stream_event`` through these models.
+to serialize the stream.
 """
 
 from __future__ import annotations

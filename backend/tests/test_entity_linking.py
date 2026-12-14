@@ -270,7 +270,7 @@ def test_the_pipeline_passes_the_enriched_prediction_on_to_the_turtle(monkeypatc
     assert "hasObjectOfInterestURI" not in result["parsed_json"]
 
 
-# --- the model that answers: the decomposition's (D-038) ----------------------------------------------------------- #
+# --- the model that answers: the decomposition's ----------------------------------------------------------- #
 
 def test_enrichment_asks_with_the_linker_it_was_given_and_by_default_the_measured_one(monkeypatch):
     seen = []

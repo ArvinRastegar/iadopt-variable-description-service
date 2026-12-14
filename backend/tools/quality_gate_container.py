@@ -1,4 +1,4 @@
-"""Decompose definitions with the app's own pipeline, inside the backend container (D-043).
+"""Decompose definitions with the app's own pipeline, inside the backend container.
 
 ``backend/tools/quality_gate.py`` runs this file's source with ``docker compose exec -T backend
 python -c <source> <argument>``, so the decompositions come from exactly the code, settings and

@@ -271,7 +271,7 @@ def has_vector(body: Any) -> bool:
 
 
 def psnc_chat(model: str) -> Outcome:
-    """Ask a PSNC chat model, with the measured request body (D-003) cut down to a few tokens."""
+    """Ask a PSNC chat model, with the measured request body cut down to a few tokens."""
     body = build_measured_psnc_payload(model, PROMPT, temperature=0, top_p=1, max_tokens=ANSWER_TOKENS)
     return ask(PSNC, "Chat request", psnc_chat_completions_url(), psnc_chat_headers, body, has_reply)
 

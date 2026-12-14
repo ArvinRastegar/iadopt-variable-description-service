@@ -153,7 +153,7 @@ def _finalize_pipeline_output(
         raw_llm_output: The raw model text to echo back.
         pred: The parsed prediction.
         linker: The model that made the decomposition, which also answers the linking
-            question (D-038).
+            question.
 
     Returns:
         The ``DecomposeResponse``-shaped dict, naming the linker's provider and model as the ones that answered.
@@ -220,7 +220,7 @@ def fallback_route(route: Route) -> Optional[Route]:
 
     There is one for a run of the best pipeline on PSNC's own model (``PSNC_MODEL_NAME``) when ``FALLBACK_MODEL_NAME``
     names a model and ``OPENROUTER_API_KEY`` is set (whether that key can be sent is found out when it is sent): that
-    model on OpenRouter. The owner chose it as the same model on another provider, with the same pipeline but for the
+    model on OpenRouter: the same model on another provider, with the same pipeline but for the
     examples, which PSNC's embedding chooses; it was not measured. The other PSNC models a user may choose have none:
     no other model stands in for the one chosen.
 
@@ -365,8 +365,8 @@ def merge_measured_prediction(
 
     Args:
         six_field: The parsed model output.
-        label: The label from ``label-comment``.
-        comment: The comment from ``label-comment``.
+        label: The label from :mod:`app.services.label_comment`.
+        comment: The comment from :mod:`app.services.label_comment`.
         definition: The stripped caller definition.
 
     Returns:

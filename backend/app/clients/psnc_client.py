@@ -64,7 +64,7 @@ def build_measured_psnc_payload(
 
     Emits exactly seven keys and no others. Unlike :func:`build_psnc_chat_payload`
     this sends no top-level ``enable_thinking``: that switch appeared in no
-    measured call. See ``iadopt-variable-description-service-docs/decisions.md`` D-003.
+    measured call.
 
     Args:
         model: PSNC model name.
@@ -98,7 +98,7 @@ def build_finder_psnc_payload(
 ) -> Dict[str, Any]:
     """Build the body of the matrix finder's request (the lab's best pipeline).
 
-    The keys of the measured body (D-003), with the finder's own settings from its data: temperature 0, top_p 1 and
+    The keys of the measured body, with the finder's own settings from its data: temperature 0, top_p 1 and
     at most 700 answer tokens, never streamed.
 
     Args:
@@ -129,7 +129,7 @@ def build_entity_link_payload(model: str, system_prompt: str, user_message: str)
     The question is answered with a single token at temperature 0 and reasoning off,
     so the body has no sampling parameters to tune. It is the body measured in the
     sibling ``iadopt-linking`` project minus ``logprobs`` and ``top_logprobs``, which
-    nothing here reads (``decisions.md`` D-032). Like the decomposition body (D-003) it
+    nothing here reads. Like the decomposition body it
     has its own builder, so neither can drift into the other.
 
     Args:

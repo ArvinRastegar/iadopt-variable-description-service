@@ -1,4 +1,4 @@
-"""The provider's signed tokens: the ID token and the logout token (oidc-identity, sections 7 and 9).
+"""The provider's signed tokens: the ID token and the logout token.
 
 joserfc checks the form, the algorithm, the signature and the times; this module says what they must
 be and adds the rules the library does not have.
@@ -40,7 +40,7 @@ class TokenInvalid(Exception):
         """Name the rule.
 
         Args:
-            rule: The part of section 7's table, or of section 9's list, in lower case.
+            rule: The rule it fails, in lower case.
         """
         super().__init__(rule)
         self.rule = rule
@@ -97,7 +97,7 @@ def id_token_claims(
     began_at: float,
     now: float,
 ) -> Dict[str, Any]:
-    """Return the claims of an ID token that passes section 7.
+    """Return the claims of an ID token that passes every check.
 
     Args:
         token: The token as it came.
@@ -133,7 +133,7 @@ def id_token_claims(
 def logout_token_claims(
     token: object, *, algorithms: Sequence[str], find_key: FindKey, issuer: str, client_id: str, now: float
 ) -> Dict[str, Any]:
-    """Return the claims of a logout token that passes section 9, except that its ``jti`` may have been used.
+    """Return the claims of a logout token that passes every check, except that its ``jti`` may have been used.
 
     Args:
         token: The token as it came.

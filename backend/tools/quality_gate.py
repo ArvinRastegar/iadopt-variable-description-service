@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Release quality gate: the running app's Close F1 on the lab's 102-variable corpus (D-043).
+"""Release quality gate: the running app's Close F1 on the lab's 102-variable corpus.
 
 Run it before merging ``dev`` into ``prod``, from the application repository root, with the
 lab's Python, while the local stack runs the code to release (``docker compose up -d
@@ -13,7 +13,7 @@ backend is not the measured configuration ``prod`` runs by default. Then it deco
 corpus definitions with the app's own pipeline inside the container
 (``quality_gate_container.py``: the app's default provider, model and prompt, and no records
 written) and scores every answer with the lab's extraction, validation and Close F1 scorer, as
-the lab's example-layout side test (D-042) scores its answers. An answer the app failed to
+the lab's example-layout side test scores its answers. An answer the app failed to
 produce, or one the lab cannot use, counts as an empty prediction. The gate passes when the
 micro Close F1 of this one run is at least the threshold (0.60).
 
@@ -30,7 +30,7 @@ below the threshold with such failures the gate does not decide either. It print
 back or got no statement, for which cause, which matrix decisions the finder stated, and which of
 the three answers was kept.
 
-Read the result with D-043's caveats: the owner chose all 102 variables and a single run, and runs
+Read the result with its limits in mind: it scores all 102 variables in a single run, and runs
 vary (a standard deviation of 0.019 over repeated runs on the lab's 24 held-out variables, not
 measured on all 102). The gate also prints, for information, the score of the 25 fixed examples and
 of the other 77. Before the best pipeline the 25 were the prompt's examples and saw their own
@@ -65,7 +65,7 @@ DEFAULT_THRESHOLD = 0.60
 DEFAULT_CONCURRENCY = 8
 DEFAULT_REPORT_DIR = REPO / "quality-gate-reports"
 EXPECTED_VARIABLES = 102
-# The measured configuration `prod` runs by default (D-001, with D-042's prompt layout). The
+# The measured configuration `prod` runs by default, with prompt layout B. The
 # gate refuses another backend unless --any-backend is given; change this with that default.
 RELEASE_BACKEND = {"provider": "psnc", "model": "Qwen3.8-27B", "prompt_setup": "measured-best-pipeline",
                    "temperature": 0.5, "top_p": 1.0, "max_tokens": 16000}
@@ -400,7 +400,7 @@ def group_scores(records: Sequence[Mapping[str, Any]], predictions: Mapping[str,
                  scorer: Scorer, example_definitions: Optional[Sequence[str]]) -> Optional[Dict[str, Any]]:
     """Score the 25 fixed examples apart from the other variables, for information.
 
-    The decision is made on all variables (D-043). With the leave-out neither group sees its own
+    The decision is made on all variables. With the leave-out neither group sees its own
     answer; the fixed examples are scored apart because they were the prompt's examples before.
 
     Args:
@@ -459,7 +459,7 @@ def write_report(directory: pathlib.Path, report: Mapping[str, Any]) -> pathlib.
 
 def parse_args(argv: Optional[Sequence[str]]) -> argparse.Namespace:
     """Read the command line; the lab path defaults to ``IADOPT_LAB_PATH`` or the sibling checkout."""
-    parser = argparse.ArgumentParser(description="Release quality gate on the lab's 102-variable corpus (D-043).")
+    parser = argparse.ArgumentParser(description="Release quality gate on the lab's 102-variable corpus.")
     configured = os.environ.get("IADOPT_LAB_PATH")
     parser.add_argument("--lab", type=pathlib.Path,
                         default=pathlib.Path(configured).expanduser() if configured else DEFAULT_LAB,

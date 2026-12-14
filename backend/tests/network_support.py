@@ -1,4 +1,4 @@
-"""A fake nanopub network for every test: nothing reaches the real one (D-059).
+"""A fake nanopub network for every test: nothing reaches the real one.
 
 ``conftest.py`` puts a fresh :class:`FakeNetwork` in place of the HTTP session of ``app.services.nanopub_network``
 before each test; :func:`current` returns it. Out of the box it knows no nanopublication, so a record that publishes

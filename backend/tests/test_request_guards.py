@@ -1,6 +1,6 @@
-"""request-guards: the client's address, rate limits and size bounds (increment 2).
+"""Request guards: the client's address, rate limits and size bounds.
 
-Behavioural tests of ``components/request-guards.md`` (approved under G-020). Nothing reaches a model,
+Nothing reaches a model,
 a registry or an identity provider.
 """
 
@@ -14,8 +14,8 @@ from unittest.mock import patch
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from fake_provider import REMOVED  # noqa: F401  (the tests' own module must be importable)
-from increment1_support import TempDatabaseTestCase, run_cli, started_app
-from increment2_support import Clock, OidcTestCase
+from database_support import TempDatabaseTestCase, run_cli, started_app
+from oidc_support import Clock, OidcTestCase
 from starlette.requests import Request
 from test_records import CLIENT, DRAFT
 

@@ -76,7 +76,7 @@
         "description": "A simple entity label (e.g., 'air', 'soil', 'nitrogen')."
       },
         {
-          "$comment": "Asymmetric system, from a source to a target. Exclusive with the numerator/denominator form: the role pairs must never be mixed (D-005).",
+          "$comment": "Asymmetric system, from a source to a target. Exclusive with the numerator/denominator form: the role pairs must never be mixed.",
           "type": "object",
           "required": [
             "AsymmetricSystem",
@@ -91,7 +91,7 @@
           "additionalProperties": false
         },
         {
-          "$comment": "Asymmetric system, a numerator over a denominator. Exclusive with the source/target form (D-005).",
+          "$comment": "Asymmetric system, a numerator over a denominator. Exclusive with the source/target form.",
           "type": "object",
           "required": [
             "AsymmetricSystem",

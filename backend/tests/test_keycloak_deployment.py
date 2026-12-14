@@ -1,6 +1,6 @@
-"""keycloak-deployment: the operator's check of the configured provider (increment 2).
+"""The operator's check of the configured identity provider.
 
-Behavioural tests of ``components/keycloak-deployment.md`` (approved under G-020): ``python -m app.cli
+Behavioural tests of ``python -m app.cli
 oidc check`` against a fake provider, the example settings, what the deployment files do not name, the
 files of the local Keycloak, the runbooks, and that the check of the local Keycloak stays on this machine.
 Nothing reaches a real provider.
@@ -24,8 +24,8 @@ import requests
 import yaml
 from dotenv import dotenv_values
 from fake_provider import REMOVED
-from increment1_support import ISSUER, run_cli, started_app
-from increment2_support import PUBLIC_URL, OidcTestCase
+from database_support import ISSUER, run_cli, started_app
+from oidc_support import PUBLIC_URL, OidcTestCase
 from joserfc.jwk import RSAKey
 from test_accounts_roles import AccountsTestCase
 

@@ -1,10 +1,9 @@
-"""Approving accounts that an identity provider signs in (the owner, 2026-11-25).
+"""Approving accounts that an identity provider signs in.
 
-Asked "On the live site, should new ROHub accounts wait for your approval?", the owner answered "Yes,
-approval": people accept the terms by email, and an admin's approval on the admin page stands for that. An
-account that is not approved signs in, sees its account and saves ORCID iDs. An approved one may do what a
-local account may. While the daily limit is switched on an account that is not approved may decompose
-before, so many times a day, and is recorded, but does not publish (plan v2's permission table).
+New ROHub accounts wait for an admin's approval: people accept the terms by email, and an admin's approval
+on the admin page stands for that. An account that is not approved signs in, sees its account and saves ORCID
+iDs. An approved one may do what a local account may. While the daily limit is switched on an account that is
+not approved may decompose before, so many times a day, and is recorded, but does not publish.
 
 Models, the registry and identity providers are faked: nothing here reaches any of them.
 """
@@ -22,7 +21,7 @@ from unittest.mock import patch
 
 import previous_image
 from fastapi.testclient import TestClient
-from increment1_support import ISSUER, run_cli, sign_in_as
+from database_support import ISSUER, run_cli, sign_in_as
 from test_access_policy import ADMIN, NANOPUB, ORCID, OWN_USE, AccessHttpTestCase
 from test_accounts_roles import AccountsTestCase
 from test_records import CLIENT, DRAFT, MATRIX, PIPELINE_RESULT
@@ -156,7 +155,7 @@ class Rules:
                 ("/api/records", {"turtle": DRAFT}),
                 ("/api/records/0123456789abcdef/events", {"type": "mark_best", "version": 0, "unchecked_components": 0}),
                 ("/api/nanopub/publish", {"ttl": DRAFT, "creator_orcid_id": ORCID, "record_id": "0123456789abcdef"}),
-                # D-059: an account retracts its own variable by record; a pasted reference is an admin's.
+                # An account retracts its own variable by record; a pasted reference is an admin's.
                 ("/api/publications/0123456789abcdef/retract", {"creator_orcid_id": ORCID}),
             ):
                 with self.subTest(path):
@@ -188,7 +187,7 @@ class Rules:
         capabilities = self.capabilities(ada)
         self.assert_capabilities(capabilities, [C.PUBLIC_TOOLS, C.SESSION, C.ACCOUNT_DATA, *OWN_USE], NOT_ADMIN)
         self.assertEqual((capabilities["decompose"]["uses_left_today"], capabilities["decompose"]["resets_at"]), (None, None))
-        for _ in range(3):  # together more than the daily allowance of D-033
+        for _ in range(3):  # together more than the daily allowance of three
             self.assertEqual(self.decompose(ada).status_code, 200)
             self.assertIn('"final"', self.stream(ada).text)
         record_id = self.start_record(ada)
@@ -233,7 +232,7 @@ class Rules:
         ada, account_id = self.waiting("ada")
         code, out = run_cli("owner", "bind", "--username", "admin")
         self.assertEqual(code, 0, out)
-        self.login(self.admin, "admin", "admin-password")  # owner bind ended the session (owner-sign-in, section 4)
+        self.login(self.admin, "admin", "admin-password")  # owner bind ended the session
         self.act("grant-admin", account_id)
         self.assertEqual(self.decompose(ada).status_code, 200)
         self.assert_capabilities(self.capabilities(ada), [C.PUBLIC_TOOLS, C.SESSION, C.ACCOUNT_DATA, *OWN_USE, *ADMIN],
@@ -249,7 +248,7 @@ class Rules:
         self.assert_waits(ben)
         code, out = run_cli("owner", "rebind", "--account", str(ben_id), "--reason", "A test.")
         self.assertEqual(code, 0, out)
-        sign_in_as(ben, ben_id)  # owner rebind ended the session (owner-sign-in, section 4)
+        sign_in_as(ben, ben_id)  # owner rebind ended the session
         self.assertEqual(self.decompose(ben).status_code, 200)
 
     def test_a_local_account_counts_as_approved_until_it_is_linked_and_is_then_approved_by_a_click(self):
@@ -258,7 +257,7 @@ class Rules:
         self.assertEqual(self.decompose(bob).status_code, 200)
         code, out = run_cli("owner", "bind", "--username", "admin")
         self.assertEqual(code, 0, out)
-        self.login(self.admin, "admin", "admin-password")  # owner bind ended the session (owner-sign-in, section 4)
+        self.login(self.admin, "admin", "admin-password")  # owner bind ended the session
         code, out = run_cli("legacy", "link", "--account", str(account["id"]), "--issuer", ISSUER, "--subject", "bob-subject", "--reason", "A test.")
         self.assertEqual(code, 0, out)
         self.assert_waits(bob)
@@ -266,7 +265,7 @@ class Rules:
         self.assertEqual(self.decompose(bob).status_code, 200)
 
     def test_with_the_daily_limit_an_account_decomposes_and_is_recorded_before_it_is_approved(self):
-        """Plan v2's table for a verified account; the refusal beyond it is the limit's, and it does not publish.
+        """What a verified account may do before its approval; the refusal beyond it is the limit's, and it does not publish.
         """
         ada, account_id = self.waiting()
         with patch.object(core_config.settings, "daily_decompositions_raw", "2"), \
@@ -288,7 +287,7 @@ class Rules:
             self.assertEqual((refused.status_code, refused.json()), (403, {"detail": "Publishing needs an approved account.", "reason": "approval_required"}))
             self.assertEqual(self.retract(ada).json()["reason"], "approval_required")
 
-            self.act(APPROVE, account_id)  # an approved account is never capped (the owner: "No, unapproved only")
+            self.act(APPROVE, account_id)  # an approved account is never capped
             for _ in range(3):
                 self.assertEqual(self.decompose(ada).status_code, 200)
             self.assertEqual(self.publish(ada, record_id).status_code, 200)
@@ -551,7 +550,7 @@ class ListTests(ApprovalTestCase):
         self.assertFalse({"approval", "approved_at", "approved_by"} & set(me))
 
     def test_an_approved_account_cannot_be_folded_any_more_and_a_link_gives_no_approval(self):
-        """The rules of accounts-roles section 8 as they are: an approval is history, which keeps an account from being emptied.
+        """The cutover rules as they are: an approval is history, which keeps an account from being emptied.
         """
         self.bind_owner()
         self.act(self.signed_in("admin", "admin-password"), APPROVE, self.ada["id"])

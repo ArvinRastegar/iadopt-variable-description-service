@@ -9,8 +9,8 @@ is the circuit breaker of Nygard's *Release It!* (closed, open, half-open). It l
 restart forgets it.
 
 The monitor holds PSNC back too (:meth:`Breaker.monitored`): while Gatus's own check of PSNC from the cluster fails,
-requests are held back as in a pause, and none goes out to test PSNC, since Gatus tests it every minute (the owner,
-2026-12-12: runs go to OpenRouter "without trying the faulty one"). ``services.monitor`` reads that check every 30
+requests are held back as in a pause, and none goes out to test PSNC, since Gatus tests it every minute.
+``services.monitor`` reads that check every 30
 seconds; a check it cannot read lifts the hold, and the breaker decides alone again.
 
 Only an unreachable PSNC pauses it. An answer of any status means PSNC was reached: a refused key, a limit or a

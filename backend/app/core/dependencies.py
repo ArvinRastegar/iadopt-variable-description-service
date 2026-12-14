@@ -38,7 +38,7 @@ PASSWORD_BY_COMMAND = {
     "detail": "Passwords are changed with the owner password command.",
     "reason": "password_by_command",
 }
-"""Where only ROHub signs people in, no route sets a password (owner-sign-in, section 6; password-change, section 3)."""
+"""Where only ROHub signs people in, no route sets a password."""
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 LOGIN_PATH = f"{API_PREFIX}/auth/login"
 OWNER_LOGIN_PATH = f"{API_PREFIX}/auth/owner-login"
@@ -62,7 +62,7 @@ auth_store = AuthStore(
     audit_max_payload_bytes=settings.audit_max_payload_bytes,
 )
 
-# Decomposition records (D-036) and accounts share the auth database and follow its path.
+# Decomposition records and accounts share the auth database and follow its path.
 record_store = RecordStore(auth_store)
 account_store = AccountStore(auth_store)
 
@@ -163,7 +163,7 @@ def refuse_request(request: Request, path: str) -> Response | None:
     """Refuse an API request without the session or the CSRF token it needs; otherwise cache its user.
 
     A password is refused here where only ROHub signs people in, before anything looks at it; the
-    owner's own route takes it in every mode (owner-sign-in, section 3).
+    owner's own route takes it in every mode.
 
     Args:
         request: The incoming request.
@@ -185,8 +185,8 @@ def passes_csrf(request: Request) -> bool:
     """Return whether an unsafe request comes from this application's own page.
 
     With a session that carries a token it needs that token and the public URL's origin: a ROHub
-    session, and in ``oidc`` the owner's password session (owner-sign-in, section 4). Other sessions
-    a password started need neither (D-046).
+    session, and in ``oidc`` the owner's password session. Other sessions
+    a password started need neither.
 
     Args:
         request: The incoming request.

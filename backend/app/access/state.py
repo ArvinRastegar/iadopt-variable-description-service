@@ -1,8 +1,8 @@
-"""The adapter that builds a request's access state from the database (access-policy, section 2).
+"""The adapter that builds a request's access state from the database.
 
 :func:`access_state` is used as a FastAPI dependency, so tests replace it through
-``app.dependency_overrides``. The state is built on every request, with interim values (D-045, and the
-owner's of 2026-11-25) until the modules that own an input exist.
+``app.dependency_overrides``. The state is built on every request, with interim values until the
+modules that own an input exist.
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ def access_state(request: Request) -> AccessState:
 def account_state(account: Dict[str, Any], allowance: Optional[usage.Allowance]) -> AccessState:
     """Build the access state of an account, the same on a development machine and in production.
 
-    Until ``onboarding`` exists (the owner, 2026-11-25), people accept the terms by email and an admin
+    Until there is an onboarding step, people accept the terms by email and an admin
     then approves their account, so no account is asked for the terms here. A legacy local account (a
     usable password and no identity-provider identity) counts as approved. An account that is not
     approved waits; only with the daily limit switched on may it decompose before, so many times a day.

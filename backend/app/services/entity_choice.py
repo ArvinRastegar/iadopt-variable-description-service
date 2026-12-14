@@ -6,13 +6,12 @@ capital letter naming a candidate, or ``0`` for "none of these". Every option la
 single token, so one generated token is the whole answer.
 
 The instruction text, the label alphabet, the 300-character description cap and the decoding
-parameters are those measured in the sibling ``iadopt-linking`` project (its DECISIONS L-016
-to L-018, prompt version ``psnc-chat-entity-link-v1``, fingerprint ``20d69e9a52e2``). The
-prompt was written there on invented slots only and is frozen. Changing any part of it means
-the service no longer runs what was measured; see ``decisions.md`` D-032 in the private
-workflow repository. A golden test pins the request byte for byte.
+parameters are those measured in the sibling ``iadopt-linking`` project (prompt version
+``psnc-chat-entity-link-v1``, fingerprint ``20d69e9a52e2``). The prompt was written there on
+invented slots only and is frozen. Changing any part of it means the service no longer runs
+what was measured. A golden test pins the request byte for byte.
 
-The question goes to the model that made the decomposition (``decisions.md`` D-038). ``MODEL``
+The question goes to the model that made the decomposition. ``MODEL``
 on PSNC, the default, is the measured configuration; any other model, on PSNC or OpenRouter,
 gets the same question and the same answer check, unmeasured.
 

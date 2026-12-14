@@ -3,8 +3,8 @@
 These describe the objects that currently travel between pipeline functions as
 ``Dict[str, Any]``: the LLM decomposition *prediction*, its *enriched* form after
 entity linking, and the structured constraint/system parts. They are the typed
-contract the Phase-2 service split (``services/llm.py``, ``services/enrichment.py``,
-``services/rdf_ttl.py``) will pass around.
+contract for what ``services/llm.py``, ``services/enrichment.py`` and
+``services/rdf_ttl.py`` pass around.
 
 Important boundary note (kept ``Dict[str, Any]`` on purpose elsewhere):
 the *raw* parsed LLM JSON and the final ``parsed_json`` / ``enriched_json`` fields

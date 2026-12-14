@@ -1,4 +1,4 @@
-"""Gatus, the one monitoring system: what the backend pushes to it, and what the admin page reads from it (D-062).
+"""Gatus, the one monitoring system: what the backend pushes to it, and what the admin page reads from it.
 
 Gatus runs beside the backend (``MONITOR_URL``), with its checks in its own configuration. It checks
 the site, the backend and the outside services itself, keeps their history, and alone posts to the team's chat: when a
@@ -17,8 +17,7 @@ and one that fails is logged and dropped. Gatus answers a push once it has poste
 
 The admin page's Monitoring card reads every check, with its latest result, from Gatus's read-only API (:func:`checks`).
 And every :data:`WATCH_S` seconds the backend reads Gatus's own check of PSNC (:func:`watch_psnc`): while it fails, PSNC's
-breaker holds requests back, so runs go to the fallback without trying PSNC (``provider_health``, the owner,
-2026-12-12).
+breaker holds requests back, so runs go to the fallback without trying PSNC (``provider_health``).
 
 Depends on ``core.config`` and ``clients.http``.
 """

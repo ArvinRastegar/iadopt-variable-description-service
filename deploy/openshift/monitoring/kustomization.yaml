@@ -1,0 +1,15 @@
+# `oc apply -k deploy/openshift/monitoring` applies gatus.yaml and builds the ConfigMap from config.yaml.
+# The ConfigMap's name gets a hash of its content, so a changed config.yaml rolls the pod.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: rohub-external-experimental
+resources:
+  - gatus.yaml
+configMapGenerator:
+  - name: iadopt-gatus-config
+    files:
+      - config.yaml
+    options:
+      labels:
+        app.kubernetes.io/name: iadopt
+        app.kubernetes.io/component: monitoring

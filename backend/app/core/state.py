@@ -3,7 +3,7 @@
 These caches are populated once at application startup (``warmup_assets``)
 and read later by the validation service and the decompose pipeline. They live in
 this neutral leaf so that neither the startup code nor the services need to import
-each other — which would create an import cycle (see the Phase-2 dependency map).
+each other — which would create an import cycle.
 
 Access them via :class:`AppState`'s module-level singleton ``app_state``. The
 schema validator type is referenced lazily (``Any``) to keep this module free of

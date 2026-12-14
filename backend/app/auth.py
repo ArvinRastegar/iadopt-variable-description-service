@@ -10,8 +10,7 @@ roles, blocks and the owner belong to ``app.accounts``.
 People sign in with a local username and password or with ROHub (``app.oidc``), as the
 sign-in mode allows. Sessions of both kinds are random ``secrets.token_urlsafe(32)``
 tokens, HMAC-SHA256-signed with ``IADOPT_SESSION_SECRET`` and stored SHA-256-hashed in
-SQLite, each kind in its own table and cookie; only the hash is persisted. See
-iadopt-variable-description-service-docs/CONTRACTS.md for the full contract.
+SQLite, each kind in its own table and cookie; only the hash is persisted.
 """
 
 from __future__ import annotations
@@ -74,7 +73,7 @@ class AppSession:
         kind: ``password`` or ``rohub``.
         user: The account's user dict.
         csrf_token: What an unsafe request with the session must carry: a ROHub session's, and in
-            ``oidc`` the owner's password session's (owner-sign-in, section 4); ``None`` otherwise.
+            ``oidc`` the owner's password session's; ``None`` otherwise.
     """
 
     kind: str
@@ -244,7 +243,7 @@ class AuthStore:
         return storage.transaction(immediate, path=self.db_path)
 
     def _seed_bootstrap_admin(self) -> None:
-        """Create the configured bootstrap admin on a database without accounts (D-045).
+        """Create the configured bootstrap admin on a database without accounts.
 
         Reads the ``IADOPT_BOOTSTRAP_ADMIN_*`` env vars. Once any account exists they change
         nothing, so a restart never undoes the owner's block or revocation.
@@ -367,7 +366,7 @@ class AuthStore:
     def authenticate_owner(
         self, username: str, password: str, request: Request
     ) -> Optional[Tuple[Dict[str, Any], str]]:
-        """Check a name and password on the owner's route, with the same work for every name (owner-sign-in, section 3).
+        """Check a name and password on the owner's route, with the same work for every name.
 
         Only the account the owner binding resolves to signs in, and no other account's hash is read: the
         name is compared with the owner's username as :meth:`authenticate` matches names. Exactly one
@@ -439,7 +438,7 @@ class AuthStore:
         """Start a password session in the caller's immediate transaction and return the signed cookie value.
 
         The account's other sessions end, of both kinds, and so does a ROHub session of the same browser,
-        in the transaction that starts the new one (password-change, section 8).
+        in the transaction that starts the new one.
 
         Args:
             conn: A connection inside the caller's immediate transaction.
@@ -659,7 +658,7 @@ class AuthStore:
         """Return the session that counts in the sign-in mode: a ROHub one before a password one.
 
         Where the mode takes passwords, every password session counts, without a token. In ``oidc``
-        only the owner's counts, with a token as a ROHub session has (owner-sign-in, section 4).
+        only the owner's counts, with a token as a ROHub session has.
         """
         settings = sign_in_settings()
         if settings.rohub:

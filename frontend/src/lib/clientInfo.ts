@@ -1,8 +1,8 @@
 import type { ClientInfo } from '@/shared/api';
 
 /*
- * The device and screen the browser reports, sent with each recorded step of a signed-in account
- * (D-037); the server adds the IP address and the browser string itself. A value outside the
+ * The device and screen the browser reports, sent with each recorded step of a signed-in account;
+ * the server adds the IP address and the browser string itself. A value outside the
  * backend's bounds is left out, because the backend drops the whole client info when one field
  * does not fit.
  */

@@ -4,14 +4,14 @@
 database. Before any test module imports the application, point ``IADOPT_DB_PATH`` at a file in a
 temporary directory for the whole session, so that code reaching the default path (a fresh
 ``Settings()``, a store built from settings, a subprocess that inherits the environment) touches
-that file and never the real one. Tests still set their own database as before. Added at the
-increment-1 tests gate (G-018), whose commands write to the database (migrations, backups,
+that file and never the real one. Tests still set their own database as before. It matters
+because some tests run commands that write to the database (migrations, backups,
 ``legacy purge-passwords``).
 
 The sign-in, first-admin, request-guard and daily-limit settings are set for the whole session too,
 empty, which counts as unset: the application never overrides a variable that is set, so nothing in a
 developer's ``.env`` reaches a test, and no test reaches an identity provider but the fake one it
-starts itself. A test that needs a first admin sets ``increment1_support.BOOTSTRAP`` itself, as CI
+starts itself. A test that needs a first admin sets ``database_support.BOOTSTRAP`` itself, as CI
 has no ``.env``. The OpenRouter fallback is switched off the same way (``FALLBACK_MODEL_NAME``): a developer's
 ``.env`` holds a real OpenRouter key, and a test whose PSNC fails would otherwise send its run there. The fallback's
 own tests switch it on with a fake OpenRouter (``test_fallback.py``). So is the monitor (``MONITOR_URL``,
@@ -22,7 +22,7 @@ The best pipeline's extra requests (the examples' embedding, the matrix finder, 
 off in every test module but ``test_best_pipeline.py``, which tests them, and ``test_fallback.py``
 (``retrieval_support.py``): the modules written before them script one decomposition answer at a time.
 
-The nanopub network is a fake in every test (``network_support.py``, D-059): it knows nothing until a test tells it,
+The nanopub network is a fake in every test (``network_support.py``): it knows nothing until a test tells it,
 and no test reaches the real query service or registry.
 """
 

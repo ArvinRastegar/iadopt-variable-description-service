@@ -336,7 +336,7 @@ def test_logs_never_carry_the_label_the_definition_or_the_key(world, caplog):
     assert "test-key" not in caplog.text
 
 
-# --- the model that answers: the decomposition's (D-038) ----------------------------------------------------------- #
+# --- the model that answers: the decomposition's ----------------------------------------------------------- #
 
 OPENROUTER_RUN = entity_linking.Linker("openrouter", "qwen/qwen3.5-flash-02-23")
 

@@ -13,7 +13,7 @@ import { AuthRequiredError, fetchSavedOrcids, removeSavedOrcid, saveOrcid, type 
 import { useAuth } from '@/shared/auth';
 
 /*
- * The creator ORCID iD for publishing and retracting (D-035). An account keeps several saved
+ * The creator ORCID iD for publishing and retracting. An account keeps several saved
  * iDs: the person picks one of them or types another, which they may save to the account. The
  * saved list replaces the old one-iD memory of this browser.
  */

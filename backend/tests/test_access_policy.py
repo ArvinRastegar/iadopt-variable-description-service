@@ -1,11 +1,11 @@
-"""access-policy: what a request may do (increment 1, tests gate G-018).
+"""The access policy: what a request may do.
 
-Behavioural tests of ``components/access-policy.md`` (approved under G-017) through its public
+Behavioural tests of the access policy through its public
 seams: the pure ``decide``, ``require`` with the access state replaced through FastAPI's
 dependency overrides, ``ROUTE_CAPABILITIES``, ``GET /api/auth/me`` and the routes over real
 sessions. Identity-provider accounts come from ``AccountStore.ensure_account`` with a synthetic
-issuer and get their session from the auth store, as ``oidc-identity`` will give them one from
-increment 2; nothing talks to a real provider, a model or a registry.
+issuer and get their session from the auth store, as a ROHub sign-in gives them one; nothing
+talks to a real provider, a model or a registry.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 import network_support
-from increment1_support import ISSUER, TempDatabaseTestCase, run_cli, sign_in_as
+from database_support import ISSUER, TempDatabaseTestCase, run_cli, sign_in_as
 from test_records import CLIENT, DRAFT, MATRIX, PIPELINE_RESULT
 
 from app import main
@@ -70,15 +70,15 @@ ORCID = "https://orcid.org/0000-0002-1825-0097"
 NANOPUB = "https://w3id.org/np/RAexampleAccessPolicyNanopub"
 NOT_ACCOUNT_BACKED = dict(account_id=0, account_backed=False)
 
-# Section 5's table: every route of the application with its capability; None is public.
+# Every route of the application with its capability; None is public.
 EXPECTED_ROUTES: Dict[Tuple[str, str], Optional[Capability]] = {
     ("GET", "/api/livez"): None,
     ("GET", "/api/readyz"): None,
     ("GET", "/api/health"): None,
     ("POST", "/api/auth/login"): None,
-    # owner-sign-in, section 3 (the owner's own password route; added at its implementation gate, G-027).
+    # The owner's own password route.
     ("POST", "/api/auth/owner-login"): None,
-    # oidc-identity, section 10 (increment 2).
+    # Signing in with the identity provider.
     ("GET", "/api/auth/login"): None,
     ("GET", "/api/auth/callback"): None,
     ("GET", "/api/auth/end-session"): None,
@@ -89,7 +89,7 @@ EXPECTED_ROUTES: Dict[Tuple[str, str], Optional[Capability]] = {
     ("GET", "/api/auth/verify"): C.SESSION,
     ("GET", "/api/auth/me"): C.SESSION,
     ("POST", "/api/auth/logout"): C.SESSION,
-    # password-change, section 3 (D-065).
+    # An account changes its own password.
     ("POST", "/api/auth/me/password"): C.SESSION,
     ("POST", "/api/events"): C.SESSION,
     ("GET", "/api/docs"): C.SESSION,
@@ -109,7 +109,7 @@ EXPECTED_ROUTES: Dict[Tuple[str, str], Optional[Capability]] = {
     ("GET", "/api/admin/monitoring"): C.VIEW_ACTIVITY,
     ("POST", "/api/admin/alerts/test"): C.MANAGE_ADMINS,
     ("POST", "/api/nanopub/publish"): C.PUBLISH,
-    # D-059: a pasted reference is an admin's; an account retracts its own variables by record.
+    # A pasted reference is an admin's; an account retracts its own variables by record.
     ("POST", "/api/nanopub/retract"): C.RETRACT_ANY,
     ("GET", "/api/publications"): C.SAVE_AND_REVIEW,
     ("POST", "/api/publications/resolve"): C.SAVE_AND_REVIEW,
@@ -124,7 +124,7 @@ EXPECTED_ROUTES: Dict[Tuple[str, str], Optional[Capability]] = {
     ("GET", "/api/admin/users/{user_id}/history"): C.MANAGE_USERS,
     ("POST", "/api/admin/users/{user_id}/block"): C.MANAGE_USERS,
     ("POST", "/api/admin/users/{user_id}/unblock"): C.MANAGE_USERS,
-    # The approval of accounts (the owner, 2026-11-25).
+    # The approval of accounts.
     ("POST", "/api/admin/users/{user_id}/approve"): C.REVIEW_APPLICATIONS,
     ("POST", "/api/admin/users/{user_id}/withdraw-approval"): C.REVIEW_APPLICATIONS,
     ("POST", "/api/admin/users/{user_id}/grant-admin"): C.MANAGE_ADMINS,
@@ -185,7 +185,7 @@ def every_but(allowed: Iterable[Capability], reason: str, message: Optional[str]
 
 
 # ------------------------------------------------------------------------------------------------
-# Sections 2 to 4: the pure decision
+# The pure decision
 # ------------------------------------------------------------------------------------------------
 
 
@@ -310,7 +310,7 @@ class DecisionTests(DecisionAssertions, unittest.TestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Sections 5 and 6: routes, require() and refusals over HTTP
+# Routes, require() and refusals over HTTP
 # ------------------------------------------------------------------------------------------------
 
 
@@ -318,7 +318,7 @@ class RouteTableTests(unittest.TestCase):
     def test_every_route_declares_exactly_its_one_capability(self):
         routes = {(method, route.path): route for route in main.app.routes if isinstance(route, APIRoute) for method in route.methods}
         self.assertEqual(sorted(set(routes) - set(EXPECTED_ROUTES)), [], "routes without a capability")
-        self.assertEqual(sorted(set(EXPECTED_ROUTES) - set(routes)), [], "routes of the contract that are missing")
+        self.assertEqual(sorted(set(EXPECTED_ROUTES) - set(routes)), [], "expected routes the application lacks")
         self.assertEqual(dict(ROUTE_CAPABILITIES), EXPECTED_ROUTES)
         for key, capability in EXPECTED_ROUTES.items():
             with self.subTest(route=key):
@@ -332,7 +332,7 @@ class RouteTableTests(unittest.TestCase):
 
 
 class RequireTests(unittest.TestCase):
-    """``require`` against a stubbed access state: also the reasons no account can reach in increment 1."""
+    """``require`` against a stubbed access state: also the reasons no real account can reach."""
 
     def probe(self, stub: AccessState) -> TestClient:
         app = FastAPI()
@@ -449,7 +449,7 @@ class AccessHttpTestCase(TempDatabaseTestCase):
             })
 
     def retract(self, client: TestClient, record_id: str = "0123456789abcdef") -> Any:
-        """Retract the account's own variable (D-059), the network and the signing stubbed."""
+        """Retract the account's own variable, the network and the signing stubbed."""
         retraction = MagicMock()
         retraction.publish.return_value = ("https://w3id.org/np/RAexampleRetraction", "https://registry.example.org")
         profile = MagicMock(public_key="KEY")
@@ -478,7 +478,7 @@ class LegacyAndProviderAccountTests(AccessHttpTestCase):
         self.assert_capabilities(capabilities, [C.PUBLIC_TOOLS, C.SESSION, C.ACCOUNT_DATA, *OWN_USE], admin_side)
         self.assertEqual((capabilities["decompose"]["uses_left_today"], capabilities["decompose"]["resets_at"]), (None, None))
 
-        for _ in range(4):  # more than the daily allowance of D-033: legacy accounts have no cap
+        for _ in range(4):  # more than the daily allowance of three: legacy accounts have no cap
             self.assertEqual(self.decompose(client).status_code, 200)
         record_id = self.start_record(client)
         steps = (
@@ -512,7 +512,7 @@ class LegacyAndProviderAccountTests(AccessHttpTestCase):
         self.assertEqual(self.rows("SELECT * FROM record_items"), [])
 
     def test_an_identity_provider_admin_keeps_the_admin_capabilities_of_its_role(self):
-        """An admin counts as approved, and nobody is asked for the terms here (the owner, 2026-11-25).
+        """An admin counts as approved, and nobody is asked for the terms here.
         """
         account = self.provider_account("subject-2")
         self.bind_owner("admin")
@@ -534,7 +534,7 @@ class LegacyAndProviderAccountTests(AccessHttpTestCase):
         client = self.client()
         self.login(client, "bob")
         self.store.save_orcid(self.bob["id"], ORCID)
-        self.bind_owner("admin")  # the cutover commands run with an owner bound (D-045)
+        self.bind_owner("admin")  # the cutover commands run with an owner bound
         code, out = run_cli("legacy", "link", "--account", str(self.bob["id"]), "--issuer", ISSUER,
                             "--subject", "bob-subject", "--reason", "Linked for the cutover test.")
         self.assertEqual(code, 0, out)
@@ -602,7 +602,7 @@ class MeTests(AccessHttpTestCase):
         self.assert_me(self.me(bob), "bob", "user")
         self.assert_me(self.me(admin), "admin", "admin")
         self.bind_owner("admin")
-        self.login(admin, "admin", "admin-password")  # owner bind ended the session (owner-sign-in, section 4)
+        self.login(admin, "admin", "admin-password")  # owner bind ended the session
         self.assert_me(self.me(admin), "admin", "owner")
 
     def test_me_reports_the_uses_left_under_a_daily_cap(self):

@@ -2,10 +2,8 @@
 
 For each label in a prediction (simple entities and the parts of asymmetric and symmetric
 systems), asks ``entity_linking`` which Wikidata item, QUDT quantity kind or OM quantity names
-the same concept, and attaches a ``*URI`` / ``*URIs`` field when one is named. The traversal
-and the keys it adds are those documented in ``components/entity-linking.md``; what changed is
-how one label is linked (``decisions.md`` D-032, which supersedes D-006) and, since D-038, that
-the model asked is the one that made the decomposition.
+the same concept, and attaches a ``*URI`` / ``*URIs`` field when one is named. The model asked
+is the one that made the decomposition.
 
 Depends on ``services.entity_linking``, ``services.entity_choice``, ``services.vocabularies`` and
 ``services.prompts`` (for ``strip_all_uri_fields``).
@@ -84,7 +82,7 @@ def enrich_with_uris(pred: Dict[str, Any], linker: Linker = MEASURED_LINKER) -> 
 
     Args:
         pred: The prediction dict.
-        linker: The model that answers the linking question: the decomposition's (D-038), or
+        linker: The model that answers the linking question: the decomposition's, or
             the measured one by default.
 
     Returns:

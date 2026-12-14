@@ -1,10 +1,9 @@
-"""The daily limit on decompositions: its switch, the day it counts by, and the uses it counts (D-021, D-033).
+"""The daily limit on decompositions: its switch, the day it counts by, and the uses it counts.
 
-A slice of ``usage-ledger``. One setting, ``IADOPT_DAILY_DECOMPOSITIONS``, switches the limit on; while it
-is empty nothing is counted or stored, and an account that is not approved may not decompose at all. Whom
-the limit holds for is the access policy's decision: ``app.access.admission`` asks for it and reserves a
-use in one transaction, before a model is called. The functions that read or write uses take the
-connection of their caller's transaction.
+One setting, ``IADOPT_DAILY_DECOMPOSITIONS``, switches the limit on; while it is empty nothing is counted or
+stored, and an account that is not approved may not decompose at all. Whom the limit holds for is the access
+policy's decision: ``app.access.admission`` asks for it and reserves a use in one transaction, before a model
+is called. The functions that read or write uses take the connection of their caller's transaction.
 """
 
 from __future__ import annotations
@@ -102,7 +101,7 @@ def usage_problems() -> List[str]:
 
 
 class Outcome(Enum):
-    """How a counted decomposition ended, and whether its use is given back (D-021).
+    """How a counted decomposition ended, and whether its use is given back.
 
     Attributes:
         label: The class the use keeps.

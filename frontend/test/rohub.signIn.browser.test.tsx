@@ -9,10 +9,10 @@ import mergeCurrentTurtle from '../src/lib/mergeCurrentTurtle.js';
 vi.mock('../src/lib/mergeCurrentTurtle.js', { spy: true });
 
 /*
- * oidc-identity (components/oidc-identity.md, approved under gate G-020), section 13, on the pages:
- * what the sign-in offers, leaving for ROHub with the work kept in this tab, the codes of a refused
- * sign-in, the CSRF token, signing out with and without clearing, and an account whose work is not
- * recorded. Leaving the page is watched, never done. No request reaches a real API.
+ * Signing in with ROHub on the pages: what the sign-in offers, leaving for ROHub with the work kept in
+ * this tab, the codes of a refused sign-in, the CSRF token, signing out with and without clearing, and
+ * an account whose work is not recorded. Leaving the page is watched, never done. No request reaches a
+ * real API.
  */
 
 const TAB_COPY = 'iadopt-workspace-tab-copy';
@@ -321,11 +321,13 @@ test('"Sign out" keeps the draft and goes where the answer says', async () => {
 
 test('"Sign out and clear this browser" asks, then leaves nothing of the work behind', async () => {
   // The second entry.
+  // A draft kept while a published variable is worked on goes too.
+  localStorage.setItem('iadopt-workspace-kept-drafts', JSON.stringify([{ id: 'a', name: 'Kept work', draft: { definition: 'Kept work' } }]));
   await signedInWithWork(() => json({ status: 'ok', end_session_url: '/api/auth/end-session' }));
   await menu().click();
   await page.getByRole('menuitem', { name: 'Sign out and clear this browser' }).click();
   const dialog = page.getByRole('dialog', { name: 'Sign out and clear this browser?' });
-  await expect.element(dialog.getByText(/the draft in the workspace and the remembered ORCID iD. Your publications stay with your account/)).toBeVisible();
+  await expect.element(dialog.getByText(/the draft in the workspace, the drafts kept beside it, and the remembered ORCID iD. Your publications stay with your account/)).toBeVisible();
   await expect.element(dialog.getByText(/Other open tabs of this site keep their work/)).toBeVisible();
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   expect(unsafe().filter((call) => call.path === '/api/auth/logout')).toEqual([]);
@@ -335,7 +337,7 @@ test('"Sign out and clear this browser" asks, then leaves nothing of the work be
   await page.getByRole('menuitem', { name: 'Sign out and clear this browser' }).click();
   await dialog.getByRole('button', { name: 'Sign out and clear' }).click();
   await expect.poll(() => leave.mock.calls).toEqual([['/api/auth/end-session']]);
-  const kept = () => [DRAFT, 'iadopt-creator-orcid', 'iadopt-published-nanopubs'].filter((key) => localStorage.getItem(key) !== null);
+  const kept = () => [DRAFT, 'iadopt-workspace-kept-drafts', 'iadopt-creator-orcid', 'iadopt-published-nanopubs'].filter((key) => localStorage.getItem(key) !== null);
   expect(kept()).toEqual([]);
   expect(sessionStorage.length).toBe(0);
   await expect.element(page.getByText('Your workspace is empty')).toBeVisible();
@@ -345,7 +347,7 @@ test('"Sign out and clear this browser" asks, then leaves nothing of the work be
   await new Promise((resolve) => setTimeout(resolve, 900));
   expect(kept()).toEqual([]);
   expect(sessionStorage.length).toBe(0);
-  // The publications are the account's (D-059): signed out, the page asks to sign in, and lists nothing.
+  // The publications are the account's: signed out, the page asks to sign in, and lists nothing.
   window.location.hash = '#/publications';
   await expect.element(page.getByText('Sign in to see your publications')).toBeVisible();
 });

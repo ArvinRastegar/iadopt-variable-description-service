@@ -1,4 +1,4 @@
-"""The storage errors (app-storage, section 9)."""
+"""The storage errors."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import sqlite3
 
 
 class StorageError(Exception):
-    """Base of the storage errors of section 9, except :class:`StorageBusy`."""
+    """Base of the storage errors, except :class:`StorageBusy`."""
 
 
 class SchemaMismatch(StorageError):

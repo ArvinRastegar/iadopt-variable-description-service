@@ -9,10 +9,9 @@ import { displayName } from '@/shared/auth';
 import { NewPasswordFields } from './NewPasswordFields';
 
 /*
- * The accounts of the admin page (accounts-roles, section 10): role, block state, approval, last
- * login and how each account signs in, with the actions the rules allow the viewer. Accounts that
- * wait for an approval come first. The backend decides every action again; its refusal is shown as
- * the error.
+ * The accounts of the admin page: role, block state, approval, last login and how each account signs in,
+ * with the actions the rules allow the viewer. Accounts that wait for an approval come first. The backend
+ * decides every action again; its refusal is shown as the error.
  */
 
 /** The longest reason the backend keeps. */
@@ -66,7 +65,7 @@ export interface Viewer {
   capabilities: Capabilities;
   /**
    * Whether this deployment signs people in with a password, so that an admin may reset one; where
-   * only ROHub signs people in, the owner's password is changed on the server (owner-sign-in).
+   * only ROHub signs people in, the owner's password is changed on the server.
    */
   passwordSignIn?: boolean;
 }
@@ -78,7 +77,7 @@ export function waitingAccounts(accounts: Account[]): Account[] {
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
 }
 
-/** The actions section 4 of accounts-roles allows the viewer on an account. */
+/** The actions the account rules allow the viewer on an account. */
 function actionsFor(account: Account, viewer: Viewer): Action[] {
   const actions: Action[] = [];
   const isOwner = account.role === 'owner';

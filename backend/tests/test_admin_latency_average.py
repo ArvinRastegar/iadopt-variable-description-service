@@ -7,7 +7,7 @@ half as much as the one ``LATENCY_HALF_LIFE_ACTIONS`` newer. Fully offline.
 from __future__ import annotations
 
 from app.auth import LATENCY_HALF_LIFE_ACTIONS, NOBODY, AuthStore, recency_weighted_average
-from increment1_support import BOOTSTRAP
+from database_support import BOOTSTRAP
 
 
 def test_a_value_weighs_half_as_much_as_the_one_a_half_life_newer():
@@ -23,7 +23,7 @@ def test_the_last_half_life_of_actions_carries_half_the_weight():
 
 
 def dashboard_average(tmp_path, monkeypatch, latencies_oldest_first):
-    for name, value in BOOTSTRAP.items():  # an empty database starts only with a first admin (D-045)
+    for name, value in BOOTSTRAP.items():  # an empty database starts only with a first admin
         monkeypatch.setenv(name, value)
     store = AuthStore(db_path=tmp_path / "auth.db", enabled=True, session_secret="x", cookie_secure=False)
     store.init()

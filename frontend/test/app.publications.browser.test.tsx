@@ -5,11 +5,12 @@ import { toast } from 'sonner';
 import { applyPreNanopubSettingsToTurtle } from '../src/lib/applyPreNanopubSettingsToTurtle.js';
 
 /*
- * The account's publications (D-059), through the real interface against a fake backend. The list is the
+ * The account's publications, through the real interface against a fake backend. The list is the
  * service's; each status is the nanopublication network's, and the network's problems are shown apart from the
  * service's own errors. A published variable opens from the list as a new version: the workspace carries on with
- * its record and the version the network holds, and publishing names the version it replaces. No request reaches a
- * real API or the network.
+ * its record and the version the network holds, and publishing names the version it replaces. While a decomposition
+ * runs, whose result would take the opened variable's place, nothing opens until it ends or is stopped. No request
+ * reaches a real API or the network.
  */
 
 const RECORD = 'bbbbbbbbbbbbbbbb';
@@ -57,6 +58,7 @@ function fakeBackend(answers: {
   publications: () => Response;
   latest?: () => Response;
   resolve?: (body: Record<string, unknown>) => Response | Promise<Response>;
+  decompose?: (signal?: AbortSignal | null) => Response;
 }) {
   const calls: Call[] = [];
   let version = 2;
@@ -73,6 +75,9 @@ function fakeBackend(answers: {
     if (path === '/api/publications' && method === 'GET') return answers.publications();
     if (path === `/api/publications/${RECORD}/latest` && answers.latest) return answers.latest();
     if (path === '/api/publications/resolve' && method === 'POST' && answers.resolve) return answers.resolve(body);
+    if (path === '/api/decompose/stream' && method === 'POST' && answers.decompose) return answers.decompose(options.signal);
+    // The check beside every decomposition; what it finds does not matter here.
+    if (path === '/api/catalogue/lookup' && method === 'POST') return json({ detail: 'The catalogue is not checked here.' }, 503);
     if (path === '/api/records' && method === 'POST') return json({ record_id: 'ffffffffffffffff', version: 0 }, 201);
     if (path === `/api/records/${RECORD}/events` && method === 'POST') {
       if (typeof body.turtle === 'string') version += 1;
@@ -289,4 +294,223 @@ test('a slow check of a published IRI does not replace what was opened meanwhile
   await new Promise((settled) => setTimeout(settled, 500));
   await expect.element(review.getByRole('button', { name: /^river water/ })).toBeVisible();
   expect(api.calls.filter((call) => call.path === '/api/records').map((call) => call.body.turtle)).toEqual([other]);
+});
+
+/**
+ * A decomposition that streams `words`, if any, then waits until the test ends it (with a failure) or the page stops
+ * it, which closes the stream as a stopped fetch does.
+ */
+function heldDecomposition(words: string | null = '{"variable"') {
+  let end = () => {};
+  let signal: AbortSignal | null | undefined;
+  const decompose = (given?: AbortSignal | null) => {
+    signal = given;
+    const line = (event: Record<string, unknown>) => new TextEncoder().encode(`${JSON.stringify(event)}\n`);
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        if (words) controller.enqueue(line({ type: 'raw_delta', delta: words }));
+        end = () => {
+          controller.enqueue(line({ type: 'error', detail: 'The model is not available.' }));
+          controller.close();
+        };
+        given?.addEventListener('abort', () => controller.error(new DOMException('The decomposition was stopped.', 'AbortError')));
+      },
+    });
+    return new Response(body, { status: 200, headers: { 'Content-Type': 'application/x-ndjson' } });
+  };
+  return { decompose, end: () => end(), stopped: () => Boolean(signal?.aborted) };
+}
+
+const WAITS = 'Opening waits until the decomposition ends.';
+
+async function startDecomposition() {
+  await userEvent.fill(page.getByLabelText('Variable definition'), 'Dissolved oxygen in sea water');
+  await page.getByRole('button', { name: /^Decompose/ }).click();
+  await expect.element(page.getByText('Decomposing your definition')).toBeVisible();
+}
+
+async function openPublications() {
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Publications', exact: true }).click();
+  await expect.element(page.getByRole('heading', { level: 1, name: 'Publications' })).toBeVisible();
+}
+
+async function openStartPage() {
+  await page.getByRole('link', { name: 'I-ADOPT Variable Description Service, start page' }).click();
+  await expect.element(page.getByLabelText('Variable definition')).toBeVisible();
+}
+
+const listed = () => json({
+  publications: [entry('current'), entry('retracted', { record_id: 'dddddddddddddddd', label: 'withdrawn one' })],
+  network_problem: null,
+  checked_at: '2026-11-29T10:00:00+00:00',
+});
+
+test('New version and Copy as new wait while a decomposition runs, and the page says so', async () => {
+  const run = heldDecomposition();
+  fakeBackend({ publications: listed, decompose: run.decompose });
+  await mount('#/');
+  await startDecomposition();
+  await openPublications();
+
+  const newVersion = page.getByRole('button', { name: 'New version' });
+  const copy = page.getByRole('button', { name: 'Copy as new' });
+  await expect.element(newVersion).toBeDisabled();
+  await expect.element(copy).toBeDisabled();
+  await expect.element(page.getByText(WAITS)).toBeVisible();
+
+  run.end();
+  await expect.element(newVersion).toBeEnabled();
+  await expect.element(copy).toBeEnabled();
+  expect(page.getByText(WAITS).query()).toBeNull();
+});
+
+test('Open a published variable waits while a decomposition runs', async () => {
+  const run = heldDecomposition();
+  fakeBackend({ publications: listed, decompose: run.decompose });
+  await mount('#/');
+  await startDecomposition();
+  await openStartPage();
+
+  const openLink = page.getByRole('button', { name: 'Open a published variable' });
+  await expect.element(openLink).toBeDisabled();
+  await expect.element(page.getByText(WAITS)).toBeVisible();
+
+  run.end();
+  await expect.element(openLink).toBeEnabled();
+});
+
+test('Open file, Paste Turtle and the example wait while a decomposition runs', async () => {
+  // No words yet, so that emptying the definition shows the example.
+  const run = heldDecomposition(null);
+  fakeBackend({ publications: listed, decompose: run.decompose });
+  await mount('#/');
+  await startDecomposition();
+  await openStartPage();
+
+  await expect.element(page.getByRole('button', { name: 'Open file' })).toBeDisabled();
+  await expect.element(page.getByRole('button', { name: 'Paste Turtle' })).toBeDisabled();
+  await userEvent.clear(page.getByLabelText('Variable definition'));
+  const example = page.getByRole('button', { name: 'Open', exact: true });
+  await expect.element(example).toBeDisabled();
+
+  run.end();
+  await expect.element(page.getByRole('button', { name: 'Paste Turtle' })).toBeEnabled();
+  await expect.element(example).toBeEnabled();
+});
+
+test('a copy still being read when a decomposition begins is not opened', async () => {
+  let answer: (response: Response) => void = () => {};
+  const run = heldDecomposition();
+  const api = fakeBackend({
+    publications: listed,
+    resolve: () => new Promise<Response>((resolve) => { answer = resolve; }),
+    decompose: run.decompose,
+  });
+  await mount('#/');
+  await userEvent.fill(page.getByLabelText('Variable definition'), 'Dissolved oxygen in sea water');
+  await openPublications();
+  await page.getByRole('button', { name: 'Copy as new' }).click();
+  await expect.poll(() => api.calls.some((call) => call.path === '/api/publications/resolve')).toBe(true);
+  // The definition was written before: only the decomposition begins while the copy is read.
+  await openStartPage();
+  await page.getByRole('button', { name: /^Decompose/ }).click();
+  await expect.element(page.getByText('Decomposing your definition')).toBeVisible();
+
+  answer(json({ ...YOURS, status: 'retracted', head: null }));
+  await expect.element(page.getByText('The published variable wasn’t opened')).toBeVisible();
+  // The decomposition keeps the workspace and its definition, which an opening copy would have emptied, and no record
+  // starts for the copy.
+  await new Promise((settled) => setTimeout(settled, 500));
+  await expect.element(page.getByText('Decomposing your definition')).toBeVisible();
+  await expect.element(page.getByRole('complementary', { name: 'Definition and review' }).getByText('Dissolved oxygen in sea water', { exact: true })).toBeVisible();
+  expect(page.getByText('Opened as a copy').query()).toBeNull();
+  expect(api.calls.some((call) => call.path === '/api/records')).toBe(false);
+});
+
+test('a link still being read in "Open a published variable" when a decomposition begins is not opened', async () => {
+  let answer: (response: Response) => void = () => {};
+  const run = heldDecomposition();
+  const api = fakeBackend({
+    publications: listed,
+    resolve: () => new Promise<Response>((resolve) => { answer = resolve; }),
+    decompose: run.decompose,
+  });
+  await mount('#/');
+  await userEvent.fill(page.getByLabelText('Variable definition'), 'Dissolved oxygen in sea water');
+  await page.getByRole('button', { name: 'Open a published variable' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Open a published variable' });
+  await userEvent.fill(dialog.getByLabelText('Link'), IRI);
+  await dialog.getByRole('button', { name: 'Open', exact: true }).click();
+  await expect.poll(() => api.calls.some((call) => call.path === '/api/publications/resolve')).toBe(true);
+  // The person leaves the waiting dialog, as the browser's Back does, and starts a decomposition in the workspace.
+  window.location.hash = '#/workspace';
+  await page.getByRole('button', { name: /^Decompose/ }).click();
+  await expect.element(page.getByText('Decomposing your definition')).toBeVisible();
+
+  answer(json({ ...YOURS, status: 'retracted', head: null }));
+  await expect.element(page.getByText('The published variable wasn’t opened')).toBeVisible();
+  await new Promise((settled) => setTimeout(settled, 500));
+  await expect.element(page.getByRole('complementary', { name: 'Definition and review' }).getByText('Dissolved oxygen in sea water', { exact: true })).toBeVisible();
+  expect(page.getByText('Opened as a copy').query()).toBeNull();
+  expect(api.calls.some((call) => call.path === '/api/records')).toBe(false);
+});
+
+test('the start page offers Stop beside "Decomposing…", which ends the run', async () => {
+  const run = heldDecomposition();
+  fakeBackend({ publications: listed, decompose: run.decompose });
+  await mount('#/');
+  await startDecomposition();
+  await openStartPage();
+  // The definition's own Stop, apart from the one in the Turtle card's waiting line.
+  const form = page.elementLocator(page.getByLabelText('Variable definition').element().closest('form')!);
+  await expect.element(form.getByRole('button', { name: /^Decomposing/ })).toBeDisabled();
+  await form.getByRole('button', { name: 'Stop the decomposition' }).click();
+  await expect.element(page.getByText('Decomposition stopped')).toBeVisible();
+  expect(run.stopped()).toBe(true);
+  await expect.element(form.getByRole('button', { name: /^Decompose/ })).toBeEnabled();
+});
+
+test('a decomposition stopped from Publications ends in the page at once, without a failure, and the variable then opens', async () => {
+  const run = heldDecomposition();
+  fakeBackend({
+    publications: listed,
+    decompose: run.decompose,
+    latest: () => json({
+      record_id: RECORD,
+      version: 2,
+      stored_turtle: DESCRIPTION(IRI),
+      turtle: DESCRIPTION(IRI),
+      head: HEAD,
+      status: 'current',
+      variable_uri: IRI,
+      label: 'dissolved oxygen in water',
+      marked_version: 2,
+      mark_holds: true,
+    }),
+  });
+  await mount('#/');
+  await startDecomposition();
+  // The workspace offers Stop beside "Decomposing…".
+  const review = page.getByRole('complementary', { name: 'Definition and review' });
+  await expect.element(review.getByRole('button', { name: 'Stop the decomposition' })).toBeVisible();
+  await openPublications();
+  await expect.element(page.getByRole('button', { name: 'New version' })).toBeDisabled();
+
+  await page.getByRole('button', { name: 'Stop the decomposition' }).click();
+  await expect.element(page.getByText('Decomposition stopped')).toBeVisible();
+  expect(run.stopped()).toBe(true);
+  await expect.poll(() => page.getByText(WAITS).query()).toBeNull();
+  // Nothing failed: the workspace keeps the definition and shows no failure.
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Workspace', exact: true }).click();
+  await expect.element(review.getByText('Dissolved oxygen in sea water', { exact: true })).toBeVisible();
+  expect(page.getByText('Decomposition failed').query()).toBeNull();
+  await openPublications();
+
+  await page.getByRole('button', { name: 'New version' }).click();
+  await expect.element(page.getByText(/Opened dissolved oxygen in water/)).toBeVisible();
+  // Nothing of the stopped run comes later to take the variable's place.
+  await new Promise((settled) => setTimeout(settled, 500));
+  await expect.element(page.getByRole('group', { name: 'I-ADOPT diagram of dissolved oxygen in water' })).toBeVisible();
 });

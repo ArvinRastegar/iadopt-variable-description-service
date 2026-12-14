@@ -18,12 +18,15 @@ import {
 } from '@/shared/api';
 import { useAuth } from '@/shared/auth';
 import { NetworkProblem, networkAdvice, networkTitle, shortNanopub } from '../components/NetworkProblem';
-import { useOpenPublished } from '../components/OpenPublished';
+import { notOpenedToast, useOpenPublished } from '../components/OpenPublished';
 import { OrcidPicker, useOrcidChoice } from '../components/OrcidPicker';
+import { OpeningWaits } from '../components/StopDecomposition';
+import { navigate } from '../router';
 import { usePublications } from '../state/publications';
+import { useWorkspace } from '../state/workspace';
 
 /*
- * The account's published variables, on every device it signs in on (D-059). This service lists whose they are;
+ * The account's published variables, on every device it signs in on. This service lists whose they are;
  * the nanopub network says which version is current and whether one was retracted, so each status is the
  * network's. A variable that was replaced or retracted stays listed with its earlier versions.
  */
@@ -59,6 +62,7 @@ export function PublicationsPage() {
   const auth = useAuth();
   const { entries, loading, loadError, networkProblem, refresh } = usePublications();
   const published = useOpenPublished();
+  const { contentMark } = useWorkspace();
   const [filter, setFilter] = React.useState<Filter>('all');
   const [query, setQuery] = React.useState('');
   const [target, setTarget] = React.useState<PublishedVariable | null>(null);
@@ -91,7 +95,7 @@ export function PublicationsPage() {
     if (!needle) return true;
     return [entry.label, entry.variable_uri, ...entry.publications.map((p) => p.nanopub_uri)].some((value) => value?.toLowerCase().includes(needle));
   });
-  // An account waiting for approval asks an admin to retract (access-policy, retract_own).
+  // An account waiting for approval asks an admin to retract (it lacks `retract_own`).
   const canRetract = Boolean(auth.user) && auth.retractRefusal === null;
   const retractHint = auth.user && auth.retractRefusal && list.some(editable) ? auth.retractRefusal : null;
 
@@ -106,8 +110,14 @@ export function PublicationsPage() {
 
   async function openCopy(entry: PublishedVariable) {
     setOpening(entry.record_id);
+    const mark = contentMark();
     try {
       const found = await auth.runProtected(() => resolvePublication(currentNanopub(entry)), 'open a published variable');
+      // As for a new version: what changed while the network was asked, such as a decomposition that began, stays.
+      if (mark !== contentMark()) {
+        notOpenedToast();
+        return;
+      }
       await published.copy(found.turtle, entry.network.status === 'retracted' ? 'retracted' : 'forked');
     } catch (error) {
       console.error(error);
@@ -138,6 +148,9 @@ export function PublicationsPage() {
           </Button>
         </div>
       </div>
+
+      {auth.user && <OpeningWaits />}
+      {auth.user && <KeptDrafts />}
 
       {!auth.user ? (
         <Callout tone="info" title="Sign in to see your publications">
@@ -249,6 +262,8 @@ function PublicationRow({
   onCopy: () => void;
   onRetract: () => void;
 }) {
+  // A decomposition's result would take the place of the variable opened meanwhile.
+  const { decomposing } = useWorkspace();
   const status = STATUS[entry.network.status] ?? STATUS.unknown;
   const head = currentNanopub(entry);
   const latest = entry.publications[entry.publications.length - 1];
@@ -310,11 +325,11 @@ function PublicationRow({
             </a>
           </Button>
           {editable(entry) ? (
-            <Button variant="outline" size="sm" disabled={busy} onClick={onEdit}>
+            <Button variant="outline" size="sm" disabled={busy || decomposing} onClick={onEdit}>
               {busy ? <Spinner /> : <PencilIcon className="size-3.5" aria-hidden="true" />}New version
             </Button>
           ) : entry.network.status === 'retracted' || entry.network.status === 'forked' ? (
-            <Button variant="outline" size="sm" disabled={busy} onClick={onCopy}>
+            <Button variant="outline" size="sm" disabled={busy || decomposing} onClick={onCopy}>
               {busy ? <Spinner /> : <CopyIcon className="size-3.5" aria-hidden="true" />}Copy as new
             </Button>
           ) : null}
@@ -422,5 +437,55 @@ function RetractSheet({
         </SheetFooter>
       </SheetContent>
     </Sheet>
+  );
+}
+
+/**
+ * The person's drafts that openings from Similar variables replaced. They are kept on this device, not with the
+ * account, and listed here for a signed-in account.
+ */
+function KeptDrafts() {
+  const workspace = useWorkspace();
+  if (!workspace.keptDrafts.length) return null;
+  return (
+    <section aria-labelledby="kept-drafts-heading" className="flex flex-col gap-2 rounded-[14px] border border-border bg-surface px-[18px] pt-4 pb-2 shadow-xs">
+      <div className="flex flex-col gap-1">
+        <h2 id="kept-drafts-heading" className="m-0 text-[15px] leading-[22px] font-semibold">Drafts on this device</h2>
+        <p className="m-0 text-[13px] text-muted-foreground">
+          Your work that a variable opened from Similar variables replaced. It stays on this device until you open it again or discard it.
+        </p>
+      </div>
+      <ul aria-label="Kept drafts" className="m-0 flex list-none flex-col divide-y divide-border p-0">
+        {workspace.keptDrafts.map((kept) => {
+          const keptAt = new Date(kept.savedAt ?? '');
+          return (
+            <li key={kept.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2.5">
+              <div className="flex min-w-0 flex-col">
+                <span className="line-clamp-2 font-medium break-words">“{kept.name}”</span>
+                {!Number.isNaN(keptAt.getTime()) && (
+                  <span className="text-xs text-muted-foreground">Kept {keptAt.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</span>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  // A decomposition's result would take its place.
+                  disabled={workspace.decomposing}
+                  aria-label={`Open “${kept.name}” in the workspace`}
+                  onClick={() => {
+                    workspace.restoreKept(kept.id);
+                    navigate('workspace');
+                  }}
+                >
+                  Open in workspace
+                </Button>
+                <Button size="sm" variant="ghost" aria-label={`Discard “${kept.name}”`} onClick={() => workspace.discardKept(kept.id)}>Discard</Button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }

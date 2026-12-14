@@ -1,12 +1,12 @@
 """Decomposition routes: model options, non-streaming and streaming decompose.
 
-For a signed-in account every run starts a decomposition record (D-036): the run, every
-request it sent to a model (D-037, stage 2), and its draft as version 0. The audit log keeps
+For a signed-in account every run starts a decomposition record: the run, every
+request it sent to a model, and its draft as version 0. The audit log keeps
 the model choice, timing and errors of a run, and no longer the definition or the result,
-which the record holds (D-024).
+which the record holds.
 
 A run of an account under the daily limit, which is switched off unless a setting is set, reserves a
-use before any model is called; how it ends decides whether the use is kept or given back (D-021).
+use before any model is called; how it ends decides whether the use is kept or given back.
 """
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ _CLIENT_ERROR = re.compile(r"HTTP (4\d\d)")
 """How the call log names a provider's answer with a client error (``services.llm.call_error``)."""
 
 _TRANSIENT = {"408", "409", "429"}
-"""The client errors that pass, which are worth another try (D-020)."""
+"""The client errors that pass, which are worth another try."""
 
 _NEVER_SENT = re.compile(
     r"(MissingSchema|InvalidSchema|InvalidURL|InvalidHeader|UnicodeEncodeError|ValueError: Invalid header value)\b"
@@ -105,7 +105,7 @@ def _reserve(user: Dict[str, Any], req: DecomposeRequest) -> Use:
 
 
 def _failure(calls: Sequence[ModelCall]) -> Outcome:
-    """Say how a run ended that gave no result (D-021): it counts when a model may have worked on it.
+    """Say how a run ended that gave no result: it counts when a model may have worked on it.
 
     Args:
         calls: The requests the run sent to a model.
@@ -363,8 +363,6 @@ def decompose_stream(
                 error=error_detail,
             )
 
-    if daily_limit() is None:
-        return StreamingResponse(audited_events(), media_type=NDJSON)
     return RunResponse(audited_events(), use)
 
 

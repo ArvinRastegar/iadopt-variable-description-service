@@ -1,7 +1,7 @@
 import type { PublishedVariable } from '@/shared/api';
 
 /*
- * When the Publications list asks the service again by itself (D-059): while a publication or retraction is on its
+ * When the Publications list asks the service again by itself: while a publication or retraction is on its
  * way to the network, and while the network doesn't answer. Planned again after every answer, a failed one too, so
  * one failed answer doesn't end it; each publication or retraction gets its own time to arrive.
  */

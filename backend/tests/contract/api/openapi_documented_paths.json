@@ -47,5 +47,5 @@
     "ValidationError"
   ],
   "path_count": 18,
-  "note": "Phase 1: functional API now fully described in OpenAPI (was 6 paths at Phase 0). docs/redoc/openapi.json remain include_in_schema=False by design."
+  "note": "The functional API is fully described in OpenAPI. docs/redoc/openapi.json remain include_in_schema=False by design."
 }

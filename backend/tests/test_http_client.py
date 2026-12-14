@@ -1,4 +1,4 @@
-"""The shared outbound HTTP session identifies the service, as Wikimedia asks of clients (D-032). Fully offline."""
+"""The shared outbound HTTP session identifies the service, as Wikimedia asks of clients. Fully offline."""
 
 from __future__ import annotations
 

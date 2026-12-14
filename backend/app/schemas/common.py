@@ -1,11 +1,11 @@
 """Shared field types, constraints, and normalization helpers for the schemas package.
 
 This module is a leaf dependency: it imports nothing from the rest of the app, so
-``schemas`` stays at the bottom of the Phase-2 layering (routers → services →
+``schemas`` stays at the bottom of the layering (routers → services →
 clients → core/schemas).
 
 It defines the reusable ``Annotated`` types and the ORCID/URI normalization
-functions that the brief calls for. The normalization helpers mirror the existing
+functions. The normalization helpers mirror the existing
 behavior in ``app.main`` (``_normalize_orcid``, ``_orcid_suffix``) exactly so that
 introducing them changes no output. They are intended for *internal/domain* models;
 they are deliberately NOT attached as mutating validators to request models, because

@@ -1,4 +1,4 @@
-"""Connections and transactions (app-storage, section 3).
+"""Connections and transactions.
 
 Every connection the application opens to its database comes from here: foreign keys on, the WAL
 journal, a busy timeout of 30 seconds and rows readable by column name. ``sqlite3.connect`` is
@@ -16,7 +16,7 @@ from ..core.config import settings
 from .errors import StorageBusy, is_busy
 
 BUSY_TIMEOUT_SECONDS = 30.0
-"""How long a connection waits for a lock before :class:`StorageBusy` (section 3)."""
+"""How long a connection waits for a lock before :class:`StorageBusy`."""
 
 
 def database_path(path: Optional[pathlib.Path] = None) -> pathlib.Path:
@@ -54,7 +54,7 @@ def _prepare(conn: sqlite3.Connection) -> None:
 
 
 def connect(path: Optional[pathlib.Path] = None, *, busy_timeout: float = BUSY_TIMEOUT_SECONDS) -> sqlite3.Connection:
-    """Open a connection with the connection policy of section 3.
+    """Open a connection with the connection policy.
 
     Foreign keys on, the WAL journal, the busy timeout and rows readable by column name. Every
     module gets its connections here; nothing else in ``app/`` calls ``sqlite3.connect``. Raises

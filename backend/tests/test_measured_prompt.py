@@ -1,6 +1,6 @@
 """The measured prompt renderer reproduces the prompt the lab measured, byte for byte.
 
-The golden is the layout-B prompt of D-042 for one target definition. That the golden itself is right is checked in
+The golden is the layout-B prompt for one target definition. That the golden itself is right is checked in
 ``test_measured_provenance.py``.
 """
 

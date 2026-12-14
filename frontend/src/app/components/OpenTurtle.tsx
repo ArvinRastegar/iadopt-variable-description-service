@@ -11,7 +11,7 @@ import { navigate } from '../router';
 import { useWorkspace } from '../state/workspace';
 import { OpenPublishedButton, OpenPublishedDialog, useOpenPublished } from './OpenPublished';
 
-/** A published variable's IRI, made from its first nanopublication's artifact code (D-057). */
+/** A published variable's IRI, made from its first nanopublication's artifact code. */
 const PUBLISHED_VARIABLE = /https:\/\/w3id\.org\/iadopt\/variable\/RA[A-Za-z0-9_-]{43}/;
 
 /**
@@ -189,11 +189,13 @@ function PasteTurtleDialog({
 }
 
 export function OpenTurtleButtons({ open }: { open: ReturnType<typeof useOpenTurtle> }) {
+  // A decomposition's result would take the place of what they open.
+  const { decomposing } = useWorkspace();
   return (
     <div className="flex flex-wrap gap-2">
-      <Button variant="outline" size="sm" onClick={open.openFile}><FileUpIcon aria-hidden="true" />Open file</Button>
-      <Button variant="outline" size="sm" onClick={open.openPaste}><ClipboardPasteIcon aria-hidden="true" />Paste Turtle</Button>
-      <OpenPublishedButton onClick={() => void open.openLink()} />
+      <Button variant="outline" size="sm" disabled={decomposing} onClick={open.openFile}><FileUpIcon aria-hidden="true" />Open file</Button>
+      <Button variant="outline" size="sm" disabled={decomposing} onClick={open.openPaste}><ClipboardPasteIcon aria-hidden="true" />Paste Turtle</Button>
+      <OpenPublishedButton disabled={decomposing} onClick={() => void open.openLink()} />
     </div>
   );
 }

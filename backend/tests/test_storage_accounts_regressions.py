@@ -1,7 +1,7 @@
-"""Regression tests for what the review of the increment-1 implementation found (gate G-019).
+"""Regression tests for what a review of the storage and accounts code found.
 
-They add cases to criteria of the approved contracts (G-017) that the approved tests (G-018) do not
-reach, and change none of those tests. Temporary files only; nothing reaches a model or a registry.
+They add cases the storage and account tests do not reach, and change none of those tests.
+Temporary files only; nothing reaches a model or a registry.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ import time
 from typing import Any, Dict, List
 
 import previous_image
-from increment1_support import BACKEND, ISSUER, MiB, TempDatabaseTestCase, free_space, run_cli
+from database_support import BACKEND, ISSUER, MiB, TempDatabaseTestCase, free_space, run_cli
 
 from app import storage
 from app.accounts import AccountStore

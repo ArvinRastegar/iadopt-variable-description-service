@@ -3,7 +3,7 @@
 These guard the one failure a byte-exactness test cannot catch by itself: a golden produced wrongly, which the
 renderer's test then agrees with. The artifacts (template, schema and the 25 demonstrations) were extracted from the
 lab's study document in September: rebuilt in that layout (A) they must still give the prompt printed there. The
-golden is the layout-B prompt of D-042: it must rebuild from the same artifacts under layout B's rules, written out
+golden is the layout-B prompt: it must rebuild from the same artifacts under layout B's rules, written out
 here independently of the app, and carry the checksum of the prompt the 2026-11-18 side test sent. See
 ``fixtures/PROVENANCE.md``.
 
@@ -31,7 +31,7 @@ GOLDEN = FIXTURES / "measured_prompt_golden.txt"
 TARGET = FIXTURES / "measured_target_definition.txt"
 
 CHECKSUMS = {
-    # Layout B (D-042): the prompt the side test sent for TARGET, and its examples block.
+    # Layout B: the prompt the side test sent for TARGET, and its examples block.
     "prompt": "6b6f4823ca76178b027d1b07436140b9915eb66229a7f6369a07c310beff8da4",
     "examples_block": "691caf47264f071ba5c7dca1ade48c66d8a928e8fa1821f73df727d20708eef3",
     # Recorded 2026-09-14 by backend/tools/extract_measured_artifacts.py.

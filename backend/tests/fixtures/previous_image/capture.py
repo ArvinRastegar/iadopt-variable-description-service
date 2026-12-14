@@ -1,8 +1,7 @@
 """Capture the SQL the previous image (application commit ``de1a7af``) runs, as a test fixture.
 
-The increment-1 tests replay these statements on files the new code migrated
-(``AC-app-storage-011``, ``AC-accounts-roles-016``): the previous image must keep working on a
-migrated file until the owner purges legacy passwords (D-017).
+The storage and account tests replay these statements on files the new code migrated: the
+previous image must keep working on a migrated file until the owner purges legacy passwords.
 
 The script runs the stores of ``backend/app`` through a connection that logs every call, in the
 order the previous image makes them: startup twice (creating, then re-promoting the bootstrap

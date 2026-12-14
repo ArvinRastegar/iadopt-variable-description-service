@@ -1,6 +1,6 @@
 """The nanopub network, read: which version of a published variable is current, and whether it was retracted.
 
-The network has the final say on what is published (D-059). This service keeps only who owns a variable and the
+The network has the final say on what is published. This service keeps only who owns a variable and the
 history of the work; it never stores a status of its own.
 
 Status comes from the Knowledge Pixels query service's ``meta`` repository (``NANOPUB_QUERY_URL``, by default the

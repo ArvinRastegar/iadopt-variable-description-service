@@ -5,7 +5,8 @@ import { toast } from 'sonner';
 /*
  * While another definition is decomposed, the workspace does not show the previous result as the
  * one being made: the header names the new definition, the previous identifier goes, and the Run
- * and Review panels wait for the new result. A run that fails brings the previous result back.
+ * and Review panels wait for the new result. A run that fails, or is stopped, brings the previous
+ * result back.
  * No request reaches a real API.
  */
 
@@ -45,7 +46,11 @@ beforeEach(() => {
     if (path === '/api/decompose/stream') {
       runs += 1;
       if (runs > 1) {
-        await new Promise<void>((resolve) => { goOn = resolve; });
+        // As a browser's fetch does, a stop rejects the request that waits for its answer.
+        await new Promise<void>((resolve, reject) => {
+          goOn = resolve;
+          options.signal?.addEventListener('abort', () => reject(new DOMException('The decomposition was stopped.', 'AbortError')));
+        });
         return json({ detail: 'The model is not available.' }, 502);
       }
       const result = { raw_llm_output: '{}', parsed_json: {}, schema_valid: true, validation_errors: [], enriched_json: {}, ttl: FIRST, record_id: null };
@@ -110,4 +115,29 @@ test('while another definition is decomposed, the previous result is not shown a
   await expect.element(identifier).toBeVisible();
   await expect.element(run).toBeVisible();
   await expect.element(review).toBeVisible();
+});
+
+test('a run that is stopped brings the previous result back, as a failed one does', async () => {
+  await mountApp();
+  await userEvent.fill(page.getByLabelText('Variable definition'), 'Dissolved oxygen in lake water');
+  await page.getByRole('button', { name: /^Decompose/ }).click();
+  const heading = page.getByRole('heading', { level: 1 });
+  const identifier = page.getByText('first-run', { exact: true });
+  await expect.element(identifier).toBeVisible();
+
+  const definition = page.getByRole('region', { name: 'Definition', exact: true });
+  await definition.getByRole('button', { name: 'Edit' }).click();
+  await userEvent.fill(definition.getByLabelText('Variable definition'), 'Maximum daily air temperature at 2 meters');
+  await definition.getByRole('button', { name: /^Run again/ }).click();
+  await expect.poll(() => goOn).not.toBeNull();
+  await definition.getByRole('button', { name: 'Stop the decomposition' }).click();
+
+  await expect.element(page.getByText('Decomposition stopped')).toBeVisible();
+  await expect.element(heading).toHaveTextContent('dissolved oxygen in water');
+  await expect.element(identifier).toBeVisible();
+  await expect.element(page.getByRole('region', { name: 'Run', exact: true })).toBeVisible();
+  expect(page.getByText('Decomposition failed').query()).toBeNull();
+  // The earlier Turtle stays, not only its drawing.
+  await page.getByRole('tab', { name: /Turtle/ }).click();
+  await expect.element(page.getByRole('textbox', { name: 'Turtle' })).toHaveTextContent('first-run');
 });

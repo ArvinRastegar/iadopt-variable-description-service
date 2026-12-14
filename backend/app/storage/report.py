@@ -1,4 +1,4 @@
-"""The database's status report (app-storage, section 6)."""
+"""The database's status report."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ _AUTO_VACUUM = {0: "none", 1: "full", 2: "incremental"}
 
 
 def status(path: Optional[pathlib.Path] = None) -> Dict[str, Any]:
-    """Report the database's size, space and migrations without writing (section 6).
+    """Report the database's size, space and migrations without writing.
 
     Keys: ``path``, ``file_bytes``, ``wal_bytes``, ``free_bytes``, ``page_size``,
     ``page_count``, ``free_pages``, ``auto_vacuum`` (``none``, ``full`` or ``incremental``),

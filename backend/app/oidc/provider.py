@@ -1,4 +1,4 @@
-"""The identity provider: its metadata, its keys and the code exchange (oidc-identity, sections 4, 6 and 7).
+"""The identity provider: its metadata, its keys and the code exchange.
 
 Every request to the provider goes through :func:`send`: TLS verified, no redirect followed, at most
 10 seconds and 1 MiB. One read of the metadata serves everyone who waits for it, a failed read is

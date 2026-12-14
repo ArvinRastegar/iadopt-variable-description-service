@@ -307,7 +307,7 @@ function AdminPage() {
 }
 
 /**
- * An admin's retraction by a pasted reference (D-059). Only a nanopublication signed with this service's key can be
+ * An admin's retraction by a pasted reference. Only a nanopublication signed with this service's key can be
  * retracted at all: a retraction counts only when the key that signed the original signs it too, so variables made
  * in Nanodash, with their creator's own key, are retracted there.
  */
@@ -414,7 +414,7 @@ function checkLabel(key: string): string {
 }
 
 /**
- * Monitoring, in one place (D-062). Gatus checks the site, the backend and the outside services every few minutes,
+ * Monitoring, in one place. Gatus checks the site, the backend and the outside services every few minutes,
  * runs tell it when they go to the fallback or fail there, and it alone posts to the team's chat: when a check fails
  * and again when it passes. Admins see each check with its latest result, which the backend reads in the cluster, so
  * nobody needs the VPN. The owner also checks the models live and sends a test alert.

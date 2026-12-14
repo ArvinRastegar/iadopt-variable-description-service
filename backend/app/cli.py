@@ -1,10 +1,8 @@
 """Operator commands, run in the backend container with the server's settings.
 
-``python -m app.cli db status|migrate|backup|reclaim`` (``components/app-storage.md``, section 7),
-``owner bind|rebind`` and ``legacy show|link|fold|purge-passwords``
-(``components/accounts-roles.md``, sections 5 and 8), ``owner password``
-(``components/owner-sign-in.md``, section 6), ``oidc check``
-(``components/keycloak-deployment.md``, section 5), ``publications adopt`` (D-059). Each is safe
+``python -m app.cli db status|migrate|backup|reclaim``, ``owner bind|rebind``,
+``legacy show|link|fold|purge-passwords``, ``owner password``, ``oidc check`` and
+``publications adopt``. Each is safe
 beside a running backend. Exit codes: 0 on success, 1 on a refusal or failure (with the error's
 name and message), 2 on a usage error.
 """
@@ -318,7 +316,7 @@ def _parser() -> argparse.ArgumentParser:
         help="also see that this callback is refused; may be given several times",
     )
 
-    publications = _group(groups, "publications", "Variables this service published (D-059).")
+    publications = _group(groups, "publications", "Variables this service published.")
     adopt = _command(
         publications,
         "adopt",

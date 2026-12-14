@@ -1,4 +1,4 @@
-"""``python -m app.cli oidc check``: is the configured provider set up for us? (keycloak-deployment, section 5).
+"""``python -m app.cli oidc check``: is the configured provider set up for us?
 
 It reads the ROHub settings whatever the sign-in mode, sends requests to the provider only, follows
 no redirect, signs nobody in, writes nothing and prints no secret setting.

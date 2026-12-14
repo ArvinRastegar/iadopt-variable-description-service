@@ -70,7 +70,7 @@ class ExportResponse(StreamingResponse):
 
 
 def admin_view(account: Dict[str, Any]) -> Dict[str, Any]:
-    """Project an account to what admins see of it (accounts-roles, section 9).
+    """Project an account to what admins see of it.
 
     Args:
         account: An account with its identities, from the account store.
@@ -91,14 +91,14 @@ def admin_view(account: Dict[str, Any]) -> Dict[str, Any]:
 
 @contextmanager
 def account_errors() -> Iterator[None]:
-    """Answer the account store's refusals: 404, 400, or section 4's status with its reason.
+    """Answer the account store's refusals: 404, 400, or the refusal's own status with its reason.
 
     Yields:
         Nothing; it wraps the call to the account store.
 
     Raises:
         HTTPException: 404 for an unknown account, 400 for a malformed request.
-        AccessRefused: When section 4 does not allow the change.
+        AccessRefused: When the account rules do not allow the change.
     """
     try:
         yield
@@ -216,7 +216,7 @@ def admin_test_alert(request: Request, owner: Dict[str, Any] = Depends(require_c
     tags=["Admin"],
 )
 def admin_export_records(request: Request, admin: Dict[str, Any] = Depends(require_current_user)) -> ExportResponse:
-    """Download every decomposition record in one ZIP (D-041).
+    """Download every decomposition record in one ZIP.
 
     ``summary.csv`` and ``edits.csv`` give the records and their changes in plain words, and
     ``records.jsonld`` every record in full. The files name each record's account (name,
@@ -309,7 +309,7 @@ def admin_update_user(
 
     Raises:
         AccessRefused: 400 ``password_by_command`` where only ROHub signs people in and the body names
-            ``password``, before the account is looked up (owner-sign-in, section 6).
+            ``password``, before the account is looked up.
     """
     updates = req.model_dump(exclude_unset=True)
     if "password" in updates and not sign_in_settings().password:
