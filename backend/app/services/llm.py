@@ -53,7 +53,7 @@ def call_error(error: BaseException) -> str:
     """Say why a model request failed, without repeating the provider's response body or a key.
 
     An HTTP error keeps only its status: a provider's error body can quote the request, such
-    as the part of a definition a moderation filter flagged (D-037, stage 2). Any other message
+    as the part of a definition a moderation filter flagged. Any other message
     can quote the request's header, so the keys are taken out of it.
 
     Args:
@@ -101,7 +101,7 @@ def build_chat_completion_request_kwargs(
 
     if stream:
         request_kwargs["stream"] = True
-        # The token counts arrive in a last chunk without choices (D-037, stage 2).
+        # The token counts arrive in a last chunk without choices.
         request_kwargs["stream_options"] = {"include_usage": True}
 
     # The default mode intentionally sends no reasoning override so the provider keeps its normal thinking behavior.
@@ -120,7 +120,7 @@ def build_measured_openrouter_kwargs(
 ) -> Dict[str, Any]:
     """Build kwargs for a fill request of the best pipeline on the OpenRouter fallback (``pipeline``).
 
-    PSNC's measured body (D-003) as OpenRouter takes it: the same message, temperature, ``top_p`` and ``max_tokens``,
+    PSNC's measured body as OpenRouter takes it: the same message, temperature, ``top_p`` and ``max_tokens``,
     with reasoning switched off as ``reasoning.effort = none``, because ``chat_template_kwargs`` is a PSNC (vLLM)
     switch. It connects within ``provider_health.CONNECT_TIMEOUT_S`` and waits :data:`ANSWER_TIMEOUT_S` for the
     answer, as PSNC's requests do.
@@ -367,7 +367,7 @@ def _psnc_payload(
 ) -> Dict[str, Any]:
     """Select and build the PSNC request body for this call.
 
-    The two builders stay separate (D-003): the measured body carries exactly seven
+    The two builders stay separate: the measured body carries exactly seven
     keys, the legacy body keeps both reasoning switches. This is the only place
     that chooses between them.
 
@@ -702,7 +702,7 @@ def stream_psnc_model(
         disable_thinking: Forwarded to the payload builder.
         measured: When true, send the measured request body instead of the legacy one.
         usage: Filled with the ``usage`` of any event that carries one. The measured body
-            cannot ask for it (D-003), so it stays empty unless PSNC sends it unasked.
+            cannot ask for it, so it stays empty unless PSNC sends it unasked.
 
     Returns:
         An iterator of ``(reasoning_delta, content_delta)`` tuples per SSE event. The request

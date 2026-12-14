@@ -4,7 +4,7 @@ Wikidata items (``wbsearchentities``), QUDT quantity kinds (the public SPARQL
 endpoint has no text index, so the query filters on the words of the term) and OM
 quantities (the EBI Ontology Lookup Service search). Each source turns a query key
 into one GET request and its response into at most ten candidates. These are the
-queries measured in the sibling ``iadopt-linking`` project (its DECISIONS L-006); a
+queries measured in the sibling ``iadopt-linking`` project; a
 golden test pins them.
 
 Parsing is strict. A response that does not have the shape its source promises raises

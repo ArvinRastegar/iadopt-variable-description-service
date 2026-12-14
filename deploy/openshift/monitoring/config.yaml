@@ -1,0 +1,141 @@
+# Gatus checks for the I-ADOPT service, run from inside the PSNC cluster, and the results the
+# backend pushes after runs. Gatus alone posts to the team's chat.
+# Applied with `oc apply -k deploy/openshift/monitoring`. A change here makes a new ConfigMap
+# and restarts the pod with it.
+
+storage:
+  type: sqlite
+  path: /data/gatus.db
+  # Every result of the last 10080 checks per endpoint: 7 days of the one-minute
+  # checks, 35 days of the five-minute ones. Uptime is kept per hour for 2 days,
+  # then per day, for 30 days.
+  maximum-number-of-results: 10080
+  # Each outage adds two events (down, then up).
+  maximum-number-of-events: 500
+
+alerting:
+  mattermost:
+    # The team's Mattermost channel: secret iadopt-backend-secrets, key ALERT_WEBHOOK_URL.
+    webhook-url: "${MATTERMOST_WEBHOOK_URL}"
+    default-alert:
+      failure-threshold: 3
+      success-threshold: 2
+      send-on-resolved: true
+
+ui:
+  title: "I-ADOPT checks | Gatus"
+  header: "I-ADOPT checks"
+  dashboard-heading: "I-ADOPT checks"
+  dashboard-subheading: "Run from inside the PSNC cluster"
+  default-sort-by: group
+
+endpoints:
+  - name: Site
+    group: I-ADOPT service
+    url: "https://iadopt.apps.bst2.paas.psnc.pl/"
+    interval: 1m
+    conditions:
+      - "[STATUS] == 200"
+      - "[CERTIFICATE_EXPIRATION] > 168h"
+    alerts:
+      - type: mattermost
+        description: "Watches the public site through PSNC's router. Failing means the page does not load or its certificate expires within 7 days."
+
+  - name: Backend
+    group: I-ADOPT service
+    # The Service inside the namespace; readiness asks no outside provider.
+    url: "http://backend:8000/api/readyz"
+    interval: 1m
+    conditions:
+      - "[STATUS] == 200"
+      - "[BODY].status == ready"
+    alerts:
+      - type: mattermost
+        description: "Watches the backend's readiness inside the cluster. Failing means it is down, restarting, or missing a required setting."
+
+  - name: PSNC model API
+    group: Outside services
+    # Sent without a key: PSNC answers 401, so any answer below 500 means TLS and its gateway work.
+    # [CONNECTED] is needed: with no answer at all, [STATUS] is 0 and "< 500" alone would pass.
+    # Connection: close makes every check open a new connection, so each one tests a new TLS handshake.
+    url: "https://llm.hpc.psnc.pl/v1/models"
+    interval: 1m
+    headers:
+      Connection: close
+    client:
+      timeout: 10s
+    conditions:
+      - "[CONNECTED] == true"
+      - "[STATUS] < 500"
+    alerts:
+      - type: mattermost
+        description: "Watches PSNC's model API from the cluster, without a key. Failing means no connection, a TLS hang or a 5xx: measured-setup runs then fall back to OpenRouter, and only PSNC can fix it."
+
+  - name: OpenRouter fallback model
+    group: Outside services
+    # The backend's FALLBACK_MODEL_NAME (qwen/qwen3.8-27b): change both together.
+    url: "https://openrouter.ai/api/v1/models/qwen/qwen3.8-27b/endpoints"
+    interval: 5m
+    conditions:
+      - "[STATUS] == 200"
+      - "len([BODY].data.endpoints) > 0"
+    alerts:
+      - type: mattermost
+        failure-threshold: 2
+        description: "Watches OpenRouter's providers for the fallback model qwen/qwen3.8-27b. Failing means OpenRouter did not answer or lists none."
+
+  - name: Nanopub registry
+    group: Outside services
+    # NANOPUB_PUBLISH_SERVER (https://registry.petapico.org/np/ redirects here).
+    url: "https://registry.petapico.org/"
+    interval: 5m
+    conditions:
+      - "[STATUS] == 200"
+    alerts:
+      - type: mattermost
+        failure-threshold: 2
+        description: "Watches the nanopub registry. Failing means publishing, retracting and reading published variables can fail."
+
+  - name: Nanopub query service
+    group: Outside services
+    # NANOPUB_QUERY_URL: the router redirects to a working query instance.
+    url: "https://router.knowledgepixels.com/query/"
+    interval: 5m
+    conditions:
+      - "[STATUS] == 200"
+    alerts:
+      - type: mattermost
+        failure-threshold: 2
+        description: "Watches the nanopub query service. Failing means the publication lists and the catalogue check can fail."
+
+# Results the backend pushes after runs: Gatus does not check these itself. The backend
+# sends POST /api/v1/endpoints/<key>/external?success=...&error=... with MONITOR_TOKEN, from the
+# same secret, as bearer token. Runs come at any time, so one failure posts and the next success
+# posts "resolved". Keys: runs_psnc-answers-runs, runs_runs-finish, test_alert-test.
+external-endpoints:
+  - name: PSNC answers runs
+    group: Runs
+    token: "${MONITOR_TOKEN}"
+    alerts:
+      - type: mattermost
+        failure-threshold: 1
+        success-threshold: 1
+        description: "Watches the runs PSNC answers. Failing means PSNC could be reached but gave a run nothing usable, so the run went on with the OpenRouter fallback, which costs credit and is not measured; the admin page's Monitoring card says more."
+
+  - name: Runs finish
+    group: Runs
+    token: "${MONITOR_TOKEN}"
+    alerts:
+      - type: mattermost
+        failure-threshold: 1
+        success-threshold: 1
+        description: "Watches that runs finish. Failing means a run failed on the OpenRouter fallback too, so its user got an error; the admin page's Monitoring card says more."
+
+  - name: Alert test
+    group: Test
+    token: "${MONITOR_TOKEN}"
+    alerts:
+      - type: mattermost
+        failure-threshold: 1
+        success-threshold: 1
+        description: "The owner's Send test alert on the admin page, which fails this check and passes it at once: the backend reaches Gatus, and Gatus reaches this channel."

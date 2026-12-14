@@ -1,4 +1,4 @@
-"""Every request a decomposition run sends to a model, recorded one by one (D-037, stage 2).
+"""Every request a decomposition run sends to a model, recorded one by one.
 
 A run's call log is filled where each request is made (the call helpers, the streamed and
 fallback decomposition, the label call and each linking question) and written with the run.
@@ -179,7 +179,7 @@ def test_a_psnc_stream_keeps_token_counts_it_is_sent_without_asking(psnc_session
     usage = {}
     deltas = list(llm.stream_psnc_model("Qwen3.8-27B", "prompt", 0.5, measured=True, usage=usage))
     assert deltas[0] == ("", "{}") and usage == {"prompt_tokens": 9, "completion_tokens": 4}
-    # The measured body is unchanged: it does not ask for the counts (D-003).
+    # The measured body is unchanged: it does not ask for the counts.
     assert set(session.posts[0]) == {"model", "messages", "stream", "temperature", "top_p", "max_tokens", "chat_template_kwargs"}
 
 

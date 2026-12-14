@@ -1,7 +1,7 @@
 """The measured prompt's examples, chosen by similarity with PSNC's embedding model (the lab's best pipeline).
 
 The measured prompt shows, for each definition, the 25 of the lab's 102 corpus variables whose definitions PSNC's
-``Qwen3-Embedding-0.6B`` finds most similar to it, the most similar last, instead of the fixed 25 of D-001: the lab
+``Qwen3-Embedding-0.6B`` finds most similar to it, the most similar last, instead of a fixed 25: the lab
 measured +0.08 Close F1 for these examples on PSNC. When the embedding request brings no vector to use, the prompt
 shows the fixed 25, as before.
 
@@ -131,7 +131,7 @@ def _vector_problem(vector: Sequence[Any], dimensions: int = DIMENSIONS) -> Opti
 
 
 def _broken_rule(data: Any, demonstrations: Sequence[Dict[str, Any]]) -> Optional[str]:
-    """The first rule of AC-example-retrieval-001 a pool breaks: its shape first, then the digests, then the fixed 25."""
+    """The first rule a pool breaks: its shape first, then the digests, then the fixed 25."""
     if not isinstance(data, dict) or not isinstance(data.get("variables"), list):
         return "it holds no list of variables"
     if data.get("embedding_model") != EMBEDDING_MODEL:
@@ -180,7 +180,7 @@ def _broken_rule(data: Any, demonstrations: Sequence[Dict[str, Any]]) -> Optiona
 
 
 def load_example_pool(path: pathlib.Path, demonstrations: Sequence[Dict[str, Any]]) -> ExamplePool:
-    """Read the pool and check every rule of AC-example-retrieval-001.
+    """Read the pool and check it against every rule of :func:`_broken_rule`.
 
     Args:
         path: The pool file.

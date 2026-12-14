@@ -5,10 +5,10 @@ import { toast } from 'sonner';
 import { navigation } from '../src/lib/leaving';
 
 /*
- * owner-sign-in (components/owner-sign-in.md, approved under gate G-025), section 7, on the pages: the link
- * "Owner sign-in" where only ROHub signs people in, its form and its answers, the owner's token, and the admin page
- * without "Reset password" there. The sign-in page goes elsewhere after a sign-in, which a test page cannot follow,
- * so a success is followed in the dialog. No request reaches a real API.
+ * The owner's sign-in on the pages: the link "Owner sign-in" where only ROHub signs people in, its form and its
+ * answers, the owner's token, and the admin page without "Reset password" there. The sign-in page goes elsewhere
+ * after a sign-in, which a test page cannot follow, so a success is followed in the dialog. No request reaches a
+ * real API.
  */
 
 interface Call { method: string; path: string; headers: Headers; body: string }

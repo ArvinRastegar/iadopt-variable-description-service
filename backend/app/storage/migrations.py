@@ -1,4 +1,4 @@
-"""Ordered, checksummed, additive migrations with a verified backup first (app-storage, section 4)."""
+"""Ordered, checksummed, additive migrations with a verified backup first."""
 
 from __future__ import annotations
 
@@ -67,7 +67,7 @@ MIGRATIONS: List[Migration] = [
     Migration("0007_record_choices", SQL, RECORD_CHOICES_SQL),
     Migration("0008_published_variable", SQL, PUBLISHED_VARIABLE_SQL),
 ]
-"""The ordered migrations: app-storage's own two, then those of the modules that own the tables."""
+"""The ordered migrations: the storage layer's own two, then those of the modules that own the tables."""
 
 _BOOKKEEPING = (
     "CREATE TABLE IF NOT EXISTS schema_migrations"
@@ -78,7 +78,7 @@ _BOOKKEEPING = (
 def migrate(path: Optional[pathlib.Path] = None) -> List[str]:
     """Apply the pending migrations of :data:`MIGRATIONS` in order, after a verified backup.
 
-    Section 4: refuses a changed checksum, warns about unknown applied ids, does nothing when
+    It refuses a changed checksum, warns about unknown applied ids, does nothing when
     nothing is pending, checks the space and makes a ``pre-migration`` backup when the file holds a
     table, and raises ``MigrationFailed`` naming a failing migration. Raises
     :class:`MigrationChanged`, :class:`InsufficientSpace`, :class:`BackupFailed`,

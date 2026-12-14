@@ -1,4 +1,4 @@
-"""Publication routes: an account's published variables, opening one from a link, and retracting one (D-059).
+"""Publication routes: an account's published variables, opening one from a link, and retracting one.
 
 This service keeps who owns a variable and the history of the work; the nanopub network says which version is
 current and whether it was retracted (``services.nanopub_network``). When the network cannot answer, a list still

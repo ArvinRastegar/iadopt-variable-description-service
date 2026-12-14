@@ -1,4 +1,4 @@
-"""Decomposition records (D-036): who changed what, version by version, from draft to publication.
+"""Decomposition records: who changed what, version by version, from draft to publication.
 
 The routes run against a temporary auth database, like ``test_saved_orcids``. Model calls and
 the nanopublication registry are always mocked: nothing here reaches an LLM or publishes.

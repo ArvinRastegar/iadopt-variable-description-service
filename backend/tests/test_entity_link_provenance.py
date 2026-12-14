@@ -1,7 +1,7 @@
 """The entity-linking fixtures are the bytes recorded from the sibling projects.
 
 This guards the one failure the golden-request tests cannot catch by themselves: a fixture edited by hand until a test
-turns green, which every other test then agrees with. See ``fixtures/PROVENANCE.md`` and D-032.
+turns green, which every other test then agrees with. See ``fixtures/PROVENANCE.md``.
 """
 
 from __future__ import annotations

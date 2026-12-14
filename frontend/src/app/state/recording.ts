@@ -15,7 +15,7 @@ import {
 import type { useAuth } from '@/shared/auth';
 
 /*
- * The decomposition record of the work in the workspace (D-037). Only a signed-in account is
+ * The decomposition record of the work in the workspace. Only a signed-in account is
  * recorded: never an anonymous visitor, and never the development user of a deployment with
  * authentication switched off. The record starts with a decomposition (the backend writes the run
  * and its draft as version 0) or with Turtle the person opens or pastes (version 0, imported). Then

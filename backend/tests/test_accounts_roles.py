@@ -1,11 +1,11 @@
-"""accounts-roles: accounts, identities, the owner, admins and blocks (increment 1, tests gate G-018).
+"""Accounts, identities, the owner, admins and blocks.
 
-Behavioural tests of ``components/accounts-roles.md`` (approved under G-017) through its public
+Behavioural tests of the account rules through their public
 seams: the admin routes, ``python -m app.cli owner|legacy``, ``AccountStore.ensure_account`` and
 ``AccountStore.account_for_identity``, startup with the bootstrap settings, and the previous image's
 statements captured from ``de1a7af``. Identity-provider accounts use a synthetic issuer; nothing
 talks to a real provider, a model or a registry. Admins that exist before an owner does are
-arranged in the database as section 3 stores them (``admin`` in ``users.roles``), as legacy data
+arranged in the database as the schema stores them (``admin`` in ``users.roles``), as legacy data
 holds them.
 """
 
@@ -24,7 +24,7 @@ import zipfile
 from typing import Any, Dict, List, Optional, Tuple
 
 import previous_image
-from increment1_support import BACKEND, ISSUER, TempDatabaseTestCase, run_cli, sign_in_as, started_app
+from database_support import BACKEND, ISSUER, TempDatabaseTestCase, run_cli, sign_in_as, started_app
 from test_records import CLIENT, DRAFT
 
 from app import storage
@@ -79,7 +79,7 @@ class AccountsTestCase(TempDatabaseTestCase):
         return row
 
     def make_admin_in_database(self, username: str) -> Dict[str, Any]:
-        """An admin as legacy data holds one (section 3), made before any owner exists."""
+        """An admin as legacy data holds one, made before any owner exists."""
         self.execute("UPDATE users SET roles = ? WHERE username = ?", json.dumps(["admin", "user"]), username)
         return self.account(username)
 
@@ -128,7 +128,7 @@ class AccountsTestCase(TempDatabaseTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 3: data
+# Data
 # ------------------------------------------------------------------------------------------------
 
 
@@ -182,7 +182,7 @@ class DataTests(AccountsTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 4: who may change whom
+# Who may change whom
 # ------------------------------------------------------------------------------------------------
 
 
@@ -355,7 +355,7 @@ class NoOwnerTests(AccountsTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 5: the owner
+# The owner
 # ------------------------------------------------------------------------------------------------
 
 
@@ -455,7 +455,7 @@ class OwnerCommandTests(AccountsTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 6: the bootstrap admin
+# The bootstrap admin
 # ------------------------------------------------------------------------------------------------
 
 
@@ -503,7 +503,7 @@ class BootstrapWithoutSettingsTests(TempDatabaseTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Local accounts until the cutover (D-045)
+# Local accounts until the cutover
 # ------------------------------------------------------------------------------------------------
 
 
@@ -574,7 +574,7 @@ class LocalAccountTests(AccountsTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 7: identity-provider accounts
+# Identity-provider accounts
 # ------------------------------------------------------------------------------------------------
 
 
@@ -673,14 +673,14 @@ class EnsureAccountTests(AccountsTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 8: cutover commands
+# Cutover commands
 # ------------------------------------------------------------------------------------------------
 
 
 class LegacyCommandTests(AccountsTestCase):
     def setUp(self):
         super().setUp()
-        # The cutover commands run after the operator bound the owner (D-045), so these tests hold
+        # The cutover commands run after the operator bound the owner, so these tests hold
         # whether or not a command insists on a bound owner.
         self.bind_owner("--username", "admin")
 
@@ -803,7 +803,7 @@ class KeptDataTests(AccountsTestCase):
         for account in (self.bob, self.carol):
             self.store.save_orcid(account["id"], ORCID)
             self.records.start_import(user=account, request=None, turtle=DRAFT, occurred_at=None, client=CLIENT)
-        admin = self.owner_client()  # the cutover commands below run with an owner bound (D-045)
+        admin = self.owner_client()  # the cutover commands below run with an owner bound
         self.assertEqual(self.act(admin, "block", self.bob["id"], "Left.").status_code, 200)
         provider = self.provider_account("carol-at-rohub")
         code, out = run_cli("legacy", "fold", "--from", str(provider["id"]), "--into", str(self.carol["id"]), "--reason", "Same person.")
@@ -824,7 +824,7 @@ class KeptDataTests(AccountsTestCase):
 
 
 class PreviousImageTests(AccountsTestCase):
-    def test_the_previous_image_reads_this_module_s_accounts_as_section_3_says(self):
+    def test_the_previous_image_reads_this_module_s_accounts_as_the_schema_stores_them(self):
         self.bind_owner("--username", "carol")
         owner = self.signed_in("carol")
         self.assertEqual(self.act(owner, "block", self.bob["id"], "Left.").status_code, 200)
@@ -853,7 +853,7 @@ class PreviousImageTests(AccountsTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 9: routes
+# Routes
 # ------------------------------------------------------------------------------------------------
 
 
@@ -864,7 +864,7 @@ class AdminRouteTests(AccountsTestCase):
             with self.subTest(username=username):
                 response = self.client().post("/api/auth/login", json={"username": username, "password": password})
                 self.assertEqual(response.json()["user"]["role"], role)
-        owner = self.signed_in("admin", "admin-password")  # after the loop: a sign-in ends the account's other sessions (D-065)
+        owner = self.signed_in("admin", "admin-password")  # after the loop: a sign-in ends the account's other sessions
         self.assertEqual(owner.get("/api/auth/me").json()["user"]["role"], "owner")
         created = owner.post("/api/admin/users", json={"username": "erin", "password": "password-123"})
         self.assertEqual(created.json()["user"]["role"], "user")

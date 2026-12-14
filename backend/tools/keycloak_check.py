@@ -1,4 +1,4 @@
-"""Try the sign-in against the local Keycloak of ``deploy/keycloak`` (keycloak-deployment, section 7).
+"""Try the sign-in against the local Keycloak of ``deploy/keycloak``.
 
 Run by hand, outside the tests and CI, beside the application's own stack with that Keycloak as its
 provider (``deploy/keycloak/README.md``, "The local stack")::

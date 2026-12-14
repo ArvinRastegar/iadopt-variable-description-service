@@ -1,4 +1,4 @@
-"""One process at a time makes backups and migrations of a database (app-storage, sections 4 and 5)."""
+"""One process at a time makes backups and migrations of a database."""
 
 from __future__ import annotations
 

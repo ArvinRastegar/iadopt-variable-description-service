@@ -17,7 +17,7 @@ from typing import Any, Dict, List
 
 import pytest
 import requests
-from increment1_support import TempDatabaseTestCase, run_cli
+from database_support import TempDatabaseTestCase, run_cli
 from monitor_support import TOKEN, URL, Gatus, install, response
 
 from app.core.config import settings
@@ -60,7 +60,7 @@ def by_key(*statuses: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
 
 @pytest.fixture
 def fallback_set(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Runs on PSNC's own model have the fallback the owner chose."""
+    """Runs on PSNC's own model have the fallback."""
     for name, value in {"use_measured_configuration": True, "psnc_model_name": "Qwen3.8-27B",
                         "fallback_model_name": "qwen/qwen3.8-27b", "openrouter_api_key": "test-openrouter-key"}.items():
         monkeypatch.setattr(settings, name, value)
@@ -292,7 +292,7 @@ class MonitoringRouteTests(TempDatabaseTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Gatus's own check of PSNC holds PSNC back (the owner, 2026-12-12)
+# Gatus's own check of PSNC holds PSNC back
 # ------------------------------------------------------------------------------------------------
 
 

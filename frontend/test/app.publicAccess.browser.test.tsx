@@ -6,9 +6,9 @@ import { Parser } from 'n3';
  * Replaces the previous publicAccess.browser.test.js, which drove the old page's element ids.
  * It checks the same promises on the new interface: public tools work without an account and
  * send nothing, protected actions ask for a sign-in in place and keep the work, a sign-in never
- * repeats a protected action, and the ORCID rules are unchanged. Since D-037 publishing needs the
+ * repeats a protected action, and the ORCID rules are unchanged. Publishing needs the
  * version marked as best, so the publish payload also names the record and the browser's device
- * and screen (app.record.browser.test.tsx covers the record). Since D-059 the account's list comes
+ * and screen (app.record.browser.test.tsx covers the record). The account's list comes
  * from the service, nothing of it is kept in the browser, and the owner retracts by record.
  * No request reaches a real API.
  */
@@ -41,7 +41,7 @@ test('public tools keep local work while sign-in gates protected actions', async
   localStorage.clear();
   window.location.hash = '#/';
 
-  // The backend always sends the account id; a session without one is never recorded (D-037).
+  // The backend always sends the account id; a session without one is never recorded.
   const user = { id: 7, username: 'reader', display_name: 'Local reader', roles: ['user'] };
   const recordId = '0123456789abcdef';
   let recordVersion = 0;
@@ -53,7 +53,7 @@ test('public tools keep local work while sign-in gates protected actions', async
   let expireTelemetry = false;
   const publishedUrl = `https://w3id.org/np/RA${'b'.repeat(43)}`;
   const retractionUrl = `https://w3id.org/np/RA${'c'.repeat(43)}`;
-  // What the service lists for the account (D-059): nothing until the publication, retracted after the retraction.
+  // What the service lists for the account: nothing until the publication, retracted after the retraction.
   let published: 'no' | 'current' | 'retracted' = 'no';
 
   vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit = {}) => {
@@ -250,7 +250,7 @@ test('public tools keep local work while sign-in gates protected actions', async
   await page.getByRole('button', { name: 'Publish', exact: true }).click();
   const publishDialog = page.getByRole('dialog', { name: 'Publish as a nanopublication' });
   await expect.element(publishDialog.getByText('Nanopublication metadata is in place')).toBeVisible();
-  // Publishing needs the version marked as best (D-037); the check offers the mark in place.
+  // Publishing needs the version marked as best; the check offers the mark in place.
   await expect.element(publishDialog.getByRole('button', { name: 'Continue' })).toBeDisabled();
   await publishDialog.getByRole('button', { name: 'Mark as best' }).click();
   await page.getByRole('dialog', { name: 'Mark this as the best decomposition?' }).getByRole('button', { name: 'Mark as best' }).click();
@@ -283,7 +283,7 @@ test('public tools keep local work while sign-in gates protected actions', async
   const draft = JSON.parse(localStorage.getItem('iadopt-workspace-draft') ?? '{}');
   await expect.poll(() => JSON.parse(localStorage.getItem('iadopt-workspace-draft') ?? '{}').turtle?.trim()).toBe(publishBody.ttl);
   expect(draft).toBeTruthy();
-  // The list is the account's, from the service: nothing of it is kept in this browser (D-059).
+  // The list is the account's, from the service: nothing of it is kept in this browser.
   expect(localStorage.getItem(publishedStorageKey)).toBeNull();
   expect(popup).not.toHaveBeenCalled();
 

@@ -1,5 +1,5 @@
 """The shapes the validation schema accepts, observed through the real seam: Draft202012Validator over the
-pipeline-patched schema (D-005).
+pipeline-patched schema.
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ def test_every_measured_decomposition_validates(validator, demo):
 
 
 def test_the_five_shot_examples_validate_in_the_form_the_prompt_uses(validator):
-    """D-009: the stored files are enriched; the prompt builder strips their links first."""
+    """The stored files are enriched; the prompt builder strips their links first."""
     for path in sorted((BACKEND / "data/Json_preferred/five_shot").glob("*.json")):
         doc = strip_all_uri_fields(json.loads(path.read_text(encoding="utf-8")))
         assert errors(validator, doc) == [], f"{path.name} does not validate"
@@ -56,7 +56,7 @@ def test_the_five_shot_examples_validate_in_the_form_the_prompt_uses(validator):
         {"AsymmetricSystem": "a → b", "hasSource": "a", "hasTarget": "b"},
         {"AsymmetricSystem": "a / b", "hasNumerator": "a", "hasDenominator": "b"},
         {"SymmetricSystem": "a + b", "hasPart": ["a", "b"]},
-        {"SymmetricSystem": "s", "hasPart": ["a"]},  # minItems stays 1, not the lab's 2 (D-005)
+        {"SymmetricSystem": "s", "hasPart": ["a"]},  # minItems stays 1, not the lab's 2
     ],
     ids=["string", "source-target", "numerator-denominator", "symmetric", "one-part"],
 )

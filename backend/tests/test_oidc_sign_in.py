@@ -1,6 +1,6 @@
-"""oidc-identity: signing in with ROHub (increment 2; the security core, written with the code).
+"""Signing in with ROHub.
 
-Behavioural tests of ``components/oidc-identity.md`` (approved under G-020) against a fake provider
+Behavioural tests of the sign-in against a fake provider
 with its own keys on a loopback port: the switch, the start, every refusal of the return, sessions,
 CSRF and signing out. Nothing reaches a real provider.
 """
@@ -22,8 +22,8 @@ from unittest.mock import patch
 from urllib.parse import urlencode
 
 from fake_provider import LOGOUT_EVENT, REMOVED, FakeProvider, b64, raw_jws, s256, shared_key_jws
-from increment1_support import ISSUER, run_cli, started_app
-from increment2_support import (
+from database_support import ISSUER, run_cli, started_app
+from oidc_support import (
     BROWSER_COOKIE,
     PASSWORD_COOKIE,
     PUBLIC_URL,
@@ -56,7 +56,7 @@ GOOD_TARGETS = ("/", "/#/workspace", "/index.html?x=1#/workspace", "/admin.html"
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 3: settings and the switch
+# Settings and the switch
 # ------------------------------------------------------------------------------------------------
 
 
@@ -242,7 +242,7 @@ class SwitchTests(OidcTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 5: starting a sign-in
+# Starting a sign-in
 # ------------------------------------------------------------------------------------------------
 
 
@@ -491,7 +491,7 @@ def self_signed(directory: Any) -> Any:
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 6: a sign-in that succeeds
+# A sign-in that succeeds
 # ------------------------------------------------------------------------------------------------
 
 
@@ -529,7 +529,7 @@ class SuccessTests(OidcTestCase):
         token = cookie["value"].rsplit(".", 1)[0]
         [row] = self.rohub_sessions()
         self.assertEqual((row["token_hash"], row["issuer"], row["subject"], row["sid"], row["user_agent"]),
-                         (hashlib.sha256(token.encode()).hexdigest(), self.provider.issuer, "subject-ada", "session-ada", "Increment2Test/1.0"))
+                         (hashlib.sha256(token.encode()).hexdigest(), self.provider.issuer, "subject-ada", "session-ada", "OidcTest/1.0"))
         self.assertNotIn(token, self.stored_text())
 
     def test_each_sign_in_ends_the_earlier_session_and_a_refused_one_does_not(self):
@@ -611,7 +611,7 @@ class SecureCookieTests(OidcTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 6 and 7: a sign-in that is refused
+# A sign-in that is refused
 # ------------------------------------------------------------------------------------------------
 
 
@@ -1094,7 +1094,7 @@ class LeakTests(OidcTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 8: sessions
+# Sessions
 # ------------------------------------------------------------------------------------------------
 
 
@@ -1200,7 +1200,7 @@ def tables(path: Any) -> List[str]:
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 9: CSRF and signing out
+# CSRF and signing out
 # ------------------------------------------------------------------------------------------------
 
 
@@ -1214,7 +1214,7 @@ class CsrfTests(OidcTestCase):
         browser, other = self.signed_in(), self.signed_in(sub="subject-ben", email="ben@example.org", sid="session-ben")
         code, out = run_cli("owner", "bind", "--issuer", self.provider.issuer, "--subject", "subject-ada")
         self.assertEqual(code, 0, out)
-        browser = self.signed_in()  # owner bind ended the session (owner-sign-in, section 4)
+        browser = self.signed_in()  # owner bind ended the session
         good, foreign = self.csrf_headers(browser), self.csrf_headers(other)
         self.assertNotEqual(good["X-CSRF-Token"], foreign["X-CSRF-Token"])
         bad: Dict[str, Dict[str, str]] = {
@@ -1477,7 +1477,7 @@ class BackchannelTests(OidcTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 10: what a ROHub account may do
+# What a ROHub account may do
 # ------------------------------------------------------------------------------------------------
 
 
@@ -1498,7 +1498,7 @@ class AccountTests(OidcTestCase):
 
         code, out = run_cli("owner", "bind", "--issuer", self.provider.issuer, "--subject", "subject-ada")
         self.assertEqual(code, 0, out)
-        ada = self.signed_in(**roles)  # owner bind ended the session (owner-sign-in, section 4)
+        ada = self.signed_in(**roles)  # owner bind ended the session
         self.assertEqual((self.me(ada)["user"]["role"], self.me(ben)["user"]["role"]), ("owner", "user"))
         self.assertEqual(ada.get("/api/auth/verify/admin").status_code, 204)
         self.assertEqual(self.browser().get("/api/auth/verify/admin").status_code, 401)

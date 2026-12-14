@@ -20,7 +20,7 @@ drifted extraction fails loudly instead of silently shipping a wrong baseline:
 * the rendered prompt is exactly 15,791 characters, as the document records
 
 The document's prompt shows the demonstrations as one compact JSON line (layout A). The
-service has shown them in the shape of the expected answer since D-042 (layout B), so the
+service shows them in the shape of the expected answer (layout B), so the
 golden prompt fixture is no longer extracted here: it is rendered by the service and
 accepted only by its recorded checksum, the prompt the 2026-11-18 side test sent.
 
@@ -160,7 +160,7 @@ def main() -> int:
     if schema_text != lab_schema.rstrip("\n"):
         problems.append("prompt schema block differs from the lab schema file")
 
-    # D-008: {{schema}} carries the schema file's own trailing newline. The measured
+    # {{schema}} carries the schema file's own trailing newline. The measured
     # prompt has three newlines between the closing brace and ORDERED DEMONSTRATIONS;
     # the template supplies two and the schema file the third.
     rebuilt = (
@@ -201,7 +201,7 @@ def main() -> int:
     (out_data / "demonstrations-top25.json").write_text(
         json.dumps(demonstrations, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
-    # The golden prompt is layout B (D-042) and is not written here; see the module docstring.
+    # The golden prompt is layout B and is not written here; see the module docstring.
     (out_fixtures / "measured_target_definition.txt").write_text(target_definition + "\n", encoding="utf-8")
 
     print(f"\nWrote artifacts to {out_data} and fixtures to {out_fixtures}.")

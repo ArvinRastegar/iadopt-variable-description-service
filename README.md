@@ -70,6 +70,12 @@ Model answers are drafts. A person always has the last word.
 
 Python, FastAPI, SQLite, React, TypeScript, Docker and GitHub Actions. More than 900 automated tests run in CI, and before a release the service is scored on 102 reference cases, each without its own answer among the examples.
 
+## Monitoring
+
+The live service runs on an OpenShift cluster at PSNC (Poznań Supercomputing and Networking Center), and [Gatus](https://github.com/TwiN/gatus) watches it from inside the same cluster. Every minute it checks that the site loads, that its certificate does not expire within a week and that the backend is ready. Every one to five minutes it checks the outside services the backend depends on: PSNC's model API, the fallback model on OpenRouter, the nanopub registry and the nanopub query service. The backend also pushes two results only it can see: whether PSNC gave a run a usable answer, and whether runs finish. When a check fails, and again when it passes, Gatus posts to the team's chat. Admins see the same checks on the admin page.
+
+The configuration is in [`deploy/openshift/monitoring`](deploy/openshift/monitoring) and is applied with `oc apply -k deploy/openshift/monitoring`. The chat address and the push token come from the cluster's secrets, not from these files. To push to a Gatus of your own, set `MONITOR_URL` and `MONITOR_TOKEN` in `.env`; left empty, nothing is pushed.
+
 ## Run it locally
 
 You need Docker with Compose.

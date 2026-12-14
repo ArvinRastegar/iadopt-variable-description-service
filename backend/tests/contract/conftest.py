@@ -1,4 +1,4 @@
-"""Shared fixtures and helpers for the Phase 0 contract regression suite.
+"""Shared fixtures and helpers for the contract regression suite.
 
 These tests are the behavior baseline captured before the refactor. They come in
 two tiers:
@@ -12,7 +12,7 @@ two tiers:
   saved fixtures. They are skipped unless ``IADOPT_CONTRACT_BASE_URL`` is set.
 
 Nothing here mutates state on external services; nanopub publish/retract success
-paths are intentionally NOT exercised live (see iadopt-variable-description-service-docs/CONTRACTS.md).
+paths are intentionally NOT exercised live.
 """
 
 from __future__ import annotations

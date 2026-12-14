@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the measured prompt's example pool from the lab: its 102 corpus variables and PSNC's vectors (D-055).
+"""Build the measured prompt's example pool from the lab: its 102 corpus variables and PSNC's vectors.
 
 The pool, ``backend/data/measured/example-pool.json``, holds for each of the lab's 102 corpus variables its lab
 id, its definition exactly as the lab stores it, its decomposition (the lab's gold), its fold in the lab's six
@@ -129,7 +129,7 @@ def build(variables: Dict[str, Dict[str, Any]], stored: Dict[str, Any],
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Write the pool, or with ``--check`` compare it; returns the exit code."""
-    parser = argparse.ArgumentParser(description="Build the example pool from the lab (D-055); no request is sent.")
+    parser = argparse.ArgumentParser(description="Build the example pool from the lab; no request is sent.")
     parser.add_argument("--lab", type=pathlib.Path, default=DEFAULT_LAB, help="the iadopt-lab directory")
     parser.add_argument("--vectors", type=pathlib.Path, help=f"the run's vectors (default: <lab>/{VECTORS})")
     parser.add_argument("--check", action="store_true", help="compare the pool with what would be written")

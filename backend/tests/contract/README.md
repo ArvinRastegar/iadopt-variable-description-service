@@ -1,10 +1,7 @@
-# Phase 0 contract regression suite
+# Contract regression suite
 
-This is the behavioral baseline captured **before** the refactor. It must stay
-green at every later gate. The full contract map is in the optional private
-workflow checkout at
-`iadopt-variable-description-service-docs/CONTRACTS.md` (application-root relative).
-The checkout is not required to run this suite.
+This is the behavioral baseline captured **before** the refactor, and it must stay
+green.
 
 ## Layout
 
@@ -20,8 +17,7 @@ contract/
 ## Tier 1 — golden transform tests (always runnable, no network)
 
 Pin byte-for-byte TTL output and validation results for representative inputs.
-The clock, RNG, and ORCID lookup are frozen (see the determinism note in
-the private workflow checkout's `CONTRACTS.md`).
+The clock, RNG, and ORCID lookup are frozen.
 
 ```bash
 # From repo root, using the local venv (has the app deps):
@@ -76,6 +72,6 @@ review the diff before committing — an unexpected diff means a behavior change
 
 - **Nanopub publish/retract success paths are never run here** — they write
   irreversibly to the public nanopub registry. Only `401`/`422` error shapes are
-  asserted live; success shapes are documented from code in `CONTRACTS.md`.
+  asserted live.
 - Fixtures are **PII-redacted** (real emails → `REDACTED@example.org`).
 - No secrets are stored in fixtures; credentials are read from `.env` at runtime only.

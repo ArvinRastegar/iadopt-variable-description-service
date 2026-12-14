@@ -2,13 +2,11 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
 /*
- * The admin page's accounts: accounts-roles (components/accounts-roles.md, approved under gate
- * G-017), section 10, and access-policy section 8; increment-1 tests gate G-018. The table shows
- * role, block state, last login and the identity provider; each row offers only the actions section
- * 4 allows the viewer (buttons Block, Unblock, Make admin, Remove admin, Edit, Reset password and
- * History, the names agreed at this gate); an edit sends neither `roles` nor `is_active`; creating
- * an account offers no role; and a refusal's `detail` is shown as the error.
- * No request reaches a real API.
+ * The admin page's accounts. The table shows role, block state, last login and the identity
+ * provider; each row offers only the actions the account rules allow the viewer (buttons Block,
+ * Unblock, Make admin, Remove admin, Edit, Reset password and History); an edit sends neither
+ * `roles` nor `is_active`; creating an account offers no role; and a refusal's `detail` is shown
+ * as the error. No request reaches a real API.
  */
 
 const ISSUER = 'https://login.rohub.example.org/auth/realms/rohub';
@@ -84,7 +82,7 @@ function rowFor(username: string): HTMLTableRowElement | undefined {
       || (element instanceof HTMLInputElement && element.value === username)));
 }
 
-/** The agreed action names a row offers, from each button's text or accessible name. */
+/** The action names a row offers, from each button's text or accessible name. */
 function actionsIn(username: string): string[] {
   const row = rowFor(username);
   if (!row) return ['<no row>'];
@@ -108,7 +106,7 @@ function actionButton(username: string, action: string): HTMLElement {
 
 const openDialog = () => document.querySelector('[role="dialog"]') as HTMLElement | null;
 
-test('the admin page offers each account only what section 4 allows, and sends edits without roles', async () => {
+test('the admin page offers each account only what the account rules allow, and sends edits without roles', async () => {
   let viewer: Account = carol;
   let adminAllowed = true;
   let refusal: Response | null = null;
@@ -209,7 +207,7 @@ test('the admin page offers each account only what section 4 allows, and sends e
   actionButton('bob', 'History').click();
   await expect.element(page.getByText('Posted spam.').first()).toBeVisible();
   await expect.element(page.getByText('bootstrap').first()).toBeVisible();
-  // An account's own change of its password (password-change, section 6).
+  // An account's own change of its password.
   await expect.element(page.getByText('Password changed', { exact: true })).toBeVisible();
   await userEvent.keyboard('{Escape}');
 

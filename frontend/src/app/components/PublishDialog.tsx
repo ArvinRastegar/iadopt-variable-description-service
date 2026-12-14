@@ -27,11 +27,11 @@ interface Refusal {
 }
 
 /**
- * Explain why the backend refused a publication (D-037): it publishes only the version most
+ * Explain why the backend refused a publication: it publishes only the version most
  * recently marked as best in a signed-in account's record.
  */
 function explainRefusal(error: ApiError): { refusal: Refusal; record: 'outdated' | 'gone' | null } {
-  // A new version of a published variable replaces the one the network holds as current (D-059).
+  // A new version of a published variable replaces the one the network holds as current.
   if (error.reason === 'newer_version') {
     return {
       refusal: { title: 'A newer version was published meanwhile', text: 'Open the variable again from Publications to see the latest version, then make your change there.' },
@@ -109,7 +109,7 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     ? {
       conformsToUri: workspace.preparationOptions.conforms_to_uri,
       createdWithLabel: workspace.preparationOptions.created_with_label,
-      // A new version keeps its variable's IRI (D-059).
+      // A new version keeps its variable's IRI.
       keepVariableUri: update?.variableUri ?? null,
     }
     : null;
@@ -157,7 +157,7 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   const unchecked = total - workspace.checkedCount;
   const unlinked = workspace.components.filter(needsLink);
   const creatorName = orcid.saved.find((item) => item.orcid === orcid.uri)?.name;
-  // Publishing needs the best mark on the version shown here (D-037).
+  // Publishing needs the best mark on the version shown here.
   const marked = auth.recorded && workspace.markStatus === 'marked';
   const refused = auth.recordRefusal ?? auth.publishRefusal;
   const canContinueCheck = !workspace.turtleDirty && missing !== null && missing.length === 0 && !checkError && marked && !refused;
@@ -185,7 +185,7 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
         'publish a nanopublication',
       );
       if (!published.nanopub_url) throw new Error('Backend did not return the nanopub URL.');
-      // The account's list is the service's: it shows the publication on every device (D-059).
+      // The account's list is the service's: it shows the publication on every device.
       if (recordId) workspace.publicationDone(published, recordId);
       void publications.refresh();
       void orcid.remember(prepared.creatorOrcidUri ?? creatorOrcid);
@@ -383,7 +383,7 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
               <dl className="m-0 grid grid-cols-[112px_minmax(0,1fr)] overflow-hidden rounded-[14px] border border-border text-[13px] leading-[19px]">
                 <SummaryRow term="Variable">{variableTitle(workspace.variable)}</SummaryRow>
                 {/* The IRI in the Turtle is a draft name: the backend gives the variable its IRI from the first
-                    nanopublication's code and keeps it for this record's later publications (D-057). */}
+                    nanopublication's code and keeps it for this record's later publications. */}
                 {update ? (
                   <>
                     <SummaryRow term="Identifier" mono>{update.variableUri ?? 'Kept from the version it replaces'}</SummaryRow>

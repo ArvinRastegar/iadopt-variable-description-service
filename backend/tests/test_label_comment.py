@@ -1,4 +1,4 @@
-"""The second call that supplies a label and a comment, with a fallback that never fails a decomposition (D-002).
+"""The second call that supplies a label and a comment, with a fallback that never fails a decomposition.
 
 Stubbed at the provider helper seam; no network.
 """

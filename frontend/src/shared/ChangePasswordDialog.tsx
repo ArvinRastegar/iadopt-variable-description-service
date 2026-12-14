@@ -9,7 +9,7 @@ import { ApiError, AuthRequiredError } from './api';
 import type { useAuth } from './auth';
 
 /*
- * An account changes its own password (password-change, section 6): the current password, the new one and its
+ * An account changes its own password: the current password, the new one and its
  * confirmation. The backend ends the account's other sessions and gives this browser a new one, so the page
  * stays signed in. A refusal shows the route's message and empties the current password.
  */

@@ -1,4 +1,4 @@
-"""Shared helpers of the increment-2 tests (request-guards, oidc-identity, keycloak-deployment).
+"""Shared helpers of the request-guard, sign-in and Keycloak tests.
 
 Each test gets a fake provider with its own keys on a loopback port, the sign-in settings that point
 at it, and a fresh limiter, provider cache and memory of used logout tokens. Nothing here reaches a
@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit
 
 from fake_provider import FakeProvider
 from fastapi.testclient import TestClient
-from increment1_support import TempDatabaseTestCase
+from database_support import TempDatabaseTestCase
 
 from app import guards, main
 from app.core import config as core_config
@@ -24,7 +24,7 @@ from app.oidc import flow
 from app.oidc import provider as provider_module
 
 PUBLIC_URL = "http://localhost:5173"
-AGENT = "Increment2Test/1.0"
+AGENT = "OidcTest/1.0"
 ROHUB_COOKIE = "iadopt_rohub_session"
 BROWSER_COOKIE = "iadopt_sign_in"
 PASSWORD_COOKIE = "iadopt_session"

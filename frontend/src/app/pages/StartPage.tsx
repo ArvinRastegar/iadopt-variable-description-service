@@ -11,6 +11,7 @@ import { displayName, useAuth } from '@/shared/auth';
 import { SiteFooter } from '@/shared/SiteFooter';
 import { OpenTurtleButtons, useOpenTurtle } from '../components/OpenTurtle';
 import { RunSettingsPopover } from '../components/RunSettingsPopover';
+import { OpeningWaits, StopDecompositionButton } from '../components/StopDecomposition';
 import { navigate } from '../router';
 import { useWorkspace, variableTitle } from '../state/workspace';
 
@@ -135,6 +136,7 @@ export function StartPage() {
                   {workspace.decomposing ? 'Decomposing…' : 'Decompose'}
                   <Kbd aria-hidden="true" className="border-transparent bg-white/15 text-current">{submitShortcutLabel()}</Kbd>
                 </Button>
+                <StopDecompositionButton size="lg" />
               </div>
             </div>
           </form>
@@ -161,6 +163,7 @@ export function StartPage() {
                 <div className="text-[13px] text-muted-foreground">Visualize, edit and export it.</div>
               </div>
               <OpenTurtleButtons open={open} />
+              <OpeningWaits className="w-full" />
             </div>
             {workspace.hasContent ? (
               <div className="flex items-center gap-3.5 rounded-[14px] border border-border bg-surface px-4 py-3.5">
@@ -185,6 +188,8 @@ export function StartPage() {
                 <Button
                   variant="outline"
                   size="sm"
+                  // Shown during a decomposition only when its definition was emptied; its result would take the example's place.
+                  disabled={workspace.decomposing}
                   onClick={() => {
                     navigate('workspace');
                     void workspace.openTurtle(EXAMPLE_TURTLE);

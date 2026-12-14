@@ -1,4 +1,4 @@
-"""oidc-identity: a provider that hangs holds up nothing else (increment 2).
+"""Signing in: a provider that hangs holds up nothing else.
 
 Runs the application on a real server on a loopback port, since a test client may give every request a
 thread limit of its own.
@@ -13,7 +13,7 @@ from typing import List, Tuple
 
 import requests
 import uvicorn
-from increment2_support import PASSWORD_COOKIE, OidcTestCase
+from oidc_support import PASSWORD_COOKIE, OidcTestCase
 
 from app import main
 from app.core.logging import SignInQueryFilter

@@ -1,4 +1,4 @@
-"""Sign-ins under way and the sessions ROHub started, in the database (oidc-identity, sections 5, 8 and 11).
+"""Sign-ins under way and the sessions ROHub started, in the database.
 
 Plain functions on a connection, so that a caller decides what belongs to one transaction. Values
 that could open something, ``state``, the browser's key and session tokens, reach this module as

@@ -1,4 +1,4 @@
-"""The previous image (application commit ``de1a7af``) as the increment-1 tests need it.
+"""The previous image (application commit ``de1a7af``) as the storage and account tests need it.
 
 Its SQL comes from ``fixtures/previous_image/de1a7af_statements.json`` (see the README there),
 replayed call by call. Its two Python rules that decide a password login, and the rule that makes

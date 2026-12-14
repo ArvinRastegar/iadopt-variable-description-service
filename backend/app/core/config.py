@@ -1,9 +1,8 @@
 """Typed application settings (the single source of truth for configuration).
 
-Phase 2 consolidates the ~24 ``os.getenv(...)`` reads that were scattered at the
-top of ``app.main`` into one ``pydantic-settings`` ``Settings`` object. Everything
-else imports ``settings`` from here, which kills the biggest source of hidden
-coupling in the monolith.
+The ~24 ``os.getenv(...)`` reads that were scattered at the top of ``app.main`` live in
+one ``pydantic-settings`` ``Settings`` object. Everything else imports ``settings``
+from here.
 
 This module is a leaf: it imports only stdlib, dotenv, and pydantic — never any
 app internals — so ``schemas``, ``clients``, and ``services`` can all depend on it
@@ -52,8 +51,8 @@ DEFAULT_MODEL_NAMES = [
     "qwen/qwen3-32b",
     "qwen/qwen3.5-397b-a17b",
 ]
-# The measured configuration's model (D-001). The previous default,
-# Qwen3.5-397B-A17B, stays in the allow-list so it remains selectable (D-004).
+# The measured configuration's model. The previous default,
+# Qwen3.5-397B-A17B, stays in the allow-list so it remains selectable.
 DEFAULT_PSNC_MODEL_NAME = "Qwen3.8-27B"
 DEFAULT_PSNC_MODEL_NAMES = [
     "Qwen3.8-27B",
@@ -146,7 +145,7 @@ class Settings(BaseSettings):
 
     # --- LLM / providers ---------------------------------------------------- #
     temperature: float = Field(default=0.5, validation_alias="TEMPERATURE")
-    # Sampling parameters of the measured configuration (D-001). The previous code
+    # Sampling parameters of the measured configuration. The previous code
     # sent neither; both were present in every measured call.
     top_p: float = Field(default=1.0, validation_alias="TOP_P")
     max_tokens: int = Field(default=16000, validation_alias="MAX_TOKENS")
@@ -178,7 +177,7 @@ class Settings(BaseSettings):
     psnc_api_base_url: str = Field(default="https://llm.hpc.psnc.pl", validation_alias="PSNC_API_BASE_URL")
 
     # --- Entity linking ----------------------------------------------------- #
-    # Despite its name this flag switches all entity linking: Wikidata, QUDT and OM (D-032).
+    # Despite its name this flag switches all entity linking: Wikidata, QUDT and OM.
     enable_wikidata_linking: bool = Field(default=True, validation_alias="ENABLE_WIKIDATA_LINKING")
 
     # --- Nanopub ------------------------------------------------------------ #
@@ -189,7 +188,7 @@ class Settings(BaseSettings):
     nanopub_publish_server: str = Field(
         default="https://registry.petapico.org/np/", validation_alias="NANOPUB_PUBLISH_SERVER"
     )
-    # Where the network says which version of a variable is current and whether it was retracted (D-059): the
+    # Where the network says which version of a variable is current and whether it was retracted: the
     # Knowledge Pixels query service; the router redirects to an instance that is up.
     nanopub_query_url: str = Field(
         default="https://router.knowledgepixels.com/query/", validation_alias="NANOPUB_QUERY_URL"

@@ -1,7 +1,7 @@
-"""The owner's own password sign-in (D-053 and D-054), through the routes and the operator commands.
+"""The owner's own password sign-in, through the routes and the operator commands.
 
 The pages are tested in ``frontend/test/owner.signIn.browser.test.tsx``. Every test runs on a temporary database with
-the fake provider of increment 2, so nothing reaches a real provider.
+the fake identity provider, so nothing reaches a real provider.
 
 Seams the implementation keeps: the password checks are observed as calls of ``hashlib.pbkdf2_hmac``, which the auth
 store makes; ``owner password`` reads the terminal through ``getpass.getpass`` and tells a terminal by
@@ -21,8 +21,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from increment1_support import run_cli, sign_in_as
-from increment2_support import PASSWORD_COOKIE, ROHUB_COOKIE, OidcTestCase
+from database_support import run_cli, sign_in_as
+from oidc_support import PASSWORD_COOKIE, ROHUB_COOKIE, OidcTestCase
 
 OWNER_LOGIN = "/api/auth/owner-login"
 REFUSAL = {"detail": "Invalid username or password."}
@@ -89,7 +89,7 @@ class NoOwnerTestCase(OwnerSignInTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 3: the route
+# The route
 # ------------------------------------------------------------------------------------------------
 
 
@@ -211,7 +211,7 @@ class NoOwnerRouteTests(NoOwnerTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 5: the limit
+# The limit
 # ------------------------------------------------------------------------------------------------
 
 
@@ -238,7 +238,7 @@ class LimitTests(OwnerSignInTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 4: the owner's session
+# The owner's session
 # ------------------------------------------------------------------------------------------------
 
 
@@ -318,7 +318,7 @@ class BindingTests(NoOwnerTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 6: the owner's password
+# The owner's password
 # ------------------------------------------------------------------------------------------------
 
 
@@ -487,7 +487,7 @@ class AdminPasswordTests(OwnerSignInTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 9: audit and logs
+# Audit and logs
 # ------------------------------------------------------------------------------------------------
 
 

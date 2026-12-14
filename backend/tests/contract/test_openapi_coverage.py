@@ -1,8 +1,8 @@
 """Assert the OpenAPI schema fully describes the functional API surface.
 
-Phase 1 brought every functional route into the schema with a ``response_model``.
+Every functional route is in the schema with a ``response_model``.
 This test locks that in: it fails if a functional route silently drops out of the
-schema (e.g. a stray ``include_in_schema=False``) during a later phase.
+schema (e.g. a stray ``include_in_schema=False``).
 
 The three meta-endpoints ``/api/docs``, ``/api/redoc``, ``/api/openapi.json`` are
 intentionally excluded — they serve the documentation itself.
@@ -16,16 +16,16 @@ EXPECTED_PATHS = {
     "/api/admin/audit",
     "/api/admin/stats",
     "/api/admin/model-check",
-    # D-062: Gatus's checks on the admin page, and the owner's test alert through Gatus.
+    # Gatus's checks on the admin page, and the owner's test alert through Gatus.
     "/api/admin/monitoring",
     "/api/admin/alerts/test",
     "/api/admin/users",
     "/api/admin/users/{user_id}",
-    # accounts-roles, section 9 (added at the increment-1 tests gate, G-018).
+    # An account's history, blocks, approval and admin role.
     "/api/admin/users/{user_id}/history",
     "/api/admin/users/{user_id}/block",
     "/api/admin/users/{user_id}/unblock",
-    # The approval of accounts (the owner, 2026-11-25).
+    # The approval of accounts.
     "/api/admin/users/{user_id}/approve",
     "/api/admin/users/{user_id}/withdraw-approval",
     "/api/admin/users/{user_id}/grant-admin",
@@ -35,10 +35,10 @@ EXPECTED_PATHS = {
     "/api/auth/me",
     "/api/auth/me/orcids",
     "/api/auth/me/orcids/{orcid_id}",
-    # D-065: an account changes its own password.
+    # An account changes its own password.
     "/api/auth/me/password",
     "/api/auth/verify",
-    # oidc-identity, section 10 (increment 2).
+    # The identity provider's sign-in and sign-out.
     "/api/auth/verify/admin",
     "/api/auth/callback",
     "/api/auth/end-session",
@@ -56,7 +56,7 @@ EXPECTED_PATHS = {
     "/api/records",
     "/api/records/{record_id}",
     "/api/records/{record_id}/events",
-    # D-059: an account's published variables.
+    # An account's published variables.
     "/api/publications",
     "/api/publications/resolve",
     "/api/publications/{record_id}/latest",

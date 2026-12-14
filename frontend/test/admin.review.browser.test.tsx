@@ -2,8 +2,8 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 
 /*
- * Regression tests for what the review of the increment-1 implementation found on the admin page
- * (gate G-019). They add to admin.accounts.browser.test.tsx. No request reaches a real API.
+ * Regression tests for what a review of the accounts code found on the admin page.
+ * They add to admin.accounts.browser.test.tsx. No request reaches a real API.
  */
 
 const allowed = { allowed: true, reason: null, message: null };

@@ -1,4 +1,4 @@
-"""Record routes: start a record from opened Turtle, add steps, and read a record (D-036).
+"""Record routes: start a record from opened Turtle, add steps, and read a record.
 
 Decomposition records start in the decompose routes and end with the publish route; these
 routes cover what only the browser sees in between. Only signed-in accounts are recorded.

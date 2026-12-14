@@ -15,7 +15,7 @@ from app.routers import nanopub as nanopub_router
 
 
 class ProviderConfigurationTests(unittest.TestCase):
-    # Provider parsing moved to the app.core.config leaf in Phase 1 (refactor).
+    # Provider parsing lives in the app.core.config leaf.
     def test_missing_allowlist_enables_both_providers(self):
         self.assertEqual(
             core_config._parse_enabled_model_providers(None),
@@ -139,8 +139,7 @@ class AuthApiTests(unittest.TestCase):
     def test_inactive_user_cannot_login(self):
         """A blocked account cannot sign in.
 
-        Rewritten at the increment-1 tests gate (G-018): blocking, through its own route,
-        replaces disabling an account through an update.
+        Blocking, through its own route, replaces disabling an account through an update.
         """
         user = self.store.create_user(username="disabled", password="password-123")
         self.login()
@@ -155,7 +154,7 @@ class AuthApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 401)
 
     def test_admin_can_create_block_and_reset_user(self):
-        """Rewritten at the increment-1 tests gate (G-018): an update no longer disables an account
+        """An update no longer disables an account
         ("Use block or unblock."); the block route does, and the refused update changes nothing.
         """
         self.login()
@@ -194,7 +193,7 @@ class AuthApiTests(unittest.TestCase):
         self.assertEqual(login.status_code, 401)
 
     def test_the_last_admin_guard_gives_way_to_the_owner_rules(self):
-        """Rewritten at the increment-1 tests gate (G-018): the last-active-admin guard goes. An
+        """The last-active-admin guard is gone. An
         update cannot disable anyone, nobody blocks their own account, and without an owner no
         admin can be blocked or lose admin, so the set of admins cannot shrink.
         """

@@ -1,0 +1,136 @@
+# Gatus (https://github.com/TwiN/gatus): checks the I-ADOPT site, backend and outside services
+# and posts to the team's Mattermost channel when one goes down or comes back. The backend reads
+# the checks and pushes how runs went through the Service at the end of this file.
+# Apply with `oc apply -k deploy/openshift/monitoring`, which also builds the ConfigMap from config.yaml.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: iadopt-gatus-data
+  namespace: rohub-external-experimental
+  labels:
+    app.kubernetes.io/name: iadopt
+    app.kubernetes.io/component: monitoring
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: standard-encrypted
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: iadopt-gatus
+  namespace: rohub-external-experimental
+  labels:
+    app.kubernetes.io/name: iadopt
+    app.kubernetes.io/component: monitoring
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: iadopt
+      app.kubernetes.io/component: monitoring
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: iadopt
+        app.kubernetes.io/component: monitoring
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gatus
+          image: ghcr.io/twin/gatus:v5.38.0@sha256:085ed63da963728965d00a3c78aa6167e3bf135218485b893201758e079e8415
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: GATUS_CONFIG_PATH
+              value: /config/config.yaml
+            - name: MATTERMOST_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: iadopt-backend-secrets
+                  key: ALERT_WEBHOOK_URL
+            # The bearer token the backend pushes run results with (config.yaml, external-endpoints).
+            - name: MONITOR_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: iadopt-backend-secrets
+                  key: MONITOR_TOKEN
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 60
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: iadopt-gatus-config
+        - name: data
+          persistentVolumeClaim:
+            claimName: iadopt-gatus-data
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+# Inside the cluster only, with no Route: the backend reads the checks for the admin page here and
+# pushes run results (MONITOR_URL=http://iadopt-gatus:8080).
+apiVersion: v1
+kind: Service
+metadata:
+  name: iadopt-gatus
+  namespace: rohub-external-experimental
+  labels:
+    app.kubernetes.io/name: iadopt
+    app.kubernetes.io/component: monitoring
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: iadopt
+    app.kubernetes.io/component: monitoring
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP

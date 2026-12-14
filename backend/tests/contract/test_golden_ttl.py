@@ -2,8 +2,8 @@
 
 These pin the byte-for-byte output of ``json_to_ttl_repo_style`` and the result
 of ``get_schema_validation_errors`` / ``_get_constraint_semantic_validation_errors``
-for a small set of representative inputs. They are the regression net that the
-Phase 2 module move (rdf_ttl.py, validation.py) must keep green.
+for a small set of representative inputs. They are the regression net for
+changes to rdf_ttl.py and validation.py.
 
 Determinism: ``json_to_ttl_repo_style`` reads the wall clock and ``random`` when
 building the variable identity (see ``_make_variable_identity``). Both are frozen

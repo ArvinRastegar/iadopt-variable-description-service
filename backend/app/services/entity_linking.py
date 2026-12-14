@@ -4,11 +4,11 @@ One label goes through three steps. The vocabularies are searched (``vocabularie
 pooled candidates are shown with reasoning off in a seeded-hash order (``entity_choice``) to
 the model that made the decomposition, and the model's one-character answer is mapped back to
 a candidate. That model is a :class:`Linker`: ``Qwen3.8-27B`` on PSNC, the measured linker,
-unless the run used another model on PSNC or OpenRouter (``decisions.md`` D-038). The model
+unless the run used another model on PSNC or OpenRouter. The model
 cannot be restricted to answer in exactly that form, so an answer is checked strictly and, if
 it is not valid, the identical request is sent again.
 
-The attempt policy mirrors ``decisions.md`` D-020: the original request and up to three
+The attempt policy is the original request and up to three
 retries, each sending the identical body. Retried: an invalid answer, a timeout or
 connection error, and HTTP 408, 409, 429 and 5xx. Not retried: any other 4xx, which aborts
 linking. There is one retry layer here and none below it, so an unreachable service cannot
@@ -16,8 +16,7 @@ multiply attempts.
 
 When the attempts run out the outcome depends on what happened. If the model answered but
 never validly, the label gets no link and the caller carries on with the others. If nothing
-answered at all, :class:`RuntimeError` aborts linking, as a failing reranker did before
-(``decisions.md`` D-032 replaced that reranker).
+answered at all, :class:`RuntimeError` aborts linking, as a failing reranker did before.
 
 Depends on ``clients`` and the ``vocabularies`` and ``entity_choice`` services. Logs carry
 source names, status codes and exception classes; never the label, a response body or a header.
@@ -51,7 +50,7 @@ from .vocabularies import Candidate, retrieve_pool
 
 logger = logging.getLogger(__name__)
 
-# The original request and three retries; D-020 counts attempts the same way.
+# The original request and three retries.
 MAX_ATTEMPTS = 4
 # One token is generated, which took 0.3 s on average and 1.5 s at worst when measured.
 CHAT_TIMEOUT_S = 30
@@ -73,7 +72,7 @@ class Linker:
     Attributes:
         provider: ``psnc`` or ``openrouter``.
         model: The model name, as the decomposition request resolved it.
-        calls: The run's call log, where each linking request is recorded (D-037, stage 2);
+        calls: The run's call log, where each linking request is recorded;
             not part of the linker's identity.
     """
 
@@ -82,7 +81,7 @@ class Linker:
     calls: Optional[CallLog] = field(default=None, compare=False, repr=False)
 
 
-# The configuration D-032 measured; it answers when no run names a model, as in direct calls.
+# The measured configuration; it answers when no run names a model, as in direct calls.
 MEASURED_LINKER = Linker(PSNC_MODEL_PROVIDER, MODEL)
 
 
@@ -161,7 +160,7 @@ def ask_for_choice(
         response: Optional[requests.Response] = None
         problem = ""
         if on_psnc:
-            # A paused PSNC raises PsncPaused, so nothing is sent. Linking keeps its own retries (D-032) and does not
+            # A paused PSNC raises PsncPaused, so nothing is sent. Linking keeps its own retries and does not
             # report to the breaker: the decomposition's requests decide whether PSNC is paused.
             provider_health.PSNC.before_request()
         pending = start_call(linker.calls, "linking", linker.provider, linker.model, key=term)

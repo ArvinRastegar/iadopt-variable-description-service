@@ -1,10 +1,9 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
 /*
- * owner-sign-in (components/owner-sign-in.md, approved under gate G-025), section 7: where the header names password
- * sign-in too, the admin page still offers "Reset password". The admin page mounts itself once per test file, which is
- * why this case has a file of its own (owner.signIn.browser.test.tsx has the header naming ROHub alone). No request
- * reaches a real API.
+ * The owner's sign-in: where the header names password sign-in too, the admin page still offers "Reset password".
+ * The admin page mounts itself once per test file, which is why this case has a file of its own
+ * (owner.signIn.browser.test.tsx has the header naming ROHub alone). No request reaches a real API.
  */
 
 const OWN = ['public_tools', 'session', 'account_data', 'decompose', 'save_and_review', 'publish', 'retract_own'];

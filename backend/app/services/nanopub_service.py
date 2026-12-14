@@ -34,7 +34,7 @@ ARTIFACT_CODE_PLACEHOLDER = "~~~ARTIFACTCODE~~~"
 
 NEW_VARIABLE_URI = URIRef(f"{IADOPT_VARIABLE_BASE}{ARTIFACT_CODE_PLACEHOLDER}")
 """The IRI a record's first publication gives its variable, ``https://w3id.org/iadopt/variable/<artifact code>``
-once signed: opaque and never the same twice, and it names the nanopublication that introduced it (D-057)."""
+once signed: opaque and never the same twice, and it names the nanopublication that introduced it."""
 
 # Lazily-resolved, process-wide caches.
 _nanopub_profile: Optional[Profile] = None
@@ -286,7 +286,7 @@ def normalize_target_nanopub_uri(raw_value: str) -> str:
         query_id = urllib.parse.parse_qs(parsed.query).get("id", [])
         if query_id and query_id[0]:
             candidate = query_id[0].strip()
-            # A Nanodash page of a variable names the variable's IRI, which ends in its first nanopub's code (D-057).
+            # A Nanodash page of a variable names the variable's IRI, which ends in its first nanopub's code.
             if not candidate.startswith("https://w3id.org/np/"):
                 code_match = re.search(r"(RA[A-Za-z0-9_-]{43})", candidate)
                 if code_match:

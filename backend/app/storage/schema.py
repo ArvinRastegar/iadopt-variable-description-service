@@ -1,9 +1,9 @@
-"""The SQL of the migrations, as literal text (app-storage, section 4).
+"""The SQL of the migrations, as literal text.
 
 A migration's checksum is the SHA-256 of its text, so an applied migration's text never changes:
 not its layout, not a comment. A schema change is a new migration at the end of
 ``migrations.MIGRATIONS``, under the additive rule: the previous image (``de1a7af``) must still run
-on a migrated file until the owner purges legacy passwords (D-017).
+on a migrated file until the owner purges legacy passwords.
 """
 
 from __future__ import annotations
@@ -254,10 +254,10 @@ BEGIN SELECT RAISE(ABORT, 'record_changes is append-only'); END;
 
 INSERT INTO record_schema (version) SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM record_schema);
 """
-"""``0001_baseline``: the schema the previous image's stores created at every start (section 2).
+"""``0001_baseline``: the schema the previous image's stores created at every start.
 
-``users``, ``sessions``, ``audit_events`` and ``saved_orcids`` belong to accounts-roles and the auth
-store, the record tables to research-records (D-037). The record tables are append-only: their
+``users``, ``sessions``, ``audit_events`` and ``saved_orcids`` belong to the accounts and the auth
+store, the record tables to the decomposition records. The record tables are append-only: their
 triggers refuse ``UPDATE`` and ``DELETE``, and an insert whose key is already stored is refused or,
 for the deduplicated ``record_contents`` and ``client_contexts``, dropped.
 """
@@ -312,7 +312,7 @@ CREATE TRIGGER account_history_no_overwrite BEFORE INSERT ON account_history
 WHEN EXISTS (SELECT 1 FROM account_history WHERE id = NEW.id)
 BEGIN SELECT RAISE(ABORT, 'account_history is append-only'); END;
 """
-"""``0003_accounts_roles``: the data of accounts-roles, section 3.
+"""``0003_accounts_roles``: the data of accounts and roles.
 
 ``users.email_verified`` is NULL (unknown) for local accounts and 0 or 1 from the identity provider.
 """
@@ -349,7 +349,7 @@ CREATE INDEX idx_oidc_sessions_subject ON oidc_sessions(issuer, subject);
 CREATE INDEX idx_oidc_sessions_sid ON oidc_sessions(issuer, sid);
 CREATE INDEX idx_oidc_sessions_expires ON oidc_sessions(expires_at);
 """
-"""``0004_oidc_identity``: the data of oidc-identity, section 11."""
+"""``0004_oidc_identity``: the data of signing in with an identity provider."""
 
 DAILY_DECOMPOSITIONS_SQL = """
 -- Decompositions counted against the daily limit, one row each, written before a model is called.
@@ -365,7 +365,7 @@ CREATE TABLE decomposition_uses (
 
 CREATE INDEX idx_decomposition_uses_account_day ON decomposition_uses(user_id, berlin_date);
 """
-"""``0005_daily_decompositions``: the data of the daily limit (a slice of usage-ledger).
+"""``0005_daily_decompositions``: the data of the daily limit.
 
 ``berlin_date`` is the date in Europe/Berlin that the use counts for.
 """
@@ -384,7 +384,7 @@ RECORD_CHOICES_SQL = """
 -- path and for runs recorded before.
 ALTER TABLE record_runs ADD COLUMN choices TEXT;
 """
-"""``0007_record_choices``: what a run chose on the measured path, under app-storage's additive rule."""
+"""``0007_record_choices``: what a run chose on the measured path, under the additive rule."""
 
 PUBLISHED_VARIABLE_SQL = """
 -- The variable IRI a publication introduced: the first publication of a record mints it from its own artifact code
@@ -392,4 +392,4 @@ PUBLISHED_VARIABLE_SQL = """
 -- no publication, and for publications recorded before, whose version holds the Turtle they published.
 ALTER TABLE record_events ADD COLUMN variable_uri TEXT;
 """
-"""``0008_published_variable``: the variable IRI each publication introduced, under app-storage's additive rule."""
+"""``0008_published_variable``: the variable IRI each publication introduced, under the additive rule."""

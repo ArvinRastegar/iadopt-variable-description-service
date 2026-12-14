@@ -1,4 +1,4 @@
-"""Decomposition records: the research history of one variable description (D-036).
+"""Decomposition records: the research history of one variable description.
 
 A record follows one piece of work by a signed-in account. Version 0 is the model's
 draft, written by the decompose routes, or a Turtle the person opened or pasted. After it
@@ -94,7 +94,7 @@ CORE_VARIABLE = URIRef("urn:iadopt:record:variable")
 """Stands in for the variable's IRI in a core fingerprint, which minting a new IRI must not change."""
 
 ADOPTED_NOTE = "Attached to this account after it was published (python -m app.cli publications adopt)."
-"""The note on the first step of a record made for a nanopublication published before records existed (D-059)."""
+"""The note on the first step of a record made for a nanopublication published before records existed."""
 
 ADOPTED_USER_AGENT = "python -m app.cli publications adopt"
 """The browser string of the client context such a record's steps point at."""
@@ -283,7 +283,7 @@ def _client_time(value: Optional[datetime]) -> str:
 
 
 class RecordStore:
-    """Append-only research records, stored in the auth database (D-036)."""
+    """Append-only research records, stored in the auth database."""
 
     def __init__(self, auth: AuthStore) -> None:
         """Bind the store to the auth store whose database and accounts it shares.
@@ -720,7 +720,7 @@ class RecordStore:
             ``variable_uri`` (the IRI the record's first publication introduced), ``supersedes`` (its latest
             nanopublication as this service recorded it) and ``supersedes_published_at`` (when), all ``None``
             before its first publication. Which version the network holds as current is the publish route's to
-            ask (D-059): this store only knows what it published.
+            ask: this store only knows what it published.
 
         Raises:
             HTTPException: 404 when the record does not exist for this user; 409 when no
@@ -764,7 +764,7 @@ class RecordStore:
         }
 
     # ------------------------------------------------------------------ #
-    # Publications (D-059): this store keeps who owns them; the network says what is current
+    # Publications: this store keeps who owns them; the network says what is current
     # ------------------------------------------------------------------ #
 
     def published_chains(self, *, user: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -843,7 +843,7 @@ class RecordStore:
     def retracted_recently(self, nanopub_uri: str, *, within_seconds: float) -> bool:
         """Whether this service retracted this nanopublication lately, by the audit log of its retraction routes.
 
-        A retraction takes a while to show on the network (D-059). Until it does, the network still holds the
+        A retraction takes a while to show on the network. Until it does, the network still holds the
         nanopublication as current, and a new version of it would bring the variable back; this says to wait.
 
         Args:

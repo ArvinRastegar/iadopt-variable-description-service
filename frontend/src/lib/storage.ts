@@ -4,11 +4,13 @@
  */
 
 /**
- * Where the previous pages kept the publications of one browser. The account's list comes from the service now
- * (D-059); the key is only removed, by "Sign out and clear this browser".
+ * Where the previous pages kept the publications of one browser. The account's list comes from the service now;
+ * the key is only removed, by "Sign out and clear this browser".
  */
 export const PUBLISHED_NANOPUBS_KEY = 'iadopt-published-nanopubs';
 export const WORKSPACE_DRAFT_KEY = 'iadopt-workspace-draft';
+/** The person's drafts that variables opened from Similar variables took the place of, newest first. */
+export const WORKSPACE_KEPT_DRAFTS_KEY = 'iadopt-workspace-kept-drafts';
 export const THEME_KEY = 'iadopt-theme';
 export const REMEMBERED_ORCID_KEY = 'iadopt-creator-orcid';
 

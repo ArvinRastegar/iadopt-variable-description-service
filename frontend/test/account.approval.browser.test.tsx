@@ -3,11 +3,10 @@ import { page, userEvent } from 'vitest/browser';
 import { toast } from 'sonner';
 
 /*
- * Approving accounts that an identity provider signs in (the owner, 2026-11-25). The main page tells a
- * waiting account so, in its menu and where its work is refused; the admin page shows the waiting
- * accounts first with their number, says by whom and when an account was approved, and offers Approve
- * and Withdraw approval only where the rules allow them. The backend decides everything; no request
- * reaches a real API.
+ * Approving accounts that an identity provider signs in. The main page tells a waiting account so, in its
+ * menu and where its work is refused; the admin page shows the waiting accounts first with their number,
+ * says by whom and when an account was approved, and offers Approve and Withdraw approval only where the
+ * rules allow them. The backend decides everything; no request reaches a real API.
  */
 
 const MESSAGE = 'An admin must approve your account first.';
@@ -390,7 +389,7 @@ test('the admin page shows who waits first, approves with a note and withdraws',
   await press('Approve anna');
   const dialog = page.getByRole('dialog', { name: 'Approve anna?' });
   await expect.element(dialog).toBeVisible();
-  // What an approval lets the account do, retracting other people's publications included (the owner, 2026-11-26).
+  // What an approval lets the account do, retracting other people's publications included.
   await expect.element(dialog.getByText(/decompose, save their work, publish, and retract any publication of this service/)).toBeVisible();
   await userEvent.fill(dialog.getByLabelText('Note (optional)'), '  accepted the terms by email on 25 November ');
   await dialog.getByRole('button', { name: 'Approve' }).click();

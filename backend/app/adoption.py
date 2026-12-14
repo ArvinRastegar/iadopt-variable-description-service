@@ -1,4 +1,4 @@
-"""Attach this service's variables that no record holds to an account: publications made before records (D-059).
+"""Attach this service's variables that no record holds to an account: publications made before records.
 
 ``python -m app.cli publications adopt --username NAME`` lists them and writes nothing; with ``--apply`` it gives
 the account one record per variable (:meth:`app.records.RecordStore.adopt`), so the account's Publications page

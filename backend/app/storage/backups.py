@@ -1,4 +1,4 @@
-"""Verified backups beside the database (app-storage, section 5)."""
+"""Verified backups beside the database."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from .locks import only_one_process
 from .space import SPACE_RESERVE_BYTES, disk_headroom, file_sizes, size_of
 
 BACKUP_REASONS = ("pre-migration", "manual")
-"""The reasons a backup's name can carry (section 5)."""
+"""The reasons a backup's name can carry."""
 
 KEPT_PRE_MIGRATION_BACKUPS = 2
 """Most ``pre-migration`` backups on the volume: the new one and the newest before it."""
@@ -28,7 +28,7 @@ _PRE_MIGRATION_NAME = re.compile(r"^iadopt-\d{8}T\d{6}Z-pre-migration\.sqlite3$"
 
 
 def backup(reason: str, *, path: Optional[pathlib.Path] = None) -> pathlib.Path:
-    """Copy the database with SQLite's online backup API and verify the copy (section 5).
+    """Copy the database with SQLite's online backup API and verify the copy.
 
     Writes ``<database directory>/backups/iadopt-<UTC yyyymmddThhmmssZ>-<reason>.sqlite3``;
     a ``pre-migration`` backup first deletes older ``pre-migration`` backups down to the newest.

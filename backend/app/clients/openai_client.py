@@ -99,7 +99,7 @@ def build_openrouter_entity_link_payload(model: str, system_prompt: str, user_me
     the same messages, one generated token, temperature 0 and reasoning off. Reasoning is
     switched off the way the decomposition switches it off on OpenRouter
     (``reasoning.effort = none``), because ``chat_template_kwargs`` is a PSNC (vLLM) switch.
-    No OpenRouter model was measured on this question (``decisions.md`` D-038).
+    No OpenRouter model was measured on this question.
 
     Args:
         model: OpenRouter model name, the one the decomposition used.

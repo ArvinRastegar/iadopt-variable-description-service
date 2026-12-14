@@ -7,8 +7,8 @@ import { useAuth } from '@/shared/auth';
 import { nextRefresh, SESSION_RETRY_MS } from './publicationRefresh';
 
 /*
- * The signed-in account's published variables, from the service, with each one's status from the nanopub network
- * (D-059). The service knows whose a variable is; the network says which version is current and whether it was
+ * The signed-in account's published variables, from the service, with each one's status from the nanopub network.
+ * The service knows whose a variable is; the network says which version is current and whether it was
  * retracted. Nothing is kept in the browser, so the list is the same on every device; the list the previous pages
  * kept in browser storage is no longer read, and "Sign out and clear this browser" still removes it.
  *

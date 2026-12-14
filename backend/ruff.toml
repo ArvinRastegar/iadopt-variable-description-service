@@ -1,5 +1,5 @@
 # Ruff configuration for the backend.
-# Phase 3 enforces complete, correct in-code documentation:
+# It enforces complete, correct in-code documentation:
 #   - D   (pydocstyle): docstrings exist and follow the Google convention.
 #   - DOC (pydoclint):  docstrings match their signatures (every param/return
 #                       documented, no extras, correct order).
@@ -19,8 +19,7 @@ ignore = [
   "D200",   # one-line docstrings fit on one line (we keep multi-line summaries deliberately)
   "D212",   # multi-line summary starts on the first line (Google style uses D213; both are mutually exclusive)
   # DOC201 (missing-returns) is relaxed: it would force a decorative `Returns:` block on
-  # trivial functions whose summary line already describes the return — exactly the
-  # "decorative, not correct" padding the refactor brief warns against. The complex
+  # trivial functions whose summary line already describes the return. The complex
   # functions already carry real Returns sections. The high-signal *mismatch* rules
   # (DOC501 missing-exception, DOC502 extraneous-exception, and param-mismatch rules)
   # remain enforced so a docstring cannot lie about what the function raises/accepts.

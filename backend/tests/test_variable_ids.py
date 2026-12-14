@@ -1,4 +1,4 @@
-"""Variable IRIs from the nanopublication's own artifact code, kept by a record's later publications (D-057).
+"""Variable IRIs from the nanopublication's own artifact code, kept by a record's later publications.
 
 On Tobias Kuhn's advice the first publication of a record writes its variable as
 ``https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~``, and signing puts the nanopublication's artifact code in

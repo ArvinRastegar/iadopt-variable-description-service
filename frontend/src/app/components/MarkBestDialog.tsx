@@ -11,13 +11,13 @@ import { MAX_NOTE_CHARS } from '../state/recording';
 import { useWorkspace } from '../state/workspace';
 
 /*
- * "Mark as best" (D-037): the person says which exact version of the decomposition is right.
+ * "Mark as best": the person says which exact version of the decomposition is right.
  * Publishing needs it. Components without "Looks right" bring a warning, not a block, and their
  * number is kept with the mark; the note is optional and invited. A later mark replaces an earlier
  * one; a mark cannot be taken back.
  */
 
-/** The owner's wording for the note (D-037). */
+/** The text that invites a note. */
 export const NOTE_PROMPT = 'To help us improve, please tell us how you changed it or what was the logic of your change, if you feel like it.';
 
 /** Why marking is not possible now, or null. */

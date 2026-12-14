@@ -1,9 +1,9 @@
-"""The daily limit on decompositions, switched off unless one setting is set (D-049).
+"""The daily limit on decompositions, switched off unless one setting is set.
 
-The owner, 2026-11-25: "do not apply the decomposition limit for now implement it but switched off so maybe later we
-switch it on", and for whom: "No, unapproved only". Switched off, an account that is not approved waits for an approval
-(test_account_approval); switched on, it may decompose so many times a day. What counts is D-021's and the day is
-Europe/Berlin's (D-033). People sign in through the fake provider. Models are faked: nothing here reaches a provider.
+It applies only to accounts that are not approved. Switched off, such an account waits for an approval
+(test_account_approval); switched on, it may decompose so many times a day. A run counts when a model may have worked
+on it, and the day is Europe/Berlin's. People sign in through the fake provider. Models are faked: nothing here
+reaches a provider.
 """
 
 from __future__ import annotations
@@ -24,8 +24,8 @@ from unittest.mock import patch
 import requests
 import uvicorn
 from fastapi.testclient import TestClient
-from increment1_support import ISSUER, TempDatabaseTestCase, run_cli, started_app
-from increment2_support import ROHUB_COOKIE, OidcTestCase
+from database_support import ISSUER, TempDatabaseTestCase, run_cli, started_app
+from oidc_support import ROHUB_COOKIE, OidcTestCase
 from test_records import CLIENT, PIPELINE_RESULT
 
 from app import main, storage, usage
@@ -223,7 +223,7 @@ class OffTests(LimitTestCase):
         with patch.multiple(usage, allowance=forbidden, add_use=forbidden, finish_use=forbidden, release_running=forbidden, day_of=forbidden, now=forbidden), \
                 patch.object(admission, "storage", no_database), patch.object(access_state_module, "storage", no_database), self.models() as ran:
             for browser in (ada, self.password_browser("bob", "password-123"), self.password_browser()):
-                for route in ROUTES * 2:  # more than the three a day of D-033
+                for route in ROUTES * 2:  # more than three a day
                     self.assert_done(self.post(browser, route))
                 decompose = self.me(browser)["capabilities"]["decompose"]
                 self.assertEqual(decompose, {"allowed": True, "reason": None, "message": None, "uses_left_today": None, "resets_at": None})
@@ -352,7 +352,7 @@ class WhoTests(LimitTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# What counts and what is given back (D-021)
+# What counts and what is given back
 # ------------------------------------------------------------------------------------------------
 
 ANSWER = json.dumps({"hasProperty": "temperature", "hasObjectOfInterest": "air", "hasMatrix": "", "hasContextObject": "", "hasConstraint": [], "hasStatisticalModifier": ""})
@@ -428,7 +428,7 @@ class OutcomeTests(LimitTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# A browser that leaves (D-021)
+# A browser that leaves
 # ------------------------------------------------------------------------------------------------
 
 
@@ -486,6 +486,28 @@ class LeavingTests(LimitTestCase):
             self.assertEqual((self.ends()[-1], self.allowance(ada)[0]), (("client_left", 0), left))
         answer = requests.post(f"{base}{JSON_ROUTE}", json=DEFINITION, headers=headers, cookies=cookies, timeout=20)
         self.assertEqual((answer.status_code, answer.json()["reason"], answer.headers["Retry-After"]), (429, "daily_limit", str(12 * 3600)))
+
+    def test_with_the_limit_off_a_browser_that_leaves_a_stream_has_its_run_recorded_at_once(self):
+        """As when somebody stops a decomposition while it sends lines: nothing waits for garbage collection, and nothing is counted."""
+        ada = self.person()
+        self.approve()
+        headers, cookies = self.csrf_headers(ada), {ROHUB_COOKIE: ada.cookies[ROHUB_COOKIE]}
+        base = self.serve()
+        self.addCleanup(gc.collect)
+        gc.collect()
+        gc.disable()
+        self.addCleanup(gc.enable)
+        with patch.object(decompose_router, "stream_pipeline_events", side_effect=self.endless):
+            response = requests.post(f"{base}{STREAM_ROUTE}", json=DEFINITION, headers=headers, cookies=cookies, stream=True, timeout=20)
+            self.assertEqual(response.status_code, 200)
+            lines = response.iter_lines()  # dropping it would close the connection
+            self.assertIn(b"raw_delta", next(lines))
+            response.close()
+            deadline = time.monotonic() + 20
+            while not self.audit("decompose.stream") and time.monotonic() < deadline:
+                time.sleep(0.05)
+        self.assertEqual([row["error"] for row in self.rows("SELECT error FROM record_runs")], ["The decomposition stopped before it finished."])
+        self.assertEqual((len(self.audit("decompose.stream")), self.uses()), (1, []))
 
 
 # ------------------------------------------------------------------------------------------------

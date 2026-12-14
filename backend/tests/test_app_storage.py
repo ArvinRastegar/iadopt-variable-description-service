@@ -1,6 +1,6 @@
-"""app-storage: the application's one SQLite database (increment 1, tests gate G-018).
+"""The application's one SQLite database.
 
-Behavioural tests of ``components/app-storage.md`` (approved under G-017) through its public
+Behavioural tests of the storage layer through its public
 seams: ``app.storage``, application startup, the stores' routes and ``python -m app.cli db``.
 Every test runs on temporary files. Files "made by the previous image" are built by replaying the
 SQL captured from ``de1a7af`` (``tests/fixtures/previous_image``). Free space is simulated through
@@ -28,7 +28,7 @@ from typing import Any, Dict, Iterator, List
 from unittest.mock import patch
 
 import previous_image
-from increment1_support import BACKEND, MiB, TempDatabaseTestCase, free_space, run_cli, started_app
+from database_support import BACKEND, MiB, TempDatabaseTestCase, free_space, run_cli, started_app
 from test_records import CLIENT, DRAFT, EDITED, MATRIX, PIPELINE_RESULT
 
 from app import storage
@@ -146,19 +146,19 @@ def baseline_columns(folder: pathlib.Path) -> Dict[str, List[str]]:
 
 
 def logical_bytes(conn: sqlite3.Connection, table: str) -> int:
-    """Section 6's logical size: the sum over rows and columns of ``length(CAST(value AS BLOB))``."""
+    """The logical size: the sum over rows and columns of ``length(CAST(value AS BLOB))``."""
     names = [row[1] for row in conn.execute(f"PRAGMA table_info({table})")]
     expression = " + ".join(f'COALESCE(length(CAST("{name}" AS BLOB)), 0)' for name in names)
     return int(conn.execute(f"SELECT COALESCE(SUM({expression}), 0) FROM {table}").fetchone()[0])
 
 
 def own_tables(report: Dict[str, Any]) -> Dict[str, Any]:
-    """A status report's tables without SQLite's internal ones, which section 6 does not ask for."""
+    """A status report's tables without SQLite's internal ones."""
     return {name: figures for name, figures in report["tables"].items() if not name.startswith("sqlite_")}
 
 
 def migration(migration_id: str, sql: str, kind: str = "sql") -> storage.Migration:
-    """A migration the test adds after the code's own (the agreed seam: append to MIGRATIONS)."""
+    """A migration the test adds after the code's own (the seam: append to MIGRATIONS)."""
     return storage.Migration(id=migration_id, kind=kind, sql=sql)
 
 
@@ -177,7 +177,7 @@ def pad(db: pathlib.Path, megabytes: int) -> None:
 
 
 def size_of(db: pathlib.Path) -> int:
-    """The database's size as section 5 counts it: the file plus its WAL."""
+    """The database's size as the storage layer counts it: the file plus its WAL."""
     wal = pathlib.Path(f"{db}-wal")
     return db.stat().st_size + (wal.stat().st_size if wal.exists() else 0)
 
@@ -269,14 +269,14 @@ class StorageTestCase(TempDatabaseTestCase):
         return {row["id"]: row["checksum"] for row in self.rows("SELECT id, checksum FROM schema_migrations", db=db)}
 
     def assert_baseline_schema(self, db: pathlib.Path) -> None:
-        """Every table, index and trigger of section 2 exactly as ``de1a7af`` creates them."""
+        """Every table, index and trigger of the baseline exactly as ``de1a7af`` creates them."""
         reference = {(kind, name): sql for kind, name, _, sql in master(reference_file(self.dir))}
         got = {(kind, name): sql for kind, name, _, sql in master(db)}
         for table in BASELINE_TABLES:
             with self.subTest(table=table):
                 self.assertIn(("table", table), got)
                 if table == "users":
-                    # accounts-roles adds users.email_verified, which rewrites the stored SQL.
+                    # Migration 0003_accounts_roles adds users.email_verified, which rewrites the stored SQL.
                     reference_columns = columns(reference_file(self.dir), "users")
                     self.assertEqual(columns(db, "users")[: len(reference_columns)], reference_columns)
                     self.assertIn("AUTOINCREMENT", got[("table", "users")].upper())
@@ -297,7 +297,7 @@ class StorageTestCase(TempDatabaseTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 3: connections and transactions
+# Connections and transactions
 # ------------------------------------------------------------------------------------------------
 
 
@@ -424,7 +424,7 @@ class TransactionTests(StorageTestCase):
         self.assertEqual(self.rows("SELECT n FROM counter")[0]["n"], threads * per_thread + per_process)
 
     def test_the_record_store_numbers_steps_from_two_processes_without_a_clash(self):
-        """The next step number is read and written in one immediate transaction (D-014), so correctness does not
+        """The next step number is read and written in one immediate transaction, so correctness does not
         rest on in-process locks."""
         self.store.init()
         bob = self.store.create_user(username="bob", password="password-123")
@@ -506,7 +506,7 @@ class SnapshotTests(StorageTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 4: migrations
+# Migrations
 # ------------------------------------------------------------------------------------------------
 
 
@@ -531,7 +531,7 @@ class MigrationTests(StorageTestCase):
     def test_an_older_file_gets_the_tables_the_previous_image_would_add(self):
         conn = previous_image.connect(self.db)
         conn.executescript(previous_image.sql("auth_schema"))
-        conn.execute("DROP TABLE saved_orcids")  # a file from before D-035 and D-037
+        conn.execute("DROP TABLE saved_orcids")  # a file from before saved ORCID iDs and records
         conn.execute(
             "INSERT INTO users (username, password_hash, created_at, updated_at) VALUES ('early', 'x', 't', 't')"
         )
@@ -710,7 +710,7 @@ class MigrationTests(StorageTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 5: backups and space
+# Backups and space
 # ------------------------------------------------------------------------------------------------
 
 
@@ -819,7 +819,7 @@ class BackupTests(StorageTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 6: space figures
+# Space figures
 # ------------------------------------------------------------------------------------------------
 
 
@@ -897,7 +897,7 @@ class ReclaimTests(StorageTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Section 7: operator commands
+# Operator commands
 # ------------------------------------------------------------------------------------------------
 
 
@@ -938,7 +938,7 @@ class CommandTests(StorageTestCase):
 
 
 # ------------------------------------------------------------------------------------------------
-# Startup and the stores (sections 4 and 11)
+# Startup and the stores
 # ------------------------------------------------------------------------------------------------
 
 

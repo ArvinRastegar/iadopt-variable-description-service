@@ -1,4 +1,4 @@
-"""The admin export of every decomposition record (D-040, reshaped by D-041).
+"""The admin export of every decomposition record.
 
 Runs against a temporary auth database, like ``test_records``. Records are made through the
 record routes and the record store; nothing reaches a model or the nanopublication registry.

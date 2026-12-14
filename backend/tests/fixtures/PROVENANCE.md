@@ -2,7 +2,7 @@
 
 Everything in `backend/data/measured/` and the target definition beside this file is
 **mechanically extracted**, never hand-transcribed. The golden prompt is **mechanically
-rendered** from those artifacts in the layout of D-042 and accepted only because its
+rendered** from those artifacts in layout B and accepted only because its
 checksum equals the prompt the 2026-11-18 side test sent (see *Layout B* below). This
 document records how, and the checksums that let anyone re-verify it.
 
@@ -46,8 +46,8 @@ two derivations are independent: one comes from prose in a generated report, the
 other from the three artifacts the harness actually rendered. They agree only if
 both are right.
 
-This is not hypothetical. The rebuild caught a real error before any test existed —
-see D-008. The contract said to strip the schema's trailing newline; the measured
+This is not hypothetical. The rebuild caught a real error before any test existed:
+the extraction stripped the schema's trailing newline, but the measured
 prompt contains it. The rebuild came out at 15,790 characters against the recorded
 15,791, diverging at offset 3957. A single extraction would have baked the missing
 byte into the fixture and passed every test forever.
@@ -58,7 +58,7 @@ byte into the fixture and passed every test forever.
 |---|---|---|
 | 1 | Demonstrations re-encode to exactly the bytes in the document | The `separators=(",", ":")` / `sort_keys=True` encoding |
 | 2 | The prompt's schema block is byte-identical to the lab schema file | That the schema was not re-serialized |
-| 3 | The lab template rebuilds the document's prompt exactly | Placeholder substitution, and D-008's trailing newline |
+| 3 | The lab template rebuilds the document's prompt exactly | Placeholder substitution, and the schema's trailing newline |
 | 4 | The prompt is exactly 15,791 characters | The figure the document records independently |
 
 ## Recorded checksums
@@ -70,7 +70,7 @@ on 2026-11-18:
 |---|---:|---|
 | Rendered prompt, layout B (`measured_prompt_golden.txt`) | 17,393 | `6b6f4823ca76178b027d1b07436140b9915eb66229a7f6369a07c310beff8da4` |
 | Examples block, layout B | 13,121 | `691caf47264f071ba5c7dca1ade48c66d8a928e8fa1821f73df727d20708eef3` |
-| Rendered prompt, layout A, rebuilt from the artifacts (the golden until D-042) | 15,791 | `4cf16c956a267ea1a063ec01b7c8f12db572f2996b305045ad0b4ebc45b2a79b` |
+| Rendered prompt, layout A, rebuilt from the artifacts (the golden before layout B) | 15,791 | `4cf16c956a267ea1a063ec01b7c8f12db572f2996b305045ad0b4ebc45b2a79b` |
 | Demonstrations, encoded as in layout A | 11,519 | `019b953878d776140edc36862512ef2b7342c402a9303b5d14fe6faf46da8e2d` |
 | Lexical schema (`lexical-decomposition.schema.json`) | 1,906 | `a3b5ec8ae6bcde4bd79c5ba29b5f8947ad5537f7b9517b499d053926c34c7a8b` |
 | Template (`matrix-decomposition-v1.txt`) | 2,267 | `689447d848fc86c94c7c1d32e314a876d288fff2580b8ae49d34cf6a387425f5` |
@@ -82,9 +82,9 @@ when a lab checkout is reachable via `IADOPT_LAB_PATH` or at the default sibling
 **skips** rather than fails when it is not, so CI without the lab checkout stays green
 without losing the check for anyone who has it.
 
-## Layout B (D-042, 2026-11-18)
+## Layout B (2026-11-18)
 
-Since D-042 the prompt shows each demonstration as `Example n`, `Definition:` with its
+In layout B the prompt shows each demonstration as `Example n`, `Definition:` with its
 definition, and `Output:` with its decomposition as `json.dumps(indent=2,
 ensure_ascii=False)` in answer order (the six fields as the schema's `required` list
 orders them, keys in systems and constraints as theirs do), examples separated by one
@@ -117,14 +117,13 @@ python3 -c "import json, hashlib, pathlib; g = hashlib.sha256(pathlib.Path('back
 | `backend/data/measured/matrix-decomposition-v1.txt` | Template, verbatim from the lab |
 | `backend/data/measured/lexical-decomposition.schema.json` | Schema, verbatim from the lab |
 | `backend/data/measured/demonstrations-top25.json` | The 25 demonstrations, indented for review; shown in layout B at render time |
-| `backend/tests/fixtures/measured_prompt_golden.txt` | The rendered prompt in layout B (D-042), one trailing newline |
+| `backend/tests/fixtures/measured_prompt_golden.txt` | The rendered prompt in layout B, one trailing newline |
 | `backend/tests/fixtures/measured_target_definition.txt` | The §5 target definition the golden was rendered for |
 
-# Entity-linking fixtures (D-032)
+# Entity-linking fixtures
 
 Added 2026-10-16. They pin the entity-linking question and the vocabulary searches to
-what the sibling `iadopt-linking` project measured (its DECISIONS L-006 and L-016 to
-L-018, prompt version `psnc-chat-entity-link-v1`, prompt fingerprint
+what the sibling `iadopt-linking` project measured (prompt version `psnc-chat-entity-link-v1`, prompt fingerprint
 `20d69e9a52e2dfe38c19250c0ce7fea2761b5352440b1b38bae4b63735ff6f24`). As above they are
 produced by that project's own code, never typed.
 
@@ -163,7 +162,7 @@ Sources at that moment (sibling HEAD `6c00370`; the chat modules were uncommitte
   sibling stored, in the same order. No mismatch.
 - The three search-request builders equal the sibling's for the sample key.
 - `chat_choice.prompt_fingerprint()` printed `20d69e9a52e2`, the value recorded in the
-  sibling's plan and in D-032.
+  sibling's plan.
 
 ## Recorded checksums
 

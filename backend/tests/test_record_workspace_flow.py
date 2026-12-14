@@ -1,4 +1,4 @@
-"""The workspace's recorded steps, replayed against the real record routes (D-037, stage 3).
+"""The workspace's recorded steps, replayed against the real record routes.
 
 ``fixtures/workspace_record_flow.json`` holds the requests the workspace sent in the browser test
 ``frontend/test/app.record.browser.test.tsx``: a pasted Turtle, an inspector edit, "Looks right",

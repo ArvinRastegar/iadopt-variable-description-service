@@ -179,7 +179,7 @@ def _members(value: Any) -> Tuple[str, List[str]]:
 
 
 def _system(gold: Any, prediction: Any) -> Tuple[Fraction, Fraction, Fraction, Fraction]:
-    """D-022's member credit: the largest matching of equal members, in Exact mode."""
+    """The member credit: the largest matching of equal members, in Exact mode."""
     gold_type, gold_members = _members(gold)
     prediction_type, prediction_members = _members(prediction)
     if gold_type == prediction_type == "asymmetric":

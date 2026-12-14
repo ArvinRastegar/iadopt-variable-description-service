@@ -1,8 +1,7 @@
-"""Accounts, identities, the owner and admin roles and blocks (``components/accounts-roles.md``).
+"""Accounts, identities, the owner and admin roles and blocks.
 
-Contract approved under gate G-017: who may change whom (section 4), the owner (section 5), the
-account side of the identity-provider login that ``oidc-identity`` calls from increment 2 (section
-7) and the offline cutover commands (section 8). Like ``RecordStore``, the store follows the auth
+It covers who may change whom, the owner, the account side of the identity-provider login that
+``app.oidc`` calls, and the offline cutover commands. Like ``RecordStore``, the store follows the auth
 store's database path on every call. Each change reads what decides it, changes the account and
 writes its history row in one immediate transaction.
 """
@@ -44,7 +43,7 @@ MAX_USERNAME_CHARS = 120
 
 MIN_OWNER_PASSWORD_CHARS = 15
 MAX_OWNER_PASSWORD_CHARS = 1024
-"""The length of the owner's password that ``owner password`` sets (owner-sign-in, section 6; D-054)."""
+"""The length of the owner's password that ``owner password`` sets."""
 
 _REFUSALS: Dict[str, Tuple[int, str]] = {
     "blocked": (403, MESSAGES["blocked"]),
@@ -58,8 +57,8 @@ _REFUSALS: Dict[str, Tuple[int, str]] = {
     "approval_unchanged": (400, "This account is already approved; see its history."),
     "wrong_password": (403, "The current password is wrong."),
 }
-"""Section 4's refusals: 403 for who may not act on whom, 400 for what the target does not allow. The
-first two are access-policy's, for an actor who lost the capability while the request waited."""
+"""The refusals: 403 for who may not act on whom, 400 for what the target does not allow. The
+first two are the access policy's, for an actor who lost the capability while the request waited."""
 
 _APPROVAL_MESSAGES: Dict[str, str] = {
     "owner_protected": "The owner needs no approval.",
@@ -79,13 +78,13 @@ _HELD_DATA = {
 
 
 class AccountRefused(Exception):
-    """A change section 4 does not allow, with its reason code, status and message."""
+    """A change the account rules do not allow, with its reason code, status and message."""
 
     def __init__(self, reason: str, message: Optional[str] = None) -> None:
         """Look up the reason's status and message.
 
         Args:
-            reason: One of section 4's reason codes.
+            reason: One of the reason codes in ``_REFUSALS``.
             message: What to say instead of the reason's own message.
         """
         self.reason = reason
@@ -133,13 +132,13 @@ def _claim(claims: Mapping[str, Any], name: str) -> str:
 
 
 def _display_name(claims: Mapping[str, Any]) -> str:
-    """The display name of an identity provider's claims (section 7)."""
+    """The display name of an identity provider's claims."""
     full_name = " ".join(part for part in (_claim(claims, "given_name"), _claim(claims, "family_name")) if part)
     return (_claim(claims, "name") or full_name or _claim(claims, "preferred_username"))[:MAX_DISPLAY_NAME_CHARS]
 
 
 def _wanted_username(claims: Mapping[str, Any]) -> str:
-    """The username an identity provider's claims ask for, before it is made unique (section 7)."""
+    """The username an identity provider's claims ask for, before it is made unique."""
     wanted = _claim(claims, "preferred_username") or _claim(claims, "email").rpartition("@")[0] or "user"
     return wanted[:MAX_USERNAME_CHARS].strip()
 
@@ -255,7 +254,7 @@ class AccountStore:
         return [dict(row) for row in rows]
 
     # ------------------------------------------------------------------ #
-    # Who may change whom (section 4)
+    # Who may change whom
     # ------------------------------------------------------------------ #
 
     def grant_admin(
@@ -316,7 +315,9 @@ class AccountStore:
             return self._set_admin(conn, target, False, actor=actor, action="admin_revoked", reason=reason), True
 
     def block(self, *, actor: Dict[str, Any], user_id: int, reason: Optional[str]) -> Tuple[Dict[str, Any], bool]:
-        """Block an account, which ends its sessions at once. Refusals are those of section 4.
+        """Block an account, which ends its sessions at once.
+
+        Refusals are those of :meth:`_check_actor` and :meth:`_check_block`.
 
         Args:
             actor: The signed-in admin or owner.
@@ -338,7 +339,9 @@ class AccountStore:
     def unblock(
         self, *, actor: Dict[str, Any], user_id: int, reason: Optional[str] = None
     ) -> Tuple[Dict[str, Any], bool]:
-        """Unblock an account; its data is as it was. Refusals are those of section 4.
+        """Unblock an account; its data is as it was.
+
+        Refusals are those of :meth:`_check_actor` and :meth:`_check_block`.
 
         Args:
             actor: The signed-in admin or owner.
@@ -446,7 +449,7 @@ class AccountStore:
         target: Dict[str, Any],
         messages: Mapping[str, str] = {},
     ) -> None:
-        """Refuse a block, unblock or approval change section 4 does not allow; the first refusal of its table wins.
+        """Refuse a block, unblock or approval change the rules do not allow; the first refusal that applies wins.
 
         Args:
             conn: The transaction's connection.
@@ -513,7 +516,7 @@ class AccountStore:
             self.auth.end_sessions(conn, user_id)
 
     # ------------------------------------------------------------------ #
-    # Local accounts, until the cutover (D-045)
+    # Local accounts, until the cutover
     # ------------------------------------------------------------------ #
 
     def create_local(
@@ -608,7 +611,7 @@ class AccountStore:
             return self._account(conn, user_id)
 
     def change_own_password(self, user_id: int, current: str, new: str, request: Request) -> str:
-        """Change an account's own password with its current one (password-change, section 3).
+        """Change an account's own password with its current one.
 
         The new hash is stored only if the account is still active and still holds the hash the current
         password was checked against. The change records ``password_changed`` with the account as actor,
@@ -649,11 +652,11 @@ class AccountStore:
             return self.auth.start_session(conn, user_id, request)
 
     # ------------------------------------------------------------------ #
-    # Identity-provider accounts (section 7)
+    # Identity-provider accounts
     # ------------------------------------------------------------------ #
 
     def account_for_identity(self, issuer: str, subject: str) -> Optional[Dict[str, Any]]:
-        """Return the account holding the identity, or ``None``; never create one (section 7).
+        """Return the account holding the identity, or ``None``; never create one.
 
         Args:
             issuer: The identity provider's issuer URL.
@@ -665,7 +668,7 @@ class AccountStore:
     def ensure_account(self, issuer: str, subject: str, claims: Mapping[str, Any]) -> Tuple[Dict[str, Any], bool]:
         """Return the account holding the identity, creating an ordinary one when there is none.
 
-        Section 7: refreshes email, ``email_verified``, display name and last login of a found
+        It refreshes email, ``email_verified``, display name and last login of a found
         account without touching its role or block state; never matches by email, username or
         name, and never reads roles or groups from the claims. The account is the auth store's
         user dict with ``email_verified`` added. ``ValueError`` when the issuer or subject cannot
@@ -751,7 +754,7 @@ class AccountStore:
         return username
 
     # ------------------------------------------------------------------ #
-    # The owner (section 5): offline commands only
+    # The owner: offline commands only
     # ------------------------------------------------------------------ #
 
     def bind_owner(
@@ -763,7 +766,7 @@ class AccountStore:
     ) -> Dict[str, Any]:
         """Bind the owner to an existing account, which becomes active and an admin; its sessions end.
 
-        A session opened before the binding never starts to count by it (owner-sign-in, section 4).
+        A session opened before the binding never starts to count by it.
 
         Args:
             username: The account, by its username.
@@ -793,7 +796,7 @@ class AccountStore:
         """Move the owner binding; also restores an owner account blocked or demoted outside the rules.
 
         The previous owner stays an admin until the new owner revokes it. The sessions of both accounts
-        end (owner-sign-in, section 4).
+        end.
 
         Args:
             reason: Why.
@@ -894,8 +897,7 @@ class AccountStore:
     def set_owner_password(self, password: str) -> Dict[str, Any]:
         """Set the password of the account the owner binding resolves to, whatever identities it holds.
 
-        Records ``owner_password_changed`` in its history and ends its sessions of both kinds
-        (owner-sign-in, section 6).
+        Records ``owner_password_changed`` in its history and ends its sessions of both kinds.
 
         Args:
             password: The new password, 15 to 1,024 characters.
@@ -921,7 +923,7 @@ class AccountStore:
             return self._account(conn, owner)
 
     # ------------------------------------------------------------------ #
-    # Cutover commands (section 8): offline
+    # Cutover commands: offline
     # ------------------------------------------------------------------ #
 
     def describe(self, *, username: Optional[str] = None, account_id: Optional[int] = None) -> Dict[str, Any]:
@@ -1061,9 +1063,9 @@ class AccountStore:
         return int(row[0])
 
     def purge_passwords(self) -> List[Dict[str, Any]]:
-        """Replace every usable password hash but the owner's, so that no other password login succeeds (D-017).
+        """Replace every usable password hash but the owner's, so that no other password login succeeds.
 
-        The owner keeps a password sign-in of their own (owner-sign-in, section 6). ``CommandRefused`` when
+        The owner keeps a password sign-in of their own. ``CommandRefused`` when
         no owner is bound.
 
         Returns:
@@ -1085,7 +1087,7 @@ class AccountStore:
     def _check_owner_bound(self, conn: sqlite3.Connection) -> int:
         """Refuse a cutover command that changes accounts before an owner is bound: they are the owner's.
 
-        Without an owner nobody can revoke admin (section 4), so no command may remove it either.
+        Without an owner nobody can revoke admin, so no command may remove it either.
 
         Returns:
             The id of the owner's account.

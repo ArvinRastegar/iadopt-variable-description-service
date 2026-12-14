@@ -79,7 +79,7 @@ describe('safeRedirect', () => {
     expect(safeRedirect(null)).toBe('/');
   });
 
-  // The rule of oidc-identity section 5 "Redirect targets", as login.html applies it.
+  // Which redirect targets a sign-in may return to, as login.html decides it.
   test.each([
     '/', '/#/workspace', '/index.html?x=1#/workspace', '/admin.html', '/admin.html?x=y', '/remote.html',
     // Every kind of name character; and `api` and `login.html` are refused as whole names only.
@@ -127,7 +127,7 @@ describe('safeRedirect', () => {
   });
 });
 
-describe('the network apart from the service (D-059)', () => {
+describe('the network apart from the service', () => {
   const realFetch = globalThis.fetch;
   const answer = (status: number, body: unknown, type = 'application/json') => {
     globalThis.fetch = (async () => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: { 'Content-Type': type } })) as typeof fetch;
@@ -157,7 +157,7 @@ describe('the network apart from the service (D-059)', () => {
   });
 });
 
-describe('the publications list asks again by itself (D-059)', () => {
+describe('the publications list asks again by itself', () => {
   const MINUTE = 60_000;
   const variable = (record: string, status: string, nanopub = `https://w3id.org/np/RA${record.repeat(43)}`): PublishedVariable => ({
     record_id: record,

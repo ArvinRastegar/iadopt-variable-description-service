@@ -1,9 +1,8 @@
 """Authentication routes: login, the owner's login, verify, me, logout, and the account's saved ORCID iDs.
 
-Local username/password authentication, the owner's own password sign-in in every mode
-(``components/owner-sign-in.md``) and, where it is switched on, the trip to ROHub and back
-(``app.oidc.flow``), both with HMAC-signed session cookies backed by the ``auth_store`` singleton in
-``core.dependencies``.
+Local username/password authentication, the owner's own password sign-in in every mode and, where it is
+switched on, the trip to ROHub and back (``app.oidc.flow``), all with HMAC-signed session cookies backed
+by the ``auth_store`` singleton in ``core.dependencies``.
 """
 
 from __future__ import annotations
@@ -70,7 +69,7 @@ def login(req: LoginRequest, request: Request) -> JSONResponse:
 
 @router.post(OWNER_LOGIN_PATH, response_model=AuthUserResponse, tags=["Auth"])
 def owner_login(req: OwnerLoginRequest, request: Request) -> JSONResponse:
-    """Sign the owner in with their password, in every sign-in mode (owner-sign-in, section 3).
+    """Sign the owner in with their password, in every sign-in mode.
 
     Only the account the owner binding resolves to signs in here. Every other request with a valid body
     gets the password route's refusal, 401, after the same work; the limit counts it after the body's
@@ -207,7 +206,7 @@ def rohub_backchannel_logout(request: Request, body: bytes = Depends(request_bod
 
 
 def capability_entry(capability: Capability, decision: Decision) -> Dict[str, Any]:
-    """Return one capability's entry in ``GET /api/auth/me`` (access-policy, section 7).
+    """Return one capability's entry in ``GET /api/auth/me``.
 
     Args:
         capability: The capability.
@@ -276,7 +275,7 @@ def logout(request: Request, user: Dict[str, Any] = Depends(require_current_user
 def change_password(
     req: ChangePasswordRequest, request: Request, user: Dict[str, Any] = Depends(require_current_user)
 ) -> Response:
-    """Change the signed-in account's own password, given its current one (password-change, section 3).
+    """Change the signed-in account's own password, given its current one.
 
     A change ends every session of the account and starts a new one for this browser. The limit counts
     each request with a valid body, per account, before a password is checked. A change and a wrong

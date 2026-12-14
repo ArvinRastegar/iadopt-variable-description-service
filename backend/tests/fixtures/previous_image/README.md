@@ -6,10 +6,9 @@ re-enabling and re-promoting the bootstrap admin), accounts, login and sessions,
 audit rows, saved ORCID iDs, a decomposition with its model calls, an imported record with an
 edit, a check, a metadata step, a best mark and a publication, and the admin export.
 
-The increment-1 tests (`tests/test_app_storage.py`, `tests/test_accounts_roles.py`) replay these
-statements on files the new code migrated (`AC-app-storage-011`, `AC-accounts-roles-016`): the
-previous image must keep working on a migrated file until the owner purges legacy passwords
-(D-017). `tests/previous_image.py` replays them.
+The storage and account tests (`tests/test_app_storage.py`, `tests/test_accounts_roles.py`)
+replay these statements on files the new code migrated: the previous image must keep working on a
+migrated file until the owner purges legacy passwords. `tests/previous_image.py` replays them.
 
 ## How it was made
 
@@ -22,5 +21,5 @@ whose `backend/app` is identical to `de1a7af` (`git diff 4cb9b19 de1a7af -- back
 with Python 3.12.1 and SQLite 3.43.1. The file records the SHA-256 of each source.
 
 Nothing in the capture reaches a model or the nanopublication registry. Do not regenerate the
-file after the increment-1 implementation changes these sources: the script refuses, and a file
+file now that these sources have changed: the script refuses, and a file
 captured from new code would no longer describe the previous image.

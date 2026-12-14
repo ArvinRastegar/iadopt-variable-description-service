@@ -4,8 +4,7 @@ import { page } from 'vitest/browser';
 import { navigation } from '../src/lib/leaving';
 
 /*
- * oidc-identity (components/oidc-identity.md, approved under gate G-020), section 13, on the admin
- * page: signing out goes where the answer says, without an address to the sign-in page, and a sign-out
+ * Signing out on the admin page: it goes where the answer says, without an address to the sign-in page, and a sign-out
  * that fails is shown and leaves nowhere; its requests carry the CSRF token. Leaving the page is
  * watched, never done. No request reaches a real API.
  */

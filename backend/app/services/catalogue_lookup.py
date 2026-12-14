@@ -10,8 +10,8 @@ nanopublication never changes. A variable's text is its ``skos:definition``, els
   repository) found that a similarity score cannot tell the same variable from a close but different one, so no
   score ever says that a variable exists.
 - Otherwise up to three variables whose similarity reaches :data:`CUTOFF` are listed for the person to judge, the
-  most similar first, and when none reaches it, the closest one alone, as an example of a published variable (the
-  owner, 2026-12-12). The similarity is the cosine of PSNC's ``Qwen3-Embedding-0.6B`` vectors: the definition embedded
+  most similar first, and when none reaches it, the closest one alone, as an example of a published variable.
+  The similarity is the cosine of PSNC's ``Qwen3-Embedding-0.6B`` vectors: the definition embedded
   as :mod:`.example_retrieval` embeds one, the catalogue's texts in batches, each once, kept in memory while the
   service runs.
 - When PSNC gives no vectors, or is held back (``provider_health``: after requests that could not reach it, or while
@@ -58,24 +58,24 @@ latest version (``LIST_QUERY_NP`` in the catalogue's ``scripts/export_nanopubs.p
 NEAREST = 3
 """The most similar variables a lookup lists. In the lab's test (2026-12-01, provisional) the right variable of each
 of 206 reworded definitions came 1st 202 times, 2nd twice and 3rd twice, never lower; the page shows them all on a tab
-of their own (the owner, 2026-12-12)."""
+of their own."""
 
 CUTOFF = 0.70
-"""The least similarity at which a variable is listed as similar (the owner, 2026-12-12). On the lab's stored scores of
+"""The least similarity at which a variable is listed as similar. On the lab's stored scores of
 2026-12-01 (provisional; these vectors, the definition alone), 203 of 206 reworded definitions (98.5%) reach their own
 variable at 0.70, and 140 of 146 variants with one part changed (95.9%) the variable they came from; for 42% of the
 questions some other variable reaches it too. Pairs just below it are loosely related (naphthalene's solubility and
 its melting point, 0.67), pairs above it are relatives (air temperature at 2 m and at 1.7 m, 0.78)."""
 
 FALLBACK_EMBEDDING_MODEL = "qwen/qwen3-embedding-8b"
-"""The embedding model OpenRouter is asked for when PSNC gives no vectors (the owner, 2026-12-12). OpenRouter offers
+"""The embedding model OpenRouter is asked for when PSNC gives no vectors. OpenRouter offers
 no Qwen3-Embedding-0.6B; this one answers with 4,096 numbers."""
 
 FALLBACK_CUTOFF = 0.75
-"""The least similarity at which a variable is listed as similar on :data:`FALLBACK_EMBEDDING_MODEL`'s scale, set as
-D-066 says: the highest step of 0.01 at which 203 of the lab's 206 reworded definitions still reach their own variable,
-as at :data:`CUTOFF` (the owner's run of the lab's 464 texts, 2026-12-12). There 135 of 146 variants (92.5%) reach the
-one they came from, and for 23% of the questions another variable reaches it too."""
+"""The least similarity at which a variable is listed as similar on :data:`FALLBACK_EMBEDDING_MODEL`'s scale: the
+highest step of 0.01 at which 203 of the lab's 206 reworded definitions still reach their own variable, as at
+:data:`CUTOFF` (a run of the lab's 464 texts, 2026-12-12). There 135 of 146 variants (92.5%) reach the one they came
+from, and for 23% of the questions another variable reaches it too."""
 
 OPENROUTER_EMBEDDINGS_URL = f"{OPENROUTER_BASE_URL}/embeddings"
 

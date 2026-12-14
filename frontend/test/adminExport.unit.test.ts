@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { adminApi, ApiError, AuthRequiredError } from '../src/shared/api';
 
 /*
- * The admin download of every decomposition record (D-040): the file keeps the name the server
+ * The admin download of every decomposition record: the file keeps the name the server
  * gives it, and a refusal becomes an error the admin page can show or a sign-in prompt.
  */
 

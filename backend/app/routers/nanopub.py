@@ -2,8 +2,8 @@
 
 Publish and retract write IRREVERSIBLY to the public nanopub registry; the heavy
 lifting (signing, metadata, key-ownership guard) lives in ``services.nanopub_service``.
-A new version of a published variable replaces the version the network holds as current
-(D-059), and the network's problems answer 502/504 marked as the network's.
+A new version of a published variable replaces the version the network holds as current,
+and the network's problems answer 502/504 marked as the network's.
 """
 
 from __future__ import annotations
@@ -84,13 +84,13 @@ def publish_nanopub(
 
     Publishing needs a signed-in account and the record ``record_id``: the TTL must be the
     version most recently marked as best in that record, plus at most nanopublication
-    metadata (D-036). The publication is then added to the record. The audit entry keeps
-    the ORCID iD and record, not the Turtle, which the record holds (D-024).
+    metadata. The publication is then added to the record. The audit entry keeps
+    the ORCID iD and record, not the Turtle, which the record holds.
 
-    Only the variable's IRI is not the shown one (D-057): the record's first publication gives it
+    Only the variable's IRI is not the shown one: the record's first publication gives it
     ``https://w3id.org/iadopt/variable/<artifact code>``, which signing makes from the
     nanopublication's own code, and every later publication from the record keeps that IRI and
-    supersedes the version the network holds as current (D-059): normally the record's latest
+    supersedes the version the network holds as current: normally the record's latest
     nanopublication, or a newer one made elsewhere with this service's key. The response names
     the IRI as published.
 
@@ -197,7 +197,7 @@ def publish_nanopub(
     try:
         profile = get_nanopub_profile()
         # The record's first publication mints the variable's IRI from its own artifact code; later ones keep that IRI
-        # and replace the record's latest publication. The IRI the Turtle carries is a draft name (D-057).
+        # and replace the record's latest publication. The IRI the Turtle carries is a draft name.
         variable_uri = URIRef(record_target["variable_uri"]) if record_target.get("variable_uri") else NEW_VARIABLE_URI
         published_graph = with_variable_uri(assertion_graph, extract_variable_uri(assertion_graph), variable_uri)
         assertion_label = extract_assertion_label(published_graph, variable_uri)
@@ -322,7 +322,7 @@ def retract_nanopub(
     request: Request,
     user: Dict[str, Any] = Depends(require_current_user),
 ) -> RetractNanopubResponse:
-    """Publish a signed nanopub retraction for a pasted reference: an admin's tool (D-059).
+    """Publish a signed nanopub retraction for a pasted reference: an admin's tool.
 
     A pasted reference may name anyone's publication, so only ``retract_any`` may use this route;
     an account retracts its own variables with ``POST /api/publications/{record_id}/retract``.

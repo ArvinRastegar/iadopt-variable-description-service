@@ -1,4 +1,4 @@
-"""Admin export of every decomposition record (D-041, which reshapes D-040's export).
+"""Admin export of every decomposition record.
 
 One download, a ZIP, holds three files and a README:
 
@@ -14,7 +14,7 @@ One download, a ZIP, holds three files and a README:
   PROV-O, Web Annotation, Dublin Core, schema.org, I-ADOPT or the record vocabulary
   ``https://w3id.org/iadopt/record#``.
 
-Who made a record (name, username and email) is included (D-040); IP addresses, browsers,
+Who made a record (name, username and email) is included; IP addresses, browsers,
 devices and screens are never read. A version's Turtle is its graph written out again: a
 graph is stored once, with the text it first arrived in, which may be another person's.
 
@@ -41,7 +41,7 @@ RECORD_BASE = "https://w3id.org/iadopt/record/"
 """Where record IRIs live: ``<RECORD_BASE><record id>``, its versions and steps below it."""
 
 VOCABULARY = "https://w3id.org/iadopt/record#"
-"""The record vocabulary of D-036, for what the standard vocabularies do not name."""
+"""The record vocabulary, for what the standard vocabularies do not name."""
 
 CONTEXT: Dict[str, Any] = {
     "@vocab": VOCABULARY,
@@ -404,7 +404,7 @@ def _record_node(conn: sqlite3.Connection, item: sqlite3.Row) -> Dict[str, Any]:
             "generated": generated,
             "used": used,
             "changes": changes_by_event.get(int(event["id"]), []),
-            # A best mark's note is its annotation's body; another step's note says how it came about (D-059).
+            # A best mark's note is its annotation's body; another step's note says how it came about.
             "note": event["note"] if event["type"] != "mark_best" else None,
         }
         if event["type"] == "mark_best":

@@ -1,7 +1,7 @@
 """Parity tests: the typed Settings must resolve exactly like the original os.getenv logic.
 
-Phase 2 replaced ~24 module-level ``os.getenv(...)`` reads in ``app.main`` with a
-single ``app.core.config.Settings``. These tests reconstruct the original parsing
+A single ``app.core.config.Settings`` replaced ~24 module-level ``os.getenv(...)`` reads
+in ``app.main``. These tests reconstruct the original parsing
 inline and assert the new Settings produces identical values under a matrix of
 environments (defaults, explicit values, and the boolean edge cases where the two
 original flags differed).

@@ -4,7 +4,7 @@ import { UnplugIcon } from 'lucide-react';
 import { Callout } from '@/components/ui/feedback';
 
 /*
- * The nanopublication network's problems, shown apart from this service's errors (D-059). The network is where the
+ * The nanopublication network's problems, shown apart from this service's errors. The network is where the
  * variables live and has the final say on them; when it does not answer, takes long or refuses something, the page
  * says so in these words and this look, and the service's own failures keep their red callouts.
  */

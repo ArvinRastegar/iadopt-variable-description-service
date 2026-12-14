@@ -141,7 +141,7 @@ def test_anything_but_one_clean_offered_label_is_refused(body, count):
         entity_choice.read_choice(body, count)
 
 
-# --- the model that answers: the decomposition's (D-038) ---------------------------------------------------------- #
+# --- the model that answers: the decomposition's ---------------------------------------------------------- #
 
 def test_another_psnc_model_gets_the_measured_body_with_its_own_name():
     case = GOLDEN["cases"][0]

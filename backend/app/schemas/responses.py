@@ -36,7 +36,7 @@ class DecomposeResponse(BaseModel):
             or OM IRIs (free-form).
         ttl: The generated I-ADOPT Turtle serialization.
         record_id: The decomposition record this run started, whose version 0 is ``ttl``;
-            ``None`` when nothing is recorded (D-036).
+            ``None`` when nothing is recorded.
         model_provider: The provider whose model answered: the requested one, or ``openrouter`` when a run on
             PSNC went to the fallback.
         model_name: The model that answered.
@@ -231,7 +231,7 @@ class SavedOrcidsResponse(BaseModel):
 
 
 # --------------------------------------------------------------------------- #
-# Decomposition records (D-036)
+# Decomposition records
 # --------------------------------------------------------------------------- #
 
 
@@ -296,7 +296,7 @@ class RecordPublication(BaseModel):
 
 
 class NetworkStatus(BaseModel):
-    """What the nanopub network says about a published variable (D-059).
+    """What the nanopub network says about a published variable.
 
     Attributes:
         status: ``current``; ``waiting`` (this service published it moments ago and the network does not show it

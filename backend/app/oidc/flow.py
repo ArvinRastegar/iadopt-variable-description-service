@@ -1,4 +1,4 @@
-"""The trip to ROHub and back, and signing out (oidc-identity, sections 5, 6 and 9).
+"""The trip to ROHub and back, and signing out.
 
 The routes of ``app.routers.auth`` call these functions. A sign-in that is refused ends on the sign-in
 page with a fixed code; only the refusals that need an account at the provider are written to the audit
@@ -119,7 +119,7 @@ def _sign_in_page(code: str, target: Optional[str] = None) -> Response:
 
 
 # ------------------------------------------------------------------------------------------------
-# Starting a sign-in (section 5)
+# Starting a sign-in
 # ------------------------------------------------------------------------------------------------
 
 
@@ -184,7 +184,7 @@ def _browser_key(request: Request) -> Optional[str]:
 
 
 # ------------------------------------------------------------------------------------------------
-# Coming back (section 6)
+# Coming back
 # ------------------------------------------------------------------------------------------------
 
 
@@ -355,7 +355,7 @@ def _note(request: Request, refusal: _Refused) -> None:
 
 
 # ------------------------------------------------------------------------------------------------
-# Signing out (section 9)
+# Signing out
 # ------------------------------------------------------------------------------------------------
 
 
