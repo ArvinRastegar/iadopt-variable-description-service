@@ -94,7 +94,7 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   const [missing, setMissing] = React.useState<string[] | null>(null);
   const [checkError, setCheckError] = React.useState<string | null>(null);
   const [agree, setAgree] = React.useState(false);
-  const [publishError, setPublishError] = React.useState<string | null>(null);
+  const [publishError, setPublishError] = React.useState<{ message: string; refused: boolean } | null>(null);
   const [networkError, setNetworkError] = React.useState<NetworkError | null>(null);
   const [result, setResult] = React.useState<PublishResult | null>(null);
   // Captured when publishing starts: a new version or a first publication, for the result's words.
@@ -213,7 +213,11 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
         setStep('check');
         return;
       }
-      setPublishError(error instanceof Error && error.message ? error.message : 'The service gave no reason.');
+      setPublishError({
+        message: error instanceof Error && error.message ? error.message : 'The service gave no reason.',
+        // A 400 refuses the Turtle as it was sent: trying again later would be refused again.
+        refused: error instanceof ApiError && error.status === 400,
+      });
       setStep('confirm');
     } finally {
       setBusy(false);
@@ -324,7 +328,7 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
                       ? `The diagram could not be updated: ${workspace.turtleError.message}`
                       : workspace.turtleDirty
                         ? 'Update the diagram first, so you publish what you reviewed.'
-                        : 'What you see in the Turtle tab is what is published, with the permanent identifier in place of the draft name.'
+                        : 'What you see in the Turtle tab is what is published, with the permanent identifier in place of the draft names.'
                   }
                   action={workspace.turtleDirty ? <Button size="sm" variant="outline" disabled={workspace.rendering} onClick={() => void workspace.applyTurtle()}>Update diagram</Button> : undefined}
                 />
@@ -382,8 +386,9 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
             <>
               <dl className="m-0 grid grid-cols-[112px_minmax(0,1fr)] overflow-hidden rounded-[14px] border border-border text-[13px] leading-[19px]">
                 <SummaryRow term="Variable">{variableTitle(workspace.variable)}</SummaryRow>
-                {/* The IRI in the Turtle is a draft name: the backend gives the variable its IRI from the first
-                    nanopublication's code and keeps it for this record's later publications. */}
+                {/* The IRIs in the Turtle are draft names: the backend gives the variable its IRI from the first
+                    nanopublication's code, and every part named after a variable that IRI with its own fragment, and
+                    keeps it for this record's later publications. */}
                 {update ? (
                   <>
                     <SummaryRow term="Identifier" mono>{update.variableUri ?? 'Kept from the version it replaces'}</SummaryRow>
@@ -415,8 +420,12 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
               )}
               {publishError && (
                 <Callout tone="danger" title="Publishing failed">
-                  <span className="block break-words">{publishError}</span>
-                  <span className="mt-1 block">Try again in a moment. If it keeps failing, write to the contacts at the bottom of the start page.</span>
+                  <span className="block break-words">{publishError.message}</span>
+                  <span className="mt-1 block">
+                    {publishError.refused
+                      ? 'Nothing was published. Change the Turtle as the message says, then publish again.'
+                      : 'Try again in a moment. If it keeps failing, write to the contacts at the bottom of the start page.'}
+                  </span>
                 </Callout>
               )}
               <div className="flex items-start gap-2.5 text-sm leading-5">

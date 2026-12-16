@@ -108,17 +108,23 @@ function applyShape(entity: Entity, choice: ShapeChoice) {
 
 /**
  * Save label, IRI, description and, for entities, the shape. Returns whether the variable's own
- * label changed, which tells mergeCurrentTurtle to keep the SKOS labels in step.
+ * label and description changed, which tells mergeCurrentTurtle to keep the SKOS labels and the
+ * skos:definition in step.
  */
-export function applyEdit(comp: Concept, fields: Fields, choice?: ShapeChoice): { syncVariableLabels: boolean } {
+export function applyEdit(
+  comp: Concept,
+  fields: Fields,
+  choice?: ShapeChoice,
+): { syncVariableLabels: boolean; syncVariableDefinition: boolean } {
   const syncVariableLabels = comp instanceof Variable && (comp.getLabel() ?? '') !== fields.label;
+  const syncVariableDefinition = comp instanceof Variable && (comp.getComment() ?? '') !== fields.comment;
 
   comp.setLabel(preferredLanguage(comp._label), fields.label);
   comp.setIri(fields.iri.trim() || null);
   comp.setComment(preferredLanguage(comp._comment), fields.comment);
 
   if (choice && comp instanceof Entity && canChangeShape(comp)) applyShape(comp, choice);
-  return { syncVariableLabels };
+  return { syncVariableLabels, syncVariableDefinition };
 }
 
 /** What can still be added to the variable: there is at most one matrix and one statistical modifier. */

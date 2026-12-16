@@ -9,7 +9,7 @@
 @prefix fdof: <https://w3id.org/fdof/ontology#> .
 
 
-<https://w3id.org/iadopt/variable/20260102T030405-07>
+<https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~>
     a fdof:FAIRDigitalObject ,
       iop:Variable ;
     dct:conformsTo <https://w3id.org/np/RA5MTl9GFH-QuuBHYEA2hOtxOMOV4-jrhtdx5lOy9CAQE> ;
@@ -18,24 +18,24 @@
     skos:altLabel "maximum temperature of air at 2 meters" ;
     skos:definition "Maximum daily air temperature at 2 meters" ;
     rdfs:comment "max air temp" ;
-    dct:identifier <https://w3id.org/iadopt/variable/20260102T030405-07> ;
+    dct:identifier <https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~> ;
     dct:created "2026-01-02T03:04:05Z"^^xsd:dateTime ;
     pav:createdWith "LLM-assisted I-ADOPT variable generation" ;
-    iop:hasObjectOfInterest <https://w3id.org/iadopt/variable/20260102T030405-07#hasObjectOfInterest> ;
-    iop:hasProperty <https://w3id.org/iadopt/variable/20260102T030405-07#hasProperty> ;
-    iop:hasStatisticalModifier <https://w3id.org/iadopt/variable/20260102T030405-07#hasStatisticalModifier> ;
+    iop:hasObjectOfInterest <https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~#hasObjectOfInterest> ;
+    iop:hasProperty <https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~#hasProperty> ;
+    iop:hasStatisticalModifier <https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~#hasStatisticalModifier> ;
     iop:hasConstraint _:c1 .
 
-<https://w3id.org/iadopt/variable/20260102T030405-07#hasProperty>
+<https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~#hasProperty>
     a iop:Property ;
     rdfs:label "temperature" .
-<https://w3id.org/iadopt/variable/20260102T030405-07#hasStatisticalModifier>
+<https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~#hasStatisticalModifier>
     a iop:StatisticalModifier ;
     rdfs:label "maximum" .
-<https://w3id.org/iadopt/variable/20260102T030405-07#hasObjectOfInterest>
+<https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~#hasObjectOfInterest>
     a iop:Entity ;
     rdfs:label "air" .
 _:c1
     a iop:Constraint ;
     rdfs:label "at 2 meters" ;
-    iop:constrains <https://w3id.org/iadopt/variable/20260102T030405-07#hasObjectOfInterest> .
+    iop:constrains <https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~#hasObjectOfInterest> .

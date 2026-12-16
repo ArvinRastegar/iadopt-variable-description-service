@@ -17,7 +17,7 @@ contract/
 ## Tier 1 — golden transform tests (always runnable, no network)
 
 Pin byte-for-byte TTL output and validation results for representative inputs.
-The clock, RNG, and ORCID lookup are frozen.
+The clock and the ORCID lookup are frozen.
 
 ```bash
 # From repo root, using the local venv (has the app deps):
@@ -60,11 +60,11 @@ IADOPT_CONTRACT_RUN_LLM=1 ... -m pytest tests/contract/test_api_contract.py -q
 
 ## Regenerating the golden TTL/validation files
 
-If a TTL change is **intended**, regenerate the goldens (clock/RNG frozen) and
+If a TTL change is **intended**, regenerate the goldens (clock frozen) and
 review the diff before committing — an unexpected diff means a behavior change.
 
 ```bash
-# the generator script lives in the PR notes; it freezes datetime.now + random
+# the generator script lives in the PR notes; it freezes datetime.now
 # and stubs the ORCID name lookup, then writes golden/*.expected.ttl etc.
 ```
 

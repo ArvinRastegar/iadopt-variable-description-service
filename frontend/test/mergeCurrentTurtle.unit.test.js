@@ -4,6 +4,7 @@ import mergeCurrentTurtle from '../src/lib/mergeCurrentTurtle.js';
 import { parseRDF } from '../src/lib/parse.js';
 import { Variable } from '../src/model/models.js';
 import extract, { NS } from '../src/lib/extract.js';
+import { applyEdit } from '../src/lib/iadopt/editing';
 
 const VARIABLE_IRI = 'https://example.org/variable';
 const DCT_TITLE = 'http://purl.org/dc/terms/title';
@@ -70,6 +71,44 @@ describe( 'mergeCurrentTurtle', () => {
     assert.deepEqual( await objectsFor( updated, NS.skos + 'altLabel' ), ['Manually edited label'] );
     assert.deepEqual( await objectsFor( updated, DCT_TITLE ), ['Preserved metadata'] );
   } );
+
+  test( 'writes an edited Variable description into both rdfs:comment and skos:definition', async () => {
+    const turtle = `@prefix iop: <${NS.iop}> .
+@prefix rdfs: <${NS.rdfs}> .
+@prefix skos: <${NS.skos}> .
+
+<${VARIABLE_IRI}>
+    a iop:Variable ;
+    rdfs:label "soil air capacity" ;
+    rdfs:comment "soil air capacity" ;
+    skos:definition "soil air capacity (%)" .
+`;
+    const [ variable ] = await extract( turtle );
+    const fields = { label: variable.getLabel(), iri: variable.getIri(), comment: 'Air capacity of the soil, in percent' };
+
+    const updated = await mergeCurrentTurtle( turtle, variable, applyEdit( variable, fields ) );
+
+    assert.deepEqual( await objectsFor( updated, NS.rdfs + 'comment' ), ['Air capacity of the soil, in percent'] );
+    assert.deepEqual( await objectsFor( updated, NS.skos + 'definition' ), ['Air capacity of the soil, in percent'] );
+  }, 10_000 );
+
+  test( 'a save that leaves the Variable description unchanged does not touch skos:definition', async () => {
+    const turtle = `@prefix iop: <${NS.iop}> .
+@prefix rdfs: <${NS.rdfs}> .
+
+<${VARIABLE_IRI}>
+    a iop:Variable ;
+    rdfs:label "soil air capacity" ;
+    rdfs:comment "Air capacity of the soil" .
+`;
+    const [ variable ] = await extract( turtle );
+    const fields = { label: 'Soil air capacity', iri: variable.getIri(), comment: variable.getComment() };
+
+    const updated = await mergeCurrentTurtle( turtle, variable, applyEdit( variable, fields ) );
+
+    assert.deepEqual( await objectsFor( updated, NS.rdfs + 'label' ), ['Soil air capacity'] );
+    assert.deepEqual( await objectsFor( updated, NS.skos + 'definition' ), [] );
+  }, 10_000 );
 
   test( 'preserves formula-generated SKOS labels during other visualizer edits', async () => {
     const variable = new Variable({

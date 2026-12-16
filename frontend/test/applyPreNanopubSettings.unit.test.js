@@ -15,7 +15,6 @@ const OPTIONS = {
   conformsToUri: 'https://w3id.org/np/RA5MTl9GFH-QuuBHYEA2hOtxOMOV4-jrhtdx5lOy9CAQE',
   createdWithLabel: 'LLM-assisted I-ADOPT variable generation',
   createdAt: new Date( '2026-06-18T09:47:20Z' ),
-  randomSuffix: 86,
 };
 
 const NORMAL_TURTLE = `# The original comment must survive.
@@ -90,9 +89,9 @@ describe( 'applyPreNanopubSettingsToTurtle', () => {
     // as first part (numerator) + second part (denominator): "salt water"
     assert.include( updated, 'rdfs:label "salt water"' );
 
-    // The non-resolvable example.org subject is minted into a resolvable w3id URI everywhere,
-    // and dct:identifier is that resolvable IRI (not a string literal).
-    const mintedUri = 'https://w3id.org/iadopt/variable/20260618T094720-86';
+    // The non-resolvable example.org subject gets the draft IRI everywhere, whose placeholder
+    // signing replaces, and dct:identifier is that IRI (not a string literal).
+    const mintedUri = 'https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~';
     assert.include( updated, `<${mintedUri}>` );
     assert.include( updated, `dct:identifier <${mintedUri}>` );
     assert.notInclude( updated, '<http://example.org/Salinity>' );
@@ -176,7 +175,7 @@ ex:Prop a iop:Property ; rdfs:label "temperature" .
 # A statement that references the variable as an object must also be rewritten:
 ex:Temperature rdfs:seeAlso ex:Temperature .
 `;
-    const mintedUri = 'https://w3id.org/iadopt/variable/20260618T094720-86';
+    const mintedUri = 'https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~';
     const updated = await applyPreNanopubSettingsToTurtle( pasted, OPTIONS );
 
     assert.notInclude( updated, 'ex:Temperature' );
@@ -222,16 +221,16 @@ ex:Temperature rdfs:seeAlso ex:Temperature .
     assert.include( NORMAL_TURTLE, '# The original comment must survive.' );
   } );
 
-  test( 'mints a resolvable date-time + two-digit random URI when none is supplied', async () => {
-    const updated = await applyPreNanopubSettingsToTurtle( NORMAL_TURTLE, {
-      ... OPTIONS,
-      randomSuffix: undefined,
-    } );
+  test( 'a draft keeps the placeholder in its variable and its parts until publishing', async () => {
+    const draftUri = 'https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~';
+    const draft = NORMAL_TURTLE
+      .replaceAll( '<http://example.org/Salinity>', `<${draftUri}>` )
+      .replaceAll( '_:b0', `<${draftUri}#hasObjectOfInterest>` );
+    const updated = await applyPreNanopubSettingsToTurtle( draft, OPTIONS );
 
-    const match = updated.match(
-      /dct:identifier <https:\/\/w3id\.org\/iadopt\/variable\/20260618T094720-(\d{2})>/
-    );
-    assert.isNotNull( match, 'identifier should be a resolvable <.../variable/<datetime>-NN> IRI' );
+    assert.include( updated, `dct:identifier <${draftUri}>` );
+    assert.include( updated, `iop:hasObjectOfInterest\n        <${draftUri}#hasObjectOfInterest>` );
+    assert.equal( ( await validatePreNanopubTurtle( updated, OPTIONS ) ).variableUri, draftUri );
   } );
 
   test( 'a new version keeps its published IRI; anyone else’s published IRI gets a draft IRI', async () => {
@@ -240,12 +239,12 @@ ex:Temperature rdfs:seeAlso ex:Temperature .
 
     const kept = await applyPreNanopubSettingsToTurtle( turtle, { ... OPTIONS, keepVariableUri: published } );
     assert.include( kept, `dct:identifier <${published}>` );
-    assert.notInclude( kept, '/variable/20260618T094720-86' );
+    assert.notInclude( kept, '~~~ARTIFACTCODE~~~' );
     assert.equal( ( await validatePreNanopubTurtle( kept, { ... OPTIONS, keepVariableUri: published } ) ).variableUri, published );
 
     // Without the IRI to keep, as for a copy, it is not this work's to publish.
     const copied = await applyPreNanopubSettingsToTurtle( turtle, OPTIONS );
-    assert.include( copied, 'dct:identifier <https://w3id.org/iadopt/variable/20260618T094720-86>' );
+    assert.include( copied, 'dct:identifier <https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~>' );
     assert.notInclude( copied, published );
     await expect( validatePreNanopubTurtle( kept, OPTIONS ) ).rejects.toThrow( /resolvable variable URI/ );
   } );

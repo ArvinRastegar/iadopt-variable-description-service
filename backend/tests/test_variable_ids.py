@@ -4,7 +4,8 @@ On Tobias Kuhn's advice the first publication of a record writes its variable as
 ``https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~``, and signing puts the nanopublication's artifact code in
 place of the placeholder (nanopub-py 2.2.1 and later). Every later publication from the record keeps that IRI and
 supersedes the record's latest nanopublication, so the network, Nanodash's lookup and the I-ADOPT catalogue list the
-variable once, at its newest version.
+variable once, at its newest version. The parts named after a variable (``<draft IRI>#hasObjectOfInterest``) get
+``<the variable's IRI>#hasObjectOfInterest`` in every version, and two resources that would share an IRI are refused.
 
 Signing runs with the real library and a key made in memory for these tests. Nothing is ever published: the
 library's publish step is replaced by signing alone, and the ORCID lookup by a fixed name.
@@ -42,6 +43,17 @@ IOP_VARIABLE = URIRef("https://w3id.org/iadopt/ont/Variable")
 ORCID_ID = "0000-0002-1825-0097"
 SERVER = "https://registry.example.org"
 CODE = r"RA[A-Za-z0-9_\-]{43}"
+# What a draft carries now: the placeholder, in the variable and in the parts named after it.
+WITH_PARTS = PREPARED.replace(str(DRAFT_IRI), str(NEW_VARIABLE_URI)).replace(
+    "    iop:hasMatrix <https://www.wikidata.org/entity/Q283> ;\n",
+    "    iop:hasMatrix <https://www.wikidata.org/entity/Q283> ;\n"
+    f"    iop:hasObjectOfInterest <{NEW_VARIABLE_URI}#hasObjectOfInterest> ;\n",
+) + (
+    f'<{NEW_VARIABLE_URI}#hasObjectOfInterest> a iop:AsymmetricSystem ; rdfs:label "oxygen water" ;\n'
+    f"    iop:hasNumerator <{NEW_VARIABLE_URI}#hasObjectOfInterest-numerator> ;\n"
+    "    iop:hasDenominator <https://www.wikidata.org/entity/Q283> .\n"
+    f'<{NEW_VARIABLE_URI}#hasObjectOfInterest-numerator> a iop:Entity ; rdfs:label "oxygen" .\n'
+)
 
 _PROFILE: List[Profile] = []
 
@@ -69,6 +81,11 @@ def variables(graph: Graph) -> List[str]:
 
 def objects(graph: Graph, predicate: URIRef) -> List[str]:
     return sorted(str(o) for o in graph.objects(None, predicate))
+
+
+def named_after_a_variable(graph: Graph) -> List[str]:
+    """The IRIs under the variable base in a graph: a variable's and its parts'."""
+    return sorted({str(term) for s, _, o in graph for term in (s, o) if str(term).startswith(VARIABLE_BASE)})
 
 
 def signed(supersedes: Optional[str] = None, variable: URIRef = NEW_VARIABLE_URI) -> Nanopub:
@@ -119,6 +136,32 @@ class SigningTests(unittest.TestCase):
         self.assertEqual(objects(renamed, DCTERMS.identifier), [str(NEW_VARIABLE_URI)])
         self.assertIn(URIRef("https://www.wikidata.org/entity/Q283"), set(renamed.subjects()))
 
+    def test_renaming_gives_every_part_named_after_a_variable_the_new_iri(self):
+        """Parts named after a draft made before (date and time) or after a copied variable get the new IRI too."""
+        kept = VARIABLE_BASE + "RA" + "k" * 43
+        copied = VARIABLE_BASE + "RA" + "c" * 43
+        temperature = URIRef("http://qudt.org/vocab/quantitykind/Temperature")
+        draft = Graph().parse(format="turtle", data=f"""
+            @prefix iop: <https://w3id.org/iadopt/ont/> .
+            <{DRAFT_IRI}> a iop:Variable ; iop:hasObjectOfInterest <{DRAFT_IRI}#hasObjectOfInterest> ;
+                iop:hasMatrix <{copied}#hasMatrix> ; iop:hasProperty <{temperature}> .
+            <{DRAFT_IRI}#hasObjectOfInterest> iop:hasNumerator <{NEW_VARIABLE_URI}#hasObjectOfInterest-numerator> .
+            """)
+        renamed = with_variable_uri(draft, DRAFT_IRI, URIRef(kept))
+        self.assertEqual(named_after_a_variable(renamed),
+                         [kept, f"{kept}#hasMatrix", f"{kept}#hasObjectOfInterest", f"{kept}#hasObjectOfInterest-numerator"])
+        self.assertIn(temperature, set(renamed.objects()))
+
+    def test_a_resource_with_the_iri_the_variable_gets_is_named_as_the_one_to_change(self):
+        kept = URIRef(VARIABLE_BASE + "RA" + "k" * 43)
+        draft = Graph().parse(format="turtle", data=f"""
+            @prefix iop: <https://w3id.org/iadopt/ont/> .
+            <{NEW_VARIABLE_URI}> a iop:Variable ; iop:hasMatrix <{kept}> .
+            """)
+        with self.assertRaises(ValueError) as refused:
+            with_variable_uri(draft, NEW_VARIABLE_URI, kept)
+        self.assertIn(f"<{kept}> in the Turtle would be published under the variable's own IRI", str(refused.exception))
+
 
 # ------------------------------------------------------------------------------------------------
 # The publish route and the record
@@ -150,9 +193,12 @@ class PublishedIriTests(RecordTestCase):
         self.record_id = self.start(PREPARED)
         self.mark(self.record_id, 0)
 
-    def publish_once(self) -> Dict[str, Any]:
-        response = self.client.post("/api/nanopub/publish", json={
-            "ttl": PREPARED, "creator_orcid_id": ORCID_ID, "record_id": self.record_id, "client": CLIENT})
+    def publish(self, ttl: str = PREPARED) -> Any:
+        return self.client.post("/api/nanopub/publish", json={
+            "ttl": ttl, "creator_orcid_id": ORCID_ID, "record_id": self.record_id, "client": CLIENT})
+
+    def publish_once(self, ttl: str = PREPARED) -> Dict[str, Any]:
+        response = self.publish(ttl)
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
@@ -190,6 +236,31 @@ class PublishedIriTests(RecordTestCase):
             self.assertEqual(objects(nanopub.pubinfo, NPX.introduces), [kept])
             self.assertEqual(objects(nanopub.pubinfo, NPX.supersedes), [replaced])
         self.assertEqual(self.events(), [{"nanopub_uri": n, "variable_uri": kept} for n in nanopubs])
+
+    def test_the_parts_get_the_variables_iri_in_every_version(self):
+        """Signing would put a new version's own code in a placeholder left in a part; the kept IRI goes there."""
+        self.record_id = self.start(WITH_PARTS)
+        self.mark(self.record_id, 0)
+        kept = self.publish_once(WITH_PARTS)["variable_uri"]
+        self.publish_once(WITH_PARTS)
+        self.assertEqual(len(self.published), 2)
+        for nanopub in self.published:
+            self.assertEqual(named_after_a_variable(nanopub.assertion),
+                             [kept, f"{kept}#hasObjectOfInterest", f"{kept}#hasObjectOfInterest-numerator"])
+            again = Nanopub(rdf=nanopub.rdf, conf=conf())
+            self.assertTrue(again.has_valid_trusty and again.has_valid_signature)
+
+    def test_two_resources_that_would_share_an_iri_are_not_published(self):
+        clash = WITH_PARTS + f'<{DRAFT_IRI}#hasObjectOfInterest> rdfs:label "left from an earlier draft" .\n'
+        self.record_id = self.start(clash)
+        self.mark(self.record_id, 0)
+        response = self.publish(clash)
+        # 400, which the publish dialog shows as written; it reads a 409 as "not the version you marked as best".
+        self.assertEqual(response.status_code, 400, response.text)
+        self.assertIn("would both be published as the variable's #hasObjectOfInterest", response.json()["detail"])
+        self.assertEqual(self.published, [])
+        self.assertEqual(self.events(), [])
+        self.assertEqual([e["status_code"] for e in self.audit("nanopub.publish")], [400])
 
     def test_a_record_published_before_keeps_the_iri_it_published(self):
         """A publication recorded before 0008 has no IRI of its own: the one in its version's Turtle counts.

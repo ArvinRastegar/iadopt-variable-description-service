@@ -449,17 +449,25 @@ My system is measuring air temperature at a height of 1.7m
    your ORCID iD and asks you to confirm, because publishing is permanent and public. Make new
    versions of it, or retract it, later under **Publications**, on any device you sign in on.
 
-   The variable gets its permanent IRI when it is first published, not before: until then the IRI
-   in the Turtle (`https://w3id.org/iadopt/variable/<date and time>-NN`) is only a draft name. The
-   first publication writes the variable as `https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~`,
-   and signing puts the nanopublication's own code there, so the IRI is opaque, never the same
-   twice, and names the nanopublication that introduced it (`https://w3id.org/np/<code>`). Publishing
-   the same record again (after a correction, say) keeps that IRI and marks the new nanopublication
-   as superseding the record's previous one, so the nanopublication network, Nanodash's search and
-   the [I-ADOPT catalogue](https://mabablue.github.io/catalogue/) show the variable once, at its
-   newest version; the catalogue picks it up in its nightly run. A record published before this
-   change keeps the IRI it published then. A variable imported into a new record gets a new IRI.
-   The publish dialog shows the IRI as published.
+   The variable gets its permanent IRI when it is first published, not before: until then the Turtle
+   writes it as `https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~`, and a component the
+   decomposition leaves without a vocabulary link as that IRI with a fragment, such as
+   `https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~#hasObjectOfInterest` (constraints, and
+   components added in the editor without an IRI, are blank nodes, which the nanopublication names
+   itself). Signing puts the nanopublication's own code in place of `~~~ARTIFACTCODE~~~`, so the IRI
+   is opaque, never the same twice, and names the nanopublication that introduced it
+   (`https://w3id.org/np/<code>`). Every component named after a variable gets the variable's IRI
+   with its own fragment: the draft's, the date-and-time names of drafts made before
+   (`https://w3id.org/iadopt/variable/<date and time>-NN`), and a copy's components named after the
+   variable it was copied from (versions published earlier kept such names; their next version
+   replaces them). If two resources would end up with the same IRI, as when the Turtle holds the
+   same component of two variables, publishing refuses and names it. Publishing the same record
+   again (after a correction, say) keeps that IRI, for the variable and its components, and marks
+   the new nanopublication as superseding the record's previous one, so the nanopublication network,
+   Nanodash's search and the [I-ADOPT catalogue](https://mabablue.github.io/catalogue/) show the
+   variable once, at its newest version; the catalogue picks it up in its nightly run. A record
+   published before the artifact-code IRIs keeps the IRI it published then. A variable imported into
+   a new record gets a new IRI. The publish dialog shows the IRI as published.
 
 ## Publications, new versions and retraction
 
@@ -494,7 +502,8 @@ link, the variable's IRI, its artifact code or a Nanodash page. Your own variabl
 version; any other variable opens as a copy that becomes a new variable when you publish it. That
 includes variables made in Nanodash: a new version, or a retraction, counts only when the key that
 signed the original signs it too, and this service signs with its own key. Opening or pasting Turtle
-that names one of your published variables asks whether to make a new version of it or a new variable.
+that describes one of your published variables asks whether to make a new version of it or a new
+variable.
 
 While a decomposition runs, these openings wait, and so do **Open file**, **Paste Turtle** and the
 example: the decomposition's result would take the place of what they open. A line says so, with

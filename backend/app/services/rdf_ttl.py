@@ -4,9 +4,9 @@ Serializes an enriched JSON prediction into the simple I-ADOPT Turtle shape the
 frontend consumes (``json_to_ttl_repo_style``), including alt-label formula
 assembly and per-component resource blocks.
 
-Determinism note: output is byte-reproducible EXCEPT for the variable identity,
-which ``make_variable_identity`` derives from the wall clock and a random suffix.
-Golden tests freeze ``datetime``/``random`` in this module to pin output.
+Determinism note: output is byte-reproducible EXCEPT for ``dct:created``, which
+``make_created_literal`` reads from the wall clock. Golden tests freeze ``datetime``
+in this module to pin output.
 
 Depends on ``core.text`` and ``core.config``. The generated Turtle carries no creator
 ORCID: the person publishing supplies it at nanopublication time, not at decomposition.
@@ -14,7 +14,6 @@ ORCID: the person publishing supplies it at nanopublication time, not at decompo
 
 from __future__ import annotations
 
-import random
 import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -37,6 +36,29 @@ TTL_PREFIXES = """@prefix iop: <https://w3id.org/iadopt/ont/> .
 
 WIKIDATA_ENTITY = "https://www.wikidata.org/entity/"
 IADOPT_VARIABLE_BASE = "https://w3id.org/iadopt/variable/"
+
+ARTIFACT_CODE_PLACEHOLDER = "~~~ARTIFACTCODE~~~"
+"""What signing replaces with the nanopublication's own artifact code, in any IRI (nanopub-py 2.2.1 and later)."""
+
+DRAFT_VARIABLE_URI = f"{IADOPT_VARIABLE_BASE}{ARTIFACT_CODE_PLACEHOLDER}"
+"""A draft variable's IRI, and the base of its parts' IRIs (``<DRAFT_VARIABLE_URI>#hasObjectOfInterest``).
+
+A variable's IRI is made from its first nanopublication's artifact code, which exists only once that is signed, so
+the draft carries the placeholder that signing replaces."""
+
+
+def variable_part_fragment(iri: str) -> Optional[str]:
+    """Return the ``<part>`` of an IRI named after a variable, ``https://w3id.org/iadopt/variable/<name>#<part>``.
+
+    Publishing gives such a part the published variable's IRI with the same ``<part>``, whatever ``<name>`` is: the
+    placeholder, the date and time of a draft made before, or another variable's code.
+
+    Returns:
+        The text after the first ``#``, or ``None`` when the IRI is not named after a variable.
+    """
+    if not iri.startswith(IADOPT_VARIABLE_BASE) or "#" not in iri:
+        return None
+    return iri.split("#", 1)[1]
 
 
 def linked_entity_iri(uri: Optional[str]) -> Optional[str]:
@@ -89,21 +111,12 @@ def normalize_constraint_phrase_for_alt_label(label: str) -> str:
     return clean_label
 
 
-def make_variable_identity() -> Tuple[str, str, str]:
-    """Create the variable URI, textual identifier, and UTC timestamp literal.
+def make_created_literal() -> str:
+    """Return the UTC time now, to the second, as the text of the ``dct:created`` literal.
 
-    Reads the clock and RNG exactly once. NOT deterministic across calls — golden
-    tests freeze ``datetime`` and ``random`` in this module.
-
-    Returns:
-        A ``(variable_uri, variable_identifier, created_literal)`` tuple.
+    Reads the clock, so it is NOT deterministic across calls: golden tests freeze ``datetime`` in this module.
     """
-    created_at = datetime.now(timezone.utc).replace(microsecond=0)
-    identifier_suffix = f"{created_at.strftime('%Y%m%dT%H%M%S')}-{random.randint(0, 99):02d}"
-    variable_uri = f"{IADOPT_VARIABLE_BASE}{identifier_suffix}"
-    variable_identifier = f"iadopt-variable-{identifier_suffix}"
-    created_literal = created_at.strftime("%Y-%m-%dT%H:%M:%SZ")
-    return variable_uri, variable_identifier, created_literal
+    return datetime.now(timezone.utc).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def format_main_label(pref_label: str) -> str:
@@ -275,7 +288,8 @@ def json_to_ttl_repo_style(pred: Dict[str, Any]) -> str:
     main_label = format_main_label(pref_label)
     definition = normalize_text(pred.get("definition") or "")
     comment = normalize_text(pred.get("comment") or "")
-    variable_uri, variable_identifier, created_literal = make_variable_identity()
+    variable_uri = DRAFT_VARIABLE_URI
+    created_literal = make_created_literal()
 
     blocks: List[str] = []
     variable_lines: List[str] = []

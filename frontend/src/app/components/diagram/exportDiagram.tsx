@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import geistUrl from '@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?url';
 import geistMonoUrl from '@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2?url';
 
+import { DRAFT_VARIABLE_URI } from '@/lib/applyPreNanopubSettingsToTurtle.js';
 import { layoutHeight, LAYOUT_WIDTH, type Layout } from '@/lib/iadopt/layout';
 import { EXPORT_PALETTE } from '@/lib/iadopt/palette';
 import { DiagramSvg } from './DiagramSvg';
@@ -77,8 +78,9 @@ export async function diagramPngBlob(layout: Layout, title: string): Promise<Blo
   }
 }
 
-/** File name from the variable IRI's last segment, as before. */
+/** File name from the variable IRI's last segment, as before; a draft's placeholder IRI gives no name. */
 export function exportFileName(iri: string | null | undefined, extension: string): string {
-  const base = (iri || 'visualization').split(/[/#]/).filter(Boolean).pop() || 'visualization';
+  const named = iri === DRAFT_VARIABLE_URI ? null : iri;
+  const base = (named || 'visualization').split(/[/#]/).filter(Boolean).pop() || 'visualization';
   return `${base}.${extension}`;
 }

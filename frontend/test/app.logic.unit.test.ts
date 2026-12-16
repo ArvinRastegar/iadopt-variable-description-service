@@ -250,7 +250,7 @@ describe('editing', () => {
     const parsed = await variable();
     const matrix = parsed.getMatrix() as Entity;
 
-    expect(applyEdit(parsed, { label: 'Renamed', iri: parsed.getIri() ?? '', comment: '' })).toEqual({ syncVariableLabels: true });
+    expect(applyEdit(parsed, { label: 'Renamed', iri: parsed.getIri() ?? '', comment: '' })).toEqual({ syncVariableLabels: true, syncVariableDefinition: false });
     expect(parsed.getLabel()).toBe('Renamed');
 
     applyEdit(matrix, { label: 'sea water', iri: '', comment: 'the matrix' }, { shape: 'asym', pairIndex: 1 });

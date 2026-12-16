@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { ClipboardPasteIcon, FileUpIcon } from 'lucide-react';
+import { Parser } from 'n3';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
@@ -12,7 +13,25 @@ import { useWorkspace } from '../state/workspace';
 import { OpenPublishedButton, OpenPublishedDialog, useOpenPublished } from './OpenPublished';
 
 /** A published variable's IRI, made from its first nanopublication's artifact code. */
-const PUBLISHED_VARIABLE = /https:\/\/w3id\.org\/iadopt\/variable\/RA[A-Za-z0-9_-]{43}/;
+const PUBLISHED_VARIABLE = /^https:\/\/w3id\.org\/iadopt\/variable\/RA[A-Za-z0-9_-]{43}$/;
+// Written out: the shared prefix map in extract.js takes on the prefixes of every Turtle that is opened.
+const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
+const IOP_VARIABLE = 'https://w3id.org/iadopt/ont/Variable';
+
+/**
+ * The published variable the Turtle describes: its subject typed iop:Variable, however the Turtle writes it. A part
+ * named after a variable (`<IRI>#hasObjectOfInterest`) does not count: a copy keeps its source's part names until it
+ * is published. Turtle that does not parse names none, and opens as before, which says why.
+ */
+function publishedVariable(text: string): string | undefined {
+  try {
+    return new Parser().parse(text).find((quad: Record<'subject' | 'predicate' | 'object', { value: string }>) =>
+      quad.predicate.value === RDF_TYPE && quad.object.value === IOP_VARIABLE && PUBLISHED_VARIABLE.test(quad.subject.value),
+    )?.subject.value;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * Open a Turtle file, paste Turtle or open a published variable from a link. Each replaces the workspace content
@@ -32,7 +51,7 @@ export function useOpenTurtle() {
   const loads = React.useRef(0);
   const load = React.useCallback(async (text: string) => {
     const serial = ++loads.current;
-    const iri = auth.recorded ? PUBLISHED_VARIABLE.exec(text)?.[0] : undefined;
+    const iri = auth.recorded ? publishedVariable(text) : undefined;
     if (iri) {
       const mark = contentMark();
       const checking = toast.loading('Checking whether this is one of your published variables…');

@@ -19,11 +19,13 @@ from fastapi.testclient import TestClient
 from app import main
 from app.core import dependencies as core_deps
 from app.records import (
+    CORE_VARIABLE,
     MAX_BLANK_NODE_TRIPLES,
     MAX_BLANK_NODES,
     core_graph,
     graph_sha256,
     parse_turtle,
+    same_description,
     turtle_sha256,
 )
 from app.routers import decompose as decompose_router
@@ -46,8 +48,8 @@ EDITED_REWRITTEN = """@prefix o: <https://w3id.org/iadopt/ont/> .
     a o:Variable .
 """
 WITH_METADATA = DRAFT + "<https://example.org/variable/1> <http://purl.org/dc/terms/conformsTo> <https://w3id.org/iadopt/ont/1.1> .\n"
-# What the preparation step writes: a minted IRI for the variable, its FAIR Digital Object type,
-# its metadata and the creator.
+# What the preparation step wrote before drafts carried the placeholder: a date-and-time IRI for the
+# variable, its FAIR Digital Object type, its metadata and the creator.
 PREPARED = """@prefix iop: <https://w3id.org/iadopt/ont/> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix dct: <http://purl.org/dc/terms/> .
@@ -104,6 +106,24 @@ class FingerprintTests(unittest.TestCase):
         self.assertEqual(core(with_system), core(labelled))
         # A label on anything that is not a system still counts.
         self.assertNotEqual(core(DRAFT), core(DRAFT + '<https://example.org/variable/1> <http://www.w3.org/2000/01/rdf-schema#label> "x" .\n'))
+
+    def test_the_comparison_never_takes_two_resources_as_one(self):
+        draft = "https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~"
+        prefixes = "@prefix iop: <https://w3id.org/iadopt/ont/> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n"
+
+        def described(matrix, context):  # one resource with both labels when the two are the same
+            return parse_turtle(prefixes + (
+                f"<{draft}> a iop:Variable ; iop:hasMatrix <{matrix}> ; iop:hasContextObject <{context}> .\n"
+                f'<{matrix}> a iop:Entity ; rdfs:label "soil" .\n<{context}> a iop:Entity ; rdfs:label "sand" .\n'
+            ))
+
+        part = f"{draft}#hasMatrix"
+        # Two parts that publishing would give one IRI, which it refuses.
+        copied = "https://w3id.org/iadopt/variable/RA" + "c" * 43 + "#hasMatrix"
+        self.assertFalse(same_description(described(copied, part), described(part, part)))
+        # A resource whose IRI is not a part's keeps it when published, so it is not the part of another version.
+        internal = f"{CORE_VARIABLE}#hasMatrix"
+        self.assertFalse(same_description(described(internal, internal), described(part, part)))
 
     def test_graphs_that_are_slow_to_fingerprint_are_refused_quickly(self):
         many = "".join(f"_:a{i} <http://e.org/p> _:b{i} . _:b{i} <http://e.org/p> _:a{i} .\n" for i in range(8))

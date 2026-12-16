@@ -58,6 +58,7 @@ function fakeBackend(answers: {
   publications: () => Response;
   latest?: () => Response;
   resolve?: (body: Record<string, unknown>) => Response | Promise<Response>;
+  publish?: () => Response;
   decompose?: (signal?: AbortSignal | null) => Response;
 }) {
   const calls: Call[] = [];
@@ -84,6 +85,7 @@ function fakeBackend(answers: {
       return json({ record_id: RECORD, event: 9, version }, 201);
     }
     if (path === '/api/nanopub/publish' && method === 'POST') {
+      if (answers.publish) return answers.publish();
       return json({ nanopub_url: NEWER, published_to: 'test', variable_identifier: IRI, variable_uri: IRI });
     }
     throw new Error(`Unexpected API request: ${method} ${path}`);
@@ -237,6 +239,46 @@ const YOURS = {
   turtle: DESCRIPTION(IRI),
 };
 
+test('a publication refused as sent says what to change, not to try again later', async () => {
+  const clash = "Two resources in the Turtle would both be published as the variable's #hasMatrix: <a> and <b>. Give one of them another name in the Turtle.";
+  const networkTurtle = await applyPreNanopubSettingsToTurtle(DESCRIPTION(IRI), {
+    conformsToUri: PREPARATION.conforms_to_uri,
+    createdWithLabel: PREPARATION.created_with_label,
+    createdAt: new Date('2026-11-28T10:00:00Z'),
+    keepVariableUri: IRI,
+  });
+  fakeBackend({
+    publications: () => json({ publications: [entry('current')], network_problem: null, checked_at: '2026-11-29T10:00:00+00:00' }),
+    latest: () => json({
+      record_id: RECORD,
+      version: 2,
+      stored_turtle: networkTurtle,
+      turtle: networkTurtle,
+      head: HEAD,
+      status: 'current',
+      variable_uri: IRI,
+      label: 'dissolved oxygen in water',
+      marked_version: 2,
+      mark_holds: true,
+    }),
+    publish: () => json({ detail: clash }, 400),
+  });
+  await mount('#/publications');
+  await page.getByRole('button', { name: 'New version' }).click();
+  await expect.element(page.getByText(/Opened dissolved oxygen in water/)).toBeVisible();
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Publish a new version' });
+  await dialog.getByRole('button', { name: 'Continue' }).click();
+  await userEvent.fill(dialog.getByLabelText('Your ORCID iD'), '0000-0002-1825-0097');
+  await dialog.getByRole('button', { name: 'Continue' }).click();
+  await dialog.getByRole('checkbox', { name: /I checked the components and links/ }).click();
+  await dialog.getByRole('button', { name: 'Publish nanopublication' }).click();
+
+  await expect.element(dialog.getByText(clash)).toBeVisible();
+  await expect.element(dialog.getByText('Nothing was published. Change the Turtle as the message says, then publish again.')).toBeVisible();
+  expect(dialog.getByText(/Try again in a moment/).all()).toHaveLength(0);
+});
+
 test('Turtle naming one of your published variables becomes its new version as you opened it', async () => {
   const opened = DESCRIPTION(IRI).replace('rdfs:label "water"', 'rdfs:label "sea water"');
   const api = fakeBackend({
@@ -269,6 +311,51 @@ test('Turtle naming one of your published variables becomes its new version as y
   expect(api.calls.find((call) => call.path === `/api/records/${RECORD}/events`)?.body).toMatchObject({ version: 2, turtle: opened });
   // No second variable was started.
   expect(api.calls.some((call) => call.path === '/api/records')).toBe(false);
+});
+
+test('a copy whose parts are still named after a published variable opens without asking whose it is', async () => {
+  const copy = DESCRIPTION('https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~')
+    .replaceAll('https://www.wikidata.org/entity/Q283', `${IRI}#hasMatrix`);
+  const api = fakeBackend({
+    publications: () => json({ publications: [entry('current')], network_problem: null, checked_at: '2026-11-29T10:00:00+00:00' }),
+    resolve: () => json(YOURS),
+  });
+  await mount('#/');
+  await paste(copy);
+
+  await expect.element(page.getByRole('complementary', { name: 'Definition and review' }).getByRole('button', { name: /^water/ })).toBeVisible();
+  expect(api.calls.some((call) => call.path === '/api/publications/resolve')).toBe(false);
+});
+
+test('Turtle that writes one of your published variables with a prefix asks too', async () => {
+  const base = 'https://w3id.org/iadopt/variable/';
+  const prefixed = `@prefix var: <${base}> .\n${DESCRIPTION(IRI)}`
+    .replace(`<${IRI}>`, `var:${IRI.slice(base.length)}`)
+    .replaceAll('https://www.wikidata.org/entity/Q283', `${IRI}#hasMatrix`);
+  const api = fakeBackend({
+    publications: () => json({ publications: [entry('current')], network_problem: null, checked_at: '2026-11-29T10:00:00+00:00' }),
+    resolve: () => json(YOURS),
+  });
+  await mount('#/');
+  await paste(prefixed);
+
+  await expect.element(page.getByRole('dialog', { name: 'This is one of your published variables' })).toBeVisible();
+  expect(api.calls.find((call) => call.path === '/api/publications/resolve')?.body).toEqual({ reference: IRI });
+});
+
+test('Turtle opened earlier with prefixes of its own does not stop the check', async () => {
+  fakeBackend({
+    publications: () => json({ publications: [entry('current')], network_problem: null, checked_at: '2026-11-29T10:00:00+00:00' }),
+    resolve: () => json(YOURS),
+  });
+  await mount('#/');
+  // The workspace takes on the prefixes of what it opens; this Turtle binds rdf: without its '#'.
+  await paste(`@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns> .\n${DESCRIPTION('https://example.org/variables/1')}`);
+  await expect.element(page.getByRole('complementary', { name: 'Definition and review' }).getByRole('button', { name: /^water/ })).toBeVisible();
+  window.location.hash = '#/';
+  await paste(DESCRIPTION(IRI));
+
+  await expect.element(page.getByRole('dialog', { name: 'This is one of your published variables' })).toBeVisible();
 });
 
 test('a slow check of a published IRI does not replace what was opened meanwhile', async () => {

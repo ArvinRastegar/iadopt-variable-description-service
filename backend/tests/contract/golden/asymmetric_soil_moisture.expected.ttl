@@ -9,7 +9,7 @@
 @prefix fdof: <https://w3id.org/fdof/ontology#> .
 
 
-<https://w3id.org/iadopt/variable/20260102T030405-07>
+<https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~>
     a fdof:FAIRDigitalObject ,
       iop:Variable ;
     dct:conformsTo <https://w3id.org/np/RA5MTl9GFH-QuuBHYEA2hOtxOMOV4-jrhtdx5lOy9CAQE> ;
@@ -18,29 +18,29 @@
     skos:altLabel "surface density from water to soil layer: upper soil" ;
     skos:definition "Moisture in upper soil portion measured in kg m-2" ;
     rdfs:comment "Moisture in upper soil portion measured in kg m-2" ;
-    dct:identifier <https://w3id.org/iadopt/variable/20260102T030405-07> ;
+    dct:identifier <https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~> ;
     dct:created "2026-01-02T03:04:05Z"^^xsd:dateTime ;
     pav:createdWith "LLM-assisted I-ADOPT variable generation" ;
-    iop:hasObjectOfInterest <https://w3id.org/iadopt/variable/20260102T030405-07#hasObjectOfInterest> ;
-    iop:hasProperty <https://w3id.org/iadopt/variable/20260102T030405-07#hasProperty> ;
+    iop:hasObjectOfInterest <https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~#hasObjectOfInterest> ;
+    iop:hasProperty <https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~#hasProperty> ;
     iop:hasConstraint _:c1 .
 
-<https://w3id.org/iadopt/variable/20260102T030405-07#hasProperty>
+<https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~#hasProperty>
     a iop:Property ;
     rdfs:label "surface density" .
-<https://w3id.org/iadopt/variable/20260102T030405-07#hasObjectOfInterest-source>
+<https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~#hasObjectOfInterest-source>
     a iop:Entity ;
     rdfs:label "water" .
-<https://w3id.org/iadopt/variable/20260102T030405-07#hasObjectOfInterest-target>
+<https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~#hasObjectOfInterest-target>
     a iop:Entity ;
     rdfs:label "soil" .
-<https://w3id.org/iadopt/variable/20260102T030405-07#hasObjectOfInterest>
+<https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~#hasObjectOfInterest>
     a iop:Entity ,
       iop:AsymmetricSystem ;
     rdfs:label "water soil" ;
-    iop:hasSource <https://w3id.org/iadopt/variable/20260102T030405-07#hasObjectOfInterest-source> ;
-    iop:hasTarget <https://w3id.org/iadopt/variable/20260102T030405-07#hasObjectOfInterest-target> .
+    iop:hasSource <https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~#hasObjectOfInterest-source> ;
+    iop:hasTarget <https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~#hasObjectOfInterest-target> .
 _:c1
     a iop:Constraint ;
     rdfs:label "layer: upper soil" ;
-    iop:constrains <https://w3id.org/iadopt/variable/20260102T030405-07#hasObjectOfInterest-target> .
+    iop:constrains <https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~#hasObjectOfInterest-target> .
