@@ -3,7 +3,7 @@
 A QUDT or OM IRI is written between angle brackets, so the gate that lets one through is strict, and the generated
 Turtle is parsed back to prove nothing outside the IRI can get in.
 
-No network call: the clock, the RNG and the ORCID lookup are frozen as in the golden tests.
+No network call: the clock and the ORCID lookup are frozen as in the golden tests.
 """
 
 from __future__ import annotations
@@ -31,7 +31,6 @@ def freeze_nondeterminism(monkeypatch):
         rdf_ttl, "datetime",
         type("dt", (), {"now": staticmethod(lambda tz=None: FROZEN_NOW), "timezone": _dt.timezone}),
     )
-    monkeypatch.setattr(rdf_ttl.random, "randint", lambda a, b: 7)
 
 
 def prediction(**fields):

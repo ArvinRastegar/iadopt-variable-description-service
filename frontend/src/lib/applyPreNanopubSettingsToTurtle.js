@@ -39,6 +39,10 @@ const SYSTEM_COMPONENT_PREDICATES = [
 // dct:identifier must both live under this base so the published identifier always resolves.
 const IADOPT_VARIABLE_BASE = 'https://w3id.org/iadopt/variable/';
 
+// A draft variable's IRI, as the backend's decomposition writes it: the variable's IRI is made from
+// its first nanopublication's artifact code, which signing puts in place of the placeholder.
+export const DRAFT_VARIABLE_URI = `${IADOPT_VARIABLE_BASE}~~~ARTIFACTCODE~~~`;
+
 // The managed predicates whose objects we own. Anything else on the variable is preserved verbatim.
 const TARGET_PREDICATES = {
   conformsTo: NS.dct + 'conformsTo',
@@ -435,29 +439,11 @@ function formatCreatedTimestamp( createdAt ) {
 
 
 /**
- * Build the identifier suffix matching the backend's `YYYYMMDDTHHMMSS-NN` shape, where the date/time
- * component is derived from the same created timestamp and NN is a 2-digit random number (0-99).
- * An explicit `randomSuffix` can be supplied for deterministic tests.
- *
- * @param   {string}  createdTimestamp  e.g. "2026-06-18T09:47:20Z"
- * @param   {?number} randomSuffix      optional fixed 0-99 value
- * @returns {string}                    e.g. "20260618T094720-86"
- */
-function buildIdentifierSuffix( createdTimestamp, randomSuffix ) {
-  // "2026-06-18T09:47:20Z" -> "20260618T094720"
-  const compactDateTime = createdTimestamp.replace( /[-:]/g, '' ).replace( /Z$/, '' );
-  const number = Number.isInteger( randomSuffix )
-    ? Math.min( 99, Math.max( 0, randomSuffix ) )
-    : Math.floor( Math.random() * 100 );
-  const paddedNumber = String( number ).padStart( 2, '0' );
-  return `${compactDateTime}-${paddedNumber}`;
-}
-
-
-/**
- * Whether a variable subject is already a resolvable minted variable URI of the form
- * `https://w3id.org/iadopt/variable/<datetime>-<NN>`. Such subjects are kept as-is; anything
- * else (example.org, urn:, blank-derived, etc.) is replaced with a freshly minted resolvable URI.
+ * Whether a variable subject is already a draft IRI that publishing makes resolvable: the draft
+ * IRI `https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~`, whose placeholder signing replaces
+ * with the nanopublication's code, or a date-and-time draft IRI
+ * `https://w3id.org/iadopt/variable/<datetime>-<NN>` that drafts made before carry. Such subjects
+ * are kept as-is; anything else (example.org, urn:, blank-derived, etc.) gets the draft IRI.
  *
  * A published variable's own IRI, made from its first nanopublication's artifact code
  * (`https://w3id.org/iadopt/variable/RA…`), counts too when it is `keepUri`: the IRI of
@@ -469,6 +455,9 @@ function buildIdentifierSuffix( createdTimestamp, randomSuffix ) {
  * @returns {boolean}
  */
 function isResolvableVariableUri( uri, keepUri = null ) {
+  if( uri === DRAFT_VARIABLE_URI ) {
+    return true;
+  }
   if( !uri.startsWith( IADOPT_VARIABLE_BASE ) ) {
     return false;
   }
@@ -602,7 +591,7 @@ export async function validatePreNanopubTurtle( inputTurtle, options ) {
     {
       // The variable subject must be a resolvable minted w3id URI so the published identifier resolves.
       valid: isResolvableVariableUri( variableUri, options.keepVariableUri ),
-      label: 'resolvable variable URI (https://w3id.org/iadopt/variable/<datetime>-NN)',
+      label: 'resolvable variable URI (https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~ until published)',
     },
     {
       valid: store.countQuads( variable, namedNode( NS.rdf + 'type' ), FAIR_DIGITAL_OBJECT_CLASS, null ) > 0,
@@ -859,9 +848,9 @@ function applySystemLabels( turtle, prefixes, rdfsAlias ) {
  *
  * @param   {string} inputTurtle
  * `keepVariableUri` is the IRI of the published variable a new version is made of: it is
- * kept, where any other published IRI would get a fresh draft IRI.
+ * kept, where any other published IRI would get the draft IRI.
  *
- * @param   {{creatorOrcid?:string, creatorOnly?:boolean, conformsToUri:string, createdWithLabel:string, createdAt?:Date, randomSuffix?:number, keepVariableUri?:?string}} options
+ * @param   {{creatorOrcid?:string, creatorOnly?:boolean, conformsToUri:string, createdWithLabel:string, createdAt?:Date, keepVariableUri?:?string}} options
  * @returns {Promise.<string>} the enriched Turtle
  */
 export async function applyPreNanopubSettingsToTurtle( inputTurtle, options ) {
@@ -887,12 +876,10 @@ export async function applyPreNanopubSettingsToTurtle( inputTurtle, options ) {
   const variableUri = getUniqueVariableUri( store );
 
   // The published variable must carry a resolvable w3id URI. If the pasted subject already is one,
-  // keep it; otherwise mint `https://w3id.org/iadopt/variable/<datetime>-<NN>` and rename the old
-  // subject everywhere it occurs at the end of the transform.
+  // or a draft IRI, keep it; otherwise give it the draft IRI and rename the old subject everywhere it
+  // occurs at the end of the transform. Its parts keep their IRIs: publishing renames those.
   const mintNewUri = !creatorOnly && !isResolvableVariableUri( variableUri, options.keepVariableUri );
-  const mintedVariableUri = mintNewUri
-    ? `${IADOPT_VARIABLE_BASE}${buildIdentifierSuffix( createdTimestamp, options.randomSuffix )}`
-    : variableUri;
+  const mintedVariableUri = mintNewUri ? DRAFT_VARIABLE_URI : variableUri;
 
   // Resolve (or register) the prefix aliases we need for the managed metadata.
   const prefixAdditions = {};

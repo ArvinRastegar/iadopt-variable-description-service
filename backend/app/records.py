@@ -17,8 +17,11 @@ Storage rules:
 * Each content also carries a core fingerprint (:func:`core_graph`) that ignores what
   preparing a description for publication adds or changes: the variable's own IRI, its
   nanopublication metadata and extra type, and system labels. Two versions with the same
-  core differ only in that; the server, not the browser, decides on that basis whether a
-  version is an edit or only metadata, and whether a best mark still holds.
+  core differ only in that. The server, not the browser, decides whether a version is an
+  edit or only metadata, and whether a best mark still holds, with :func:`same_description`,
+  which compares the versions' cores from their Turtle and also ignores the names of the
+  variable's parts, as publishing replaces those too. The stored fingerprint keeps its
+  rule, which earlier releases read.
 * Who: records point at ``users`` (name, username, email) and never copy those fields.
   Where: ``client_contexts`` keeps one row per distinct IP address, browser, device and
   screen of an account, and every event points at one.
@@ -47,6 +50,7 @@ from rdflib.namespace import DCTERMS, PROV, RDF, RDFS, SKOS
 from . import storage
 from .auth import AuthStore, utc_iso, utc_now
 from .services.call_log import ModelCall
+from .services.rdf_ttl import DRAFT_VARIABLE_URI, variable_part_fragment
 
 MAX_BLANK_NODES = 10
 """Most blank nodes a recorded graph may have. Canonical fingerprinting grows steeply with
@@ -218,6 +222,43 @@ def fingerprints(graph: Graph) -> Tuple[str, str]:
         ``(sha256, core_sha256)``.
     """
     return graph_sha256(graph), graph_sha256(core_graph(graph))
+
+
+def same_description(graph: Graph, other: Graph) -> bool:
+    """Whether two versions describe the same thing, apart from what preparing and publishing them add or change.
+
+    Their cores (:func:`core_graph`) are compared with every part named after a variable,
+    ``https://w3id.org/iadopt/variable/<name>#<part>``, renamed as a draft names it, ``<DRAFT_VARIABLE_URI>#<part>``,
+    when the graph has one variable: publishing gives such a part the variable's IRI, so the name it carries, like the
+    variable's own, says nothing about the description. Every IRI of that shape is renamed, as publishing renames it,
+    so no other resource can already have a part's new name; a graph in which two parts would get one name keeps its
+    names, as publishing refuses it. The core fingerprint stored with each content keeps those names, so the record's
+    decisions compare versions with this, from their Turtle.
+
+    Args:
+        graph: One version's parsed graph.
+        other: The other version's parsed graph.
+
+    Returns:
+        Whether the two describe the same thing.
+    """
+
+    def described(version: Graph) -> str:
+        core = core_graph(version)
+        if (CORE_VARIABLE, RDF.type, IADOPT_VARIABLE) in core:  # core_graph renames the variable only when it is the one
+            parts: Dict[Any, Any] = {
+                term: URIRef(f"{DRAFT_VARIABLE_URI}#{fragment}")
+                for term in core.all_nodes()
+                if isinstance(term, URIRef) and (fragment := variable_part_fragment(term)) is not None
+            }
+            if len(set(parts.values())) == len(parts):
+                renamed = Graph()
+                for s, p, o in core:
+                    renamed.add((parts.get(s, s), p, parts.get(o, o)))
+                core = renamed
+        return graph_sha256(core)
+
+    return described(graph) == described(other)
 
 
 def parse_turtle(turtle: str) -> Graph:
@@ -567,10 +608,11 @@ class RecordStore:
 
         ``edit`` and ``metadata`` carry the Turtle after the change, made on ``version``. A
         new version is added only when the graph differs from that version; it is a
-        ``metadata`` version when only nanopublication metadata changed and an ``edited``
-        version otherwise, whatever the step type says. A ``metadata`` step that changes
-        more than that metadata is refused. ``check``, ``uncheck`` and ``mark_best`` refer
-        to ``version`` and add no version. Refusals are ``ValueError`` for Turtle and
+        ``metadata`` version when only nanopublication metadata or names that publishing
+        replaces changed (:func:`same_description`) and an ``edited`` version otherwise,
+        whatever the step type says. A ``metadata`` step that changes more than that is
+        refused. ``check``, ``uncheck`` and ``mark_best`` refer to ``version`` and add no
+        version. Refusals are ``ValueError`` for Turtle and
         ``HTTPException`` 404 for a record or version this user does not have.
 
         Args:
@@ -592,14 +634,21 @@ class RecordStore:
         Raises:
             ValueError: If a ``metadata`` step changes more than nanopublication metadata.
         """
-        content = fingerprints(parse_turtle(turtle or "")) if type_ in ("edit", "metadata") else None
+        content: Optional[Tuple[str, str]] = None
+        same_core = False
+        if type_ in ("edit", "metadata"):
+            graph = parse_turtle(turtle or "")
+            content = fingerprints(graph)
+            # A version never changes, so it is compared before the write lock is taken, not while it is held.
+            with self._transaction() as conn:
+                stored = self._version(conn, int(self._owned_item(conn, user, record_id)["id"]), version)["turtle"]
+            same_core = same_description(graph, parse_turtle(str(stored)))
         with self._lock, self._transaction(immediate=True) as conn:
             item = self._owned_item(conn, user, record_id)
             item_id = int(item["id"])
             target = self._version(conn, item_id, version)
             version_id, version_number = int(target["id"]), int(target["number"])
             if content is not None:
-                same_core = content[1] == target["core_sha256"]
                 if type_ == "metadata" and not same_core:
                     raise ValueError(
                         "A metadata step may only add or change nanopublication metadata. Record other changes as an edit."
@@ -703,9 +752,10 @@ class RecordStore:
     def publish_target(self, *, user: Dict[str, Any], record_id: str, graph: Graph) -> Dict[str, Any]:
         """Check that a publication publishes the version most recently marked as best.
 
-        The published graph must have the same core as that version: it may add or change
-        nanopublication metadata, as the preparation step does, but nothing else. An earlier
-        mark no longer counts once another version is marked. Nothing is written.
+        The published graph must describe the same thing as that version (:func:`same_description`):
+        it may add or change nanopublication metadata, as the preparation step does, and the names
+        that publishing replaces, but nothing else. An earlier mark no longer counts once another
+        version is marked. Nothing is written.
 
         It also says what the record published before: a record's variable keeps the IRI its first
         publication introduced, and each publication replaces the one before it.
@@ -748,7 +798,7 @@ class RecordStore:
             sha, core = fingerprints(graph)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
-        if core != marked["core_sha256"]:
+        if not same_description(graph, parse_turtle(str(marked["turtle"]))):
             raise HTTPException(
                 status_code=409,
                 detail="This is not the version you marked as best. Mark this version as best before publishing.",
@@ -874,8 +924,8 @@ class RecordStore:
         Returns:
             ``record_id``; the record's latest ``version`` and its ``turtle``; ``marked_version``, the version most
             recently marked as best, and ``mark_holds``, whether that mark still covers the latest version (they
-            differ in nanopublication metadata at most); ``variable_uri``; and ``publications``, oldest first, each
-            with ``nanopub_uri``, ``published_at`` and ``version``.
+            differ at most in nanopublication metadata and names that publishing replaces); ``variable_uri``; and
+            ``publications``, oldest first, each with ``nanopub_uri``, ``published_at`` and ``version``.
 
         Raises:
             HTTPException: 404 when the record is not this account's, or has never published.
@@ -885,7 +935,7 @@ class RecordStore:
             item_id = int(item["id"])
             latest = conn.execute(
                 """
-                SELECT v.number, c.turtle, c.core_sha256
+                SELECT v.number, c.turtle
                   FROM record_versions v
                   JOIN record_contents c ON c.sha256 = v.content_sha256
                  WHERE v.item_id = ?
@@ -908,12 +958,15 @@ class RecordStore:
             ).fetchall()
         if latest is None or not publications:
             raise HTTPException(status_code=404, detail="This record has no publication to carry on from.")
+        mark_holds = mark is not None and same_description(
+            parse_turtle(str(mark["turtle"])), parse_turtle(str(latest["turtle"]))
+        )
         return {
             "record_id": str(item["public_id"]),
             "version": int(latest["number"]),
             "turtle": str(latest["turtle"]),
             "marked_version": int(mark["number"]) if mark else None,
-            "mark_holds": bool(mark and mark["core_sha256"] == latest["core_sha256"]),
+            "mark_holds": mark_holds,
             "variable_uri": _published_variable(publications[0]),
             "publications": [
                 {"nanopub_uri": str(row["nanopub_uri"]), "published_at": str(row["occurred_at"]), "version": int(row["version"])}
@@ -1166,14 +1219,14 @@ class RecordStore:
         return row
 
     def _version(self, conn: sqlite3.Connection, item_id: int, number: int) -> sqlite3.Row:
-        """Return a version of the record by number, with its content's core fingerprint.
+        """Return a version of the record by number, with its content's Turtle.
 
         Raises:
             HTTPException: 404 when the record has no such version.
         """
         row = conn.execute(
             """
-            SELECT v.*, c.core_sha256
+            SELECT v.*, c.turtle
               FROM record_versions v
               JOIN record_contents c ON c.sha256 = v.content_sha256
              WHERE v.item_id = ? AND v.number = ?
@@ -1193,10 +1246,10 @@ class RecordStore:
         return int(row["id"]) if row else None
 
     def _latest_mark(self, conn: sqlite3.Connection, item_id: int) -> Optional[sqlite3.Row]:
-        """Return the version most recently marked as best, with its core fingerprint, if any."""
+        """Return the version most recently marked as best, with its content's Turtle, if any."""
         return conn.execute(
             """
-            SELECT v.id, v.number, c.core_sha256
+            SELECT v.id, v.number, c.turtle
               FROM record_events e
               JOIN record_versions v ON v.id = e.version_id
               JOIN record_contents c ON c.sha256 = v.content_sha256

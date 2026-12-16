@@ -57,4 +57,5 @@ test('exports the diagram as SVG with embedded fonts and as PNG', async () => {
 
   expect(exportFileName('https://w3id.org/iadopt/variable/20261023T104215-42', 'svg')).toBe('20261023T104215-42.svg');
   expect(exportFileName(null, 'png')).toBe('visualization.png');
+  expect(exportFileName('https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~', 'ttl')).toBe('visualization.ttl');
 }, 30_000);

@@ -185,7 +185,7 @@ interface WorkspaceValue {
    */
   openTurtle: (turtle: string, options?: OpenOptions) => Promise<boolean | null>;
   /** Apply an edit to the model; true when it was saved into the Turtle. */
-  mutate: (change: () => { syncVariableLabels?: boolean } | void) => Promise<boolean>;
+  mutate: (change: () => { syncVariableLabels?: boolean; syncVariableDefinition?: boolean } | void) => Promise<boolean>;
   applyNanopubMetadata: () => Promise<boolean>;
   reset: () => void;
 
@@ -724,13 +724,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   /* --------------------------------- edits -------------------------------- */
 
-  const mutate = React.useCallback(async (change: () => { syncVariableLabels?: boolean } | void) => {
+  const mutate = React.useCallback(async (change: () => { syncVariableLabels?: boolean; syncVariableDefinition?: boolean } | void) => {
     const variable = variableRef.current;
     if (!variable) return false;
     const before = turtleRef.current;
     const beforeTurtle = renderedRef.current;
     const beforeStates = snapshotComponents(variable);
-    let result: { syncVariableLabels?: boolean } | void;
+    let result: { syncVariableLabels?: boolean; syncVariableDefinition?: boolean } | void;
     try {
       result = change();
     } catch (error) {
@@ -745,6 +745,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     const seen = clearings.current;
     const merged = await mergeCurrentTurtle(before, variable, {
       syncVariableLabels: Boolean(result && result.syncVariableLabels),
+      syncVariableDefinition: Boolean(result && result.syncVariableDefinition),
     });
     if (seen !== clearings.current) return false;
     if (!parsesAsTurtle(merged)) {

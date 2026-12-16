@@ -5,9 +5,9 @@ of ``get_schema_validation_errors`` / ``_get_constraint_semantic_validation_erro
 for a small set of representative inputs. They are the regression net for
 changes to rdf_ttl.py and validation.py.
 
-Determinism: ``json_to_ttl_repo_style`` reads the wall clock and ``random`` when
-building the variable identity (see ``_make_variable_identity``). Both are frozen
-here so the output is reproducible. Generated Turtle carries no creator ORCID.
+Determinism: ``json_to_ttl_repo_style`` reads the wall clock for ``dct:created``
+(see ``make_created_literal``). It is frozen here so the output is reproducible.
+Generated Turtle carries no creator ORCID.
 
 Run inside the backend container:
 
@@ -28,17 +28,15 @@ import app.services.validation as validation  # type: ignore[import-not-found]
 from conftest import GOLDEN_DIR, load_json
 
 FROZEN_NOW = _dt.datetime(2026, 1, 2, 3, 4, 5, 123456, tzinfo=_dt.timezone.utc)
-FROZEN_RANDINT = 7
 
 GOLDEN_CASES = ["simple_air_temperature", "asymmetric_soil_moisture"]
 
 
 @pytest.fixture(autouse=True)
 def freeze_nondeterminism(monkeypatch):
-    """Freeze clock + RNG so TTL generation is byte-reproducible.
+    """Freeze the clock so TTL generation is byte-reproducible.
 
-    The variable-identity clock/RNG live in app.services.rdf_ttl; patch them where
-    they are used.
+    The clock lives in app.services.rdf_ttl; patch it where it is used.
     """
     import app.services.rdf_ttl as rdf_ttl
 
@@ -47,7 +45,6 @@ def freeze_nondeterminism(monkeypatch):
         "datetime",
         type("dt", (), {"now": staticmethod(lambda tz=None: FROZEN_NOW), "timezone": _dt.timezone}),
     )
-    monkeypatch.setattr(rdf_ttl.random, "randint", lambda a, b: FROZEN_RANDINT)
 
 
 @pytest.mark.parametrize("case", GOLDEN_CASES)
@@ -63,7 +60,7 @@ def test_ttl_matches_golden(case: str):
 
 @pytest.mark.parametrize("case", GOLDEN_CASES)
 def test_ttl_is_deterministic(case: str):
-    """Regenerating with frozen clock/RNG yields identical output."""
+    """Regenerating with a frozen clock yields identical output."""
     pred = load_json(GOLDEN_DIR / f"{case}.input.json")
     first = rdf_ttl.json_to_ttl_repo_style(pred)
     second = rdf_ttl.json_to_ttl_repo_style(pred)

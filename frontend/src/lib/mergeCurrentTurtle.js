@@ -8,8 +8,10 @@ const { namedNode, quad } = DataFactory;
 
 const RDF_TYPE = namedNode( NS.rdf + 'type' );
 const RDFS_LABEL = namedNode( NS.rdfs + 'label' );
+const RDFS_COMMENT = namedNode( NS.rdfs + 'comment' );
 const SKOS_PREF_LABEL = namedNode( NS.skos + 'prefLabel' );
 const SKOS_ALT_LABEL = namedNode( NS.skos + 'altLabel' );
+const SKOS_DEFINITION = namedNode( NS.skos + 'definition' );
 const VARIABLE_CLASS = NS.iop + 'Variable';
 
 const MANAGED_TYPE_IRIS = new Set([
@@ -117,10 +119,21 @@ function synchronizeVariableSkosLabels( store, updatedStore, variableTerm ) {
   store.addQuad( quad( variableTerm, SKOS_ALT_LABEL, updatedLabel ) );
 }
 
+function synchronizeVariableDefinition( store, updatedStore, variableTerm ) {
+  store.removeQuads( store.getQuads( variableTerm, SKOS_DEFINITION, null, null ) );
+
+  const updatedComment = updatedStore.getQuads( variableTerm, RDFS_COMMENT, null, null )[0]?.object;
+  if( !updatedComment ) {
+    return;
+  }
+
+  store.addQuad( quad( variableTerm, SKOS_DEFINITION, updatedComment ) );
+}
+
 export default async function mergeCurrentTurtle(
   currentTurtle,
   variable,
-  { syncVariableLabels = false } = {}
+  { syncVariableLabels = false, syncVariableDefinition = false } = {}
 ) {
   const currentContent = currentTurtle?.trim();
   if( !currentContent ) {
@@ -158,6 +171,16 @@ export default async function mergeCurrentTurtle(
     // to components, constraints, descriptions, or IRIs.
     if( syncVariableLabels ) {
       synchronizeVariableSkosLabels(
+        currentStore,
+        updatedStore,
+        getFirstVariableTerm( updatedStore )
+      );
+    }
+
+    // The Variable's description is published as both rdfs:comment and skos:definition, and the editor
+    // has one field for the two. A manual edit of it replaces both, so neither keeps the old text.
+    if( syncVariableDefinition ) {
+      synchronizeVariableDefinition(
         currentStore,
         updatedStore,
         getFirstVariableTerm( updatedStore )

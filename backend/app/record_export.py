@@ -569,6 +569,8 @@ def _readme(exported_at: datetime, counts: Dict[str, int]) -> str:
             "A publication step in records.jsonld names the variable IRI it introduced: the first",
             "publication of a record gets one made from its nanopublication's code, and later ones keep",
             "it. The version it published may still show the draft IRI it was given before publishing.",
+            "Drafts may share one draft IRI, https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~, in the",
+            "variable and its parts, so read each version's Turtle into a graph of its own.",
             "started from says attached after publication for a variable this service published before",
             "records existed and that was given to an account later; its first step's note says so too.",
             "",

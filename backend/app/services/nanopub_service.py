@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 import urllib.parse
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Dict, Optional
 
 from nanopub import Nanopub, NanopubConf, Profile
 from nanopub.namespaces import NPX, NTEMPLATE
@@ -25,14 +25,11 @@ from rdflib.namespace import DCTERMS, FOAF, PROV, RDF, RDFS, SKOS, XSD
 from ..core.config import settings
 from ..core.text import normalize_text
 from .orcid import lookup_orcid_display_name, normalize_orcid, resolve_creator_metadata
-from .rdf_ttl import IADOPT_VARIABLE_BASE
+from .rdf_ttl import ARTIFACT_CODE_PLACEHOLDER, DRAFT_VARIABLE_URI, variable_part_fragment
 
 IADOPT_VARIABLE_CLASS = URIRef("https://w3id.org/iadopt/ont/Variable")
 
-ARTIFACT_CODE_PLACEHOLDER = "~~~ARTIFACTCODE~~~"
-"""What signing replaces with the nanopublication's own artifact code, in any IRI (nanopub-py 2.2.1 and later)."""
-
-NEW_VARIABLE_URI = URIRef(f"{IADOPT_VARIABLE_BASE}{ARTIFACT_CODE_PLACEHOLDER}")
+NEW_VARIABLE_URI = URIRef(DRAFT_VARIABLE_URI)
 """The IRI a record's first publication gives its variable, ``https://w3id.org/iadopt/variable/<artifact code>``
 once signed: opaque and never the same twice, and it names the nanopublication that introduced it."""
 
@@ -230,7 +227,11 @@ def extract_variable_identifier(assertion_graph: Graph, variable_uri: URIRef) ->
 
 
 def with_variable_uri(assertion_graph: Graph, variable_uri: URIRef, new_uri: URIRef) -> Graph:
-    """Return a copy of the assertion in which the variable has another IRI, wherever it occurs.
+    """Return a copy of the assertion in which the variable has another IRI, wherever it occurs, and so do its parts.
+
+    A part is a resource named after a variable, ``https://w3id.org/iadopt/variable/<name>#<part>``: a draft's own
+    (``<name>`` is the placeholder, or a date and time in drafts made before), or a copied variable's. Each part gets
+    ``<new_uri>#<part>``, so the variable's parts carry the variable's own IRI.
 
     Args:
         assertion_graph: The parsed Turtle assertion.
@@ -239,13 +240,38 @@ def with_variable_uri(assertion_graph: Graph, variable_uri: URIRef, new_uri: URI
 
     Returns:
         A new graph with the same prefixes; ``assertion_graph`` is left as it is.
+
+    Raises:
+        ValueError: When two resources would get the same IRI, such as the same part of two variables.
     """
-    renamed = Graph()
+
+    def renamed(term: Any) -> Any:
+        if term == variable_uri:
+            return new_uri
+        fragment = variable_part_fragment(term) if isinstance(term, URIRef) else None
+        return URIRef(f"{new_uri}#{fragment}") if fragment is not None else term
+
+    names: Dict[Any, Any] = {}
+    for term in sorted({term for s, _, o in assertion_graph for term in (s, o)}, key=str):
+        earlier = names.setdefault(renamed(term), term)
+        if earlier == term:
+            continue
+        if renamed(term) == new_uri:  # the variable always gets new_uri, so the other resource must change
+            other = earlier if term == variable_uri else term
+            raise ValueError(
+                f"<{other}> in the Turtle would be published under the variable's own IRI. Give it another name in the Turtle."
+            )
+        fragment = str(renamed(term))[len(new_uri) + 1 :]
+        raise ValueError(
+            f"Two resources in the Turtle would both be published as the variable's #{fragment}: <{earlier}> and <{term}>. "
+            "Give one of them another name in the Turtle."
+        )
+    renamed_graph = Graph()
     for prefix, namespace in assertion_graph.namespaces():
-        renamed.bind(prefix, namespace, override=True, replace=True)
+        renamed_graph.bind(prefix, namespace, override=True, replace=True)
     for s, p, o in assertion_graph:
-        renamed.add((new_uri if s == variable_uri else s, p, new_uri if o == variable_uri else o))
-    return renamed
+        renamed_graph.add((renamed(s), p, renamed(o)))
+    return renamed_graph
 
 
 def as_published(text: str, nanopub_uri: str) -> str:

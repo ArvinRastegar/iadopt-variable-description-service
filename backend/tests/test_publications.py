@@ -26,7 +26,8 @@ from fastapi.testclient import TestClient
 from rdflib import BNode, Graph, Literal, URIRef
 from rdflib.namespace import RDF, XSD
 from test_records import CLIENT, PREPARED, RecordTestCase
-from test_variable_ids import DRAFT_IRI, ORCID_ID, SERVER, VARIABLE_BASE, code_of, conf, profile, signed
+from test_variable_ids import (DRAFT_IRI, ORCID_ID, SERVER, VARIABLE_BASE, WITH_PARTS, code_of, conf, named_after_a_variable,
+                               profile, signed)
 
 from app import main
 from app.records import ADOPTED_NOTE
@@ -300,6 +301,25 @@ class NewVersionTests(PublishingTestCase):
         [entry] = self.listed()["publications"]
         self.assertEqual([p["nanopub_uri"] for p in entry["publications"]], [first["nanopub_url"], second["nanopub_url"]])
         self.assertEqual((entry["network"]["status"], entry["network"]["head"]), ("current", second["nanopub_url"]))
+
+    def test_a_variable_with_parts_opened_from_the_network_keeps_its_mark(self):
+        self.login()
+        record_id, first = self.publish_new(WITH_PARTS)
+        iri = first["variable_uri"]
+        latest = self.latest(record_id)
+        # The network names the parts after the variable's IRI; the record keeps the names the draft gave them.
+        self.assertEqual(named_after_a_variable(Graph().parse(data=latest["turtle"], format="turtle")),
+                         [iri, f"{iri}#hasObjectOfInterest", f"{iri}#hasObjectOfInterest-numerator"])
+        self.assertTrue(latest["mark_holds"])
+
+        # Opening it records the network's version as metadata, so the mark still holds ...
+        opened = self.step(record_id, type="metadata", version=0, turtle=latest["turtle"])
+        self.assertEqual(opened.status_code, 201, opened.text)
+        self.assertEqual([v["kind"] for v in self.summary(record_id)["versions"]], ["imported", "metadata"])
+        self.assertTrue(self.latest(record_id)["mark_holds"])
+        # ... and it publishes as a new version without being marked again.
+        second = self.publish(record_id, latest["turtle"], replaces=first["nanopub_url"])
+        self.assertEqual(second["variable_uri"], iri)
 
     def test_a_new_version_replaces_the_one_the_network_holds_even_when_made_elsewhere(self):
         self.login()

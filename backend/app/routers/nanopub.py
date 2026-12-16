@@ -87,18 +87,19 @@ def publish_nanopub(
     metadata. The publication is then added to the record. The audit entry keeps
     the ORCID iD and record, not the Turtle, which the record holds.
 
-    Only the variable's IRI is not the shown one: the record's first publication gives it
-    ``https://w3id.org/iadopt/variable/<artifact code>``, which signing makes from the
-    nanopublication's own code, and every later publication from the record keeps that IRI and
-    supersedes the version the network holds as current: normally the record's latest
-    nanopublication, or a newer one made elsewhere with this service's key. The response names
-    the IRI as published.
+    Only the IRIs of the variable and its parts are not the shown ones: the record's first
+    publication gives the variable ``https://w3id.org/iadopt/variable/<artifact code>``, which
+    signing makes from the nanopublication's own code, and every later publication from the record
+    keeps that IRI and supersedes the version the network holds as current: normally the record's
+    latest nanopublication, or a newer one made elsewhere with this service's key. A part named
+    after a variable (``https://w3id.org/iadopt/variable/<name>#<part>``) becomes
+    ``<the variable's IRI>#<part>``. The response names the IRI as published.
 
     Raises:
-        HTTPException: 400 on an empty/unparseable TTL payload; 409 without an account, when
-            the TTL is not the version marked as best, or when the variable was retracted, is
-            forked or has a newer version than ``replaces``; 500 on a record failure or missing
-            signing configuration.
+        HTTPException: 400 on an empty/unparseable TTL payload or when two of its resources
+            would be published under one IRI; 409 without an account, when the TTL is not the
+            version marked as best, or when the variable was retracted, is forked or has a newer
+            version than ``replaces``; 500 on a record failure or missing signing configuration.
         NetworkProblem: When the network cannot be asked or does not take the nanopublication;
             it is answered 502/504, marked as the network's.
     """
@@ -197,9 +198,22 @@ def publish_nanopub(
     try:
         profile = get_nanopub_profile()
         # The record's first publication mints the variable's IRI from its own artifact code; later ones keep that IRI
-        # and replace the record's latest publication. The IRI the Turtle carries is a draft name.
+        # and replace the record's latest publication. The IRIs the Turtle gives the variable and its parts are draft
+        # names: they get the variable's IRI here.
         variable_uri = URIRef(record_target["variable_uri"]) if record_target.get("variable_uri") else NEW_VARIABLE_URI
-        published_graph = with_variable_uri(assertion_graph, extract_variable_uri(assertion_graph), variable_uri)
+        try:
+            published_graph = with_variable_uri(assertion_graph, extract_variable_uri(assertion_graph), variable_uri)
+        except ValueError as e:
+            auth_store.audit_event(
+                action="nanopub.publish",
+                user=user,
+                request=request,
+                status_code=400,
+                latency_ms=round((time.perf_counter() - start) * 1000),
+                request_payload=audit_payload,
+                error=str(e),
+            )
+            raise HTTPException(status_code=400, detail=str(e)) from e
         assertion_label = extract_assertion_label(published_graph, variable_uri)
         created_at = nanopub_created_literal()
         agent_uri = get_nanopub_agent_uri()
