@@ -25,6 +25,7 @@ OPENROUTER_KEY = "sk-or-v1-test-not-a-real-key-0123456789"
 PSNC_CHAT = "https://psnc.example.org/v1/chat/completions"
 PSNC_EMBEDDINGS = "https://psnc.example.org/v1/embeddings"
 OPENROUTER_CHAT = "https://openrouter.ai/api/v1/chat/completions"
+OPENROUTER_EMBEDDINGS = "https://openrouter.ai/api/v1/embeddings"
 REPLY = {"choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}]}
 VECTOR = {"data": [{"index": 0, "embedding": [0.25, -0.5, 1.0]}]}
 
@@ -73,6 +74,7 @@ class ModelCheckTests(unittest.TestCase):
             PSNC_CHAT: FakeResponse(200, REPLY),
             PSNC_EMBEDDINGS: FakeResponse(200, VECTOR),
             OPENROUTER_CHAT: FakeResponse(200, REPLY),
+            OPENROUTER_EMBEDDINGS: FakeResponse(200, VECTOR),
         }
         self.configure(
             enabled_model_providers_raw="psnc",
@@ -201,11 +203,21 @@ class ModelCheckTests(unittest.TestCase):
             result = model_check.run_model_check()
         self.assertEqual((self.check(result, "psnc:chat")["status"], result["status"]), ("warn", "fail"))
 
-    def test_without_the_measured_configuration_the_embedding_model_is_not_asked(self):
+    def test_the_embedding_model_is_asked_with_or_without_the_measured_configuration(self):
+        """The lookup of published variables asks it too, measured or not."""
         self.configure(use_measured_configuration=False)
         result = model_check.run_model_check()
-        self.assertEqual(list(result["checks"]), ["psnc:connection", "psnc:chat"])
-        self.assertEqual([request["url"] for request in self.sent], [PSNC_CHAT])
+        self.assertEqual(list(result["checks"]), ["psnc:connection", "psnc:chat", "psnc:embedding"])
+        self.assertEqual(sorted(request["url"] for request in self.sent), [PSNC_CHAT, PSNC_EMBEDDINGS])
+
+    def test_psncs_embedding_model_is_asked_wherever_the_lookup_asks_it(self):
+        """The lookup asks PSNC whenever it has a key, also where only OpenRouter decomposes."""
+        self.configure(enabled_model_providers_raw="openrouter")
+        result = model_check.run_model_check()
+        self.assertEqual(list(result["checks"]),
+                         ["psnc:connection", "psnc:embedding", "openrouter:connection", "openrouter:chat"])
+        self.configure(psnc_api_key=None)
+        self.assertNotIn("psnc:embedding", model_check.run_model_check()["checks"])
 
     def test_openrouter_in_use_is_checked_with_its_own_key_and_words(self):
         self.configure(enabled_model_providers_raw="psnc,openrouter")
@@ -237,8 +249,8 @@ class ModelCheckTests(unittest.TestCase):
         self.configure(fallback_model_name="qwen/qwen3.8-27b", top_p=1.0, max_tokens=16000)
         result = model_check.run_model_check()
 
-        self.assertEqual(list(result["checks"]),
-                         ["psnc:connection", "psnc:chat", "psnc:embedding", "openrouter:connection", "openrouter:fallback"])
+        self.assertEqual(list(result["checks"]), ["psnc:connection", "psnc:chat", "psnc:embedding", "openrouter:connection",
+                                                  "openrouter:fallback", "openrouter:embedding"])
         self.assertEqual(result["status"], "pass")
         self.assertEqual(sorted(self.reached), ["https://openrouter.ai/api/v1", "https://psnc.example.org"])
         entry = self.check(result, "openrouter:fallback")
@@ -268,11 +280,26 @@ class ModelCheckTests(unittest.TestCase):
     def test_the_fallback_is_asked_only_where_there_is_one(self):
         """Only the best pipeline on PSNC has a fallback (``pipeline.fallback_route``); OpenRouter is reached once."""
         self.configure(fallback_model_name="qwen/qwen3.8-27b", use_measured_configuration=False)
-        self.assertEqual(list(model_check.run_model_check()["checks"]), ["psnc:connection", "psnc:chat"])
+        self.assertNotIn("openrouter:fallback", model_check.run_model_check()["checks"])
         self.configure(use_measured_configuration=True, enabled_model_providers_raw="psnc,openrouter")
         self.assertEqual(list(model_check.run_model_check()["checks"]), [
             "psnc:connection", "psnc:chat", "psnc:embedding", "openrouter:connection", "openrouter:chat",
-            "openrouter:fallback"])
+            "openrouter:fallback", "openrouter:embedding"])
+
+    def test_the_lookups_embedding_fallback_is_asked_wherever_the_lookup_may_take_it(self):
+        """The lookup of published variables falls back to OpenRouter's embedding model, whether or not runs may."""
+        self.configure(fallback_model_name="qwen/qwen3.8-27b", use_measured_configuration=False)
+        result = model_check.run_model_check()
+        self.assertEqual(list(result["checks"]), ["psnc:connection", "psnc:chat", "psnc:embedding",
+                                                  "openrouter:connection", "openrouter:embedding"])
+        entry = self.check(result, "openrouter:embedding")
+        self.assertEqual((entry["componentId"], entry["componentType"], entry["status"]),
+                         ("qwen/qwen3-embedding-8b", "embedding model", "pass"))
+        request = self.request_to(OPENROUTER_EMBEDDINGS)
+        self.assertEqual(request["json"], {"model": "qwen/qwen3-embedding-8b", "input": [model_check.PROMPT]})
+        self.assertEqual(request["headers"]["Authorization"], f"Bearer {OPENROUTER_KEY}")
+        self.configure(openrouter_api_key=None)
+        self.assertNotIn("openrouter:embedding", model_check.run_model_check()["checks"])
 
 
 class ReachTests(unittest.TestCase):

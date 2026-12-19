@@ -24,6 +24,7 @@ from rdflib.namespace import DCTERMS, FOAF, PROV, RDF, RDFS, SKOS, XSD
 
 from ..core.config import settings
 from ..core.text import normalize_text
+from . import nanopub_network
 from .orcid import lookup_orcid_display_name, normalize_orcid, resolve_creator_metadata
 from .rdf_ttl import ARTIFACT_CODE_PLACEHOLDER, DRAFT_VARIABLE_URI, variable_part_fragment
 
@@ -97,7 +98,8 @@ def get_nanopub_profile() -> Profile:
             name can be resolved.
 
     Side effects:
-        May fetch the agent-intro nanopub and/or perform an ORCID lookup.
+        May read the agent-intro nanopub (:func:`get_nanopub_agent_uri`) and/or perform an ORCID lookup, whose
+        ``OrcidUnavailable`` passes through when ORCID gives no answer for the signing ORCID.
     """
     global _nanopub_profile
 
@@ -137,10 +139,12 @@ def get_nanopub_agent_uri() -> Optional[str]:
         The agent concept URI, or ``None`` if no intro URI is configured.
 
     Raises:
-        RuntimeError: If the configured intro nanopub introduces no concept.
+        RuntimeError: If the configured intro is no nanopublication reference or introduces no concept.
 
     Side effects:
-        Fetches the introduction nanopub on first resolution.
+        Reads the introduction nanopub from the registry (``NANOPUB_PUBLISH_SERVER``) with
+        :func:`nanopub_network.read_nanopub`, which has a time-out, until it is resolved; its ``NetworkProblem``
+        passes through, and the next request asks again.
     """
     global _nanopub_agent_uri_cache, _nanopub_agent_label_cache
 
@@ -150,7 +154,7 @@ def get_nanopub_agent_uri() -> Optional[str]:
     if not settings.nanopub_agent_intro_uri:
         return None
 
-    intro_nanopub = Nanopub(source_uri=settings.nanopub_agent_intro_uri)
+    intro_nanopub = nanopub_network.read_nanopub(normalize_target_nanopub_uri(settings.nanopub_agent_intro_uri))
     introduced_concept = intro_nanopub.introduces_concept
     if introduced_concept is None:
         raise RuntimeError(
@@ -288,6 +292,12 @@ def as_published(text: str, nanopub_uri: str) -> str:
     return text.replace(ARTIFACT_CODE_PLACEHOLDER, code)
 
 
+UNSUPPORTED_REFERENCE = (
+    "Unsupported nanopub reference. Provide a `https://w3id.org/np/RA...` URI, "
+    "a raw `RA...` identifier, or a Nanodash explore URL."
+)
+
+
 def normalize_target_nanopub_uri(raw_value: str) -> str:
     """Normalize a nanopub reference to its canonical ``https://w3id.org/np/RA...`` URI.
 
@@ -307,7 +317,10 @@ def normalize_target_nanopub_uri(raw_value: str) -> str:
         raise RuntimeError("No nanopub URI was provided for retraction.")
 
     # Support Nanodash explore URLs such as `.../explore?id=RA...` by extracting the underlying nanopub identifier.
-    parsed = urllib.parse.urlparse(candidate)
+    try:
+        parsed = urllib.parse.urlparse(candidate)
+    except ValueError as e:  # a host with an unclosed bracket
+        raise RuntimeError(UNSUPPORTED_REFERENCE) from e
     if parsed.scheme and parsed.netloc:
         query_id = urllib.parse.parse_qs(parsed.query).get("id", [])
         if query_id and query_id[0]:
@@ -328,10 +341,7 @@ def normalize_target_nanopub_uri(raw_value: str) -> str:
     if candidate.startswith("https://w3id.org/np/"):
         return candidate
 
-    raise RuntimeError(
-        "Unsupported nanopub reference. Provide a `https://w3id.org/np/RA...` URI, "
-        "a raw `RA...` identifier, or a Nanodash explore URL."
-    )
+    raise RuntimeError(UNSUPPORTED_REFERENCE)
 
 
 def public_key_prefix(public_key: Optional[str], prefix_length: int = 32) -> str:
@@ -350,18 +360,16 @@ def assert_retraction_allowed(target_nanopub_uri: str, profile: Profile) -> None
         profile: The configured signing profile.
 
     Raises:
-        RuntimeError: If the target cannot be loaded, exposes no public key, the
+        RuntimeError: If the URI is not a nanopublication's, the target exposes no public key, the
             profile has no public key, or the keys do not match.
 
     Side effects:
-        Loads the target nanopub from the registry.
+        Reads the target from the registry (``NANOPUB_PUBLISH_SERVER``) with :func:`nanopub_network.read_nanopub`,
+        whose ``NetworkProblem`` passes through when the registry cannot give it.
     """
     try:
-        target_nanopub = Nanopub(
-            source_uri=target_nanopub_uri,
-            conf=NanopubConf(use_server=settings.nanopub_publish_server),
-        )
-    except Exception as e:
+        target_nanopub = nanopub_network.read_nanopub(target_nanopub_uri)
+    except ValueError as e:
         raise RuntimeError(f"Could not load the target nanopub for retraction: {e}") from e
 
     target_public_key = (target_nanopub.metadata.public_key or "").strip()

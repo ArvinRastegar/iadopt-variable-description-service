@@ -9,14 +9,27 @@ import { Callout, Spinner } from '@/components/ui/feedback';
 import { applyCreatorOrcidToTurtle, readCreatorOrcidFromTurtle, validatePreNanopubTurtle } from '@/lib/applyPreNanopubSettingsToTurtle.js';
 import { clientInfo } from '@/lib/clientInfo';
 import { cn } from '@/lib/utils';
-import { ApiError, AuthRequiredError, NetworkError, publishNanopub, type PublishResult } from '@/shared/api';
+import {
+  ApiError,
+  AuthRequiredError,
+  fetchLatestPublication,
+  NetworkError,
+  publishNanopub,
+  resolvePublication,
+  type LatestPublication,
+  type PublishResult,
+  type ResolvedPublication,
+} from '@/shared/api';
 import { useAuth } from '@/shared/auth';
 import { navigate } from '../router';
 import { usePublications } from '../state/publications';
 import { useWorkspace, variableTitle } from '../state/workspace';
+import { sameTurtle } from '../state/recording';
 import { MarkBestDialog } from './MarkBestDialog';
 import { NetworkProblem, networkAdvice, networkTitle, shortNanopub } from './NetworkProblem';
 import { OrcidMark, OrcidPicker, useOrcidChoice } from './OrcidPicker';
+import { useOpenPublished } from './OpenPublished';
+import { publishedVariable } from './OpenTurtle';
 import { needsLink } from './workspace/panels';
 
 type Step = 'check' | 'creator' | 'confirm' | 'publishing' | 'done';
@@ -43,6 +56,9 @@ function explainRefusal(error: ApiError): { refusal: Refusal; record: 'outdated'
       refusal: { title: 'This variable was retracted', text: 'A retracted variable gets no new version. Start a new variable from it instead: open it as a copy from Publications.' },
       record: null,
     };
+  }
+  if (error.reason === 'in_progress') {
+    return { refusal: { title: 'Still being sent', text: error.message }, record: null };
   }
   if (error.reason === 'forked') {
     return { refusal: { title: 'The network holds two current versions', text: error.message }, record: null };
@@ -104,6 +120,11 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   const [applying, setApplying] = React.useState(false);
   const [refusal, setRefusal] = React.useState<Refusal | null>(null);
   const [marking, setMarking] = React.useState(false);
+  // Whether the Turtle names one of the person's published variables, and whether a new version changes anything.
+  const [own, setOwn] = React.useState<'checking' | 'failed' | ResolvedPublication | null>(null);
+  const [ownAttempt, setOwnAttempt] = React.useState(0);
+  const [replaced, setReplaced] = React.useState<LatestPublication | null>(null);
+  const { edit } = useOpenPublished();
 
   const settings = workspace.preparationOptions
     ? {
@@ -114,8 +135,9 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     }
     : null;
 
-  // The creator iD a draft already carries is preselected when it is one of the saved iDs.
-  const orcid = useOrcidChoice(open ? 'publish' : null, 'Please put in your ORCID for nanopublication.', () => readCreatorOrcidFromTurtle(workspace.turtle));
+  // The creator iD the draft carries is preselected in a new version of the person's own variable, and elsewhere only
+  // when it is one of their saved iDs: a copy of another person's variable still names them.
+  const orcid = useOrcidChoice(open ? 'publish' : null, 'Please put in your ORCID for nanopublication.', () => readCreatorOrcidFromTurtle(workspace.turtle), { savedOnly: !update });
 
   // Every time the dialog opens: start over and check the metadata of the visible Turtle.
   React.useEffect(() => {
@@ -153,6 +175,48 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     };
   }, [open, step, workspace.turtle, settings?.conformsToUri, settings?.createdWithLabel, settings?.keepVariableUri]); // eslint-disable-line
 
+  // A variable opened as new, signed out or from a link may be one of the person's published ones: publishing it
+  // would make a second variable, so the dialog looks again.
+  const named = React.useMemo(() => (open && !update ? publishedVariable(workspace.turtle) : undefined), [open, update, workspace.turtle]);
+  React.useEffect(() => {
+    setOwn(named ? 'checking' : null);
+    if (!named) return;
+    let stale = false;
+    resolvePublication(named)
+      .then((found) => {
+        if (stale) return;
+        const mine = found.relation === 'yours' && found.record_id && (found.status === 'current' || found.status === 'waiting');
+        setOwn(mine ? found : null);
+      })
+      .catch((error: unknown) => {
+        console.error(error);
+        // An IRI the network does not know is nobody's variable.
+        if (!stale) setOwn(error instanceof NetworkError && error.service === 'query' && error.reason === 'not_found' ? null : 'failed');
+      });
+    return () => {
+      stale = true;
+    };
+  }, [named, ownAttempt]);
+
+  // What the service says of the version a new one replaces, to say when nothing would change. Asked again as the
+  // record moves on.
+  const recordId = open && step === 'check' ? update?.recordId : undefined;
+  React.useEffect(() => {
+    setReplaced(null);
+    if (!recordId) return;
+    let stale = false;
+    fetchLatestPublication(recordId)
+      .then((latest) => !stale && setReplaced(latest))
+      // Without it the dialog only says less.
+      .catch((error: unknown) => console.error(error));
+    return () => {
+      stale = true;
+    };
+  }, [recordId, update?.head, workspace.record?.version]);
+  // Only for the version shown: the service compares what it has stored.
+  const unchanged = Boolean(replaced?.unchanged) && !workspace.turtleDirty && sameTurtle(replaced?.stored_turtle ?? '', workspace.turtle);
+  const definition = workspace.variable?.getComment()?.trim();
+
   const total = workspace.components.length;
   const unchecked = total - workspace.checkedCount;
   const unlinked = workspace.components.filter(needsLink);
@@ -160,7 +224,7 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   // Publishing needs the best mark on the version shown here.
   const marked = auth.recorded && workspace.markStatus === 'marked';
   const refused = auth.recordRefusal ?? auth.publishRefusal;
-  const canContinueCheck = !workspace.turtleDirty && missing !== null && missing.length === 0 && !checkError && marked && !refused;
+  const canContinueCheck = !workspace.turtleDirty && missing !== null && missing.length === 0 && !checkError && marked && !refused && own !== 'checking';
 
   async function publish() {
     if (!settings || !orcid.uri) return;
@@ -215,7 +279,7 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
       }
       setPublishError({
         message: error instanceof Error && error.message ? error.message : 'The service gave no reason.',
-        // A 400 refuses the Turtle as it was sent: trying again later would be refused again.
+        // A 400 refuses what was sent (the Turtle or the ORCID iD): something must change before it is sent again.
         refused: error instanceof ApiError && error.status === 400,
       });
       setStep('confirm');
@@ -278,7 +342,43 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
                   </div>
                 )}
               </div>
+              <div className="flex flex-col gap-1">
+                <div className="text-xs font-semibold text-muted-foreground">Definition to be published</div>
+                <p className="m-0 text-sm break-words">{definition || 'This variable has no definition.'}</p>
+                <p className="m-0 text-xs text-muted-foreground">To change it, select the variable in the diagram.</p>
+              </div>
               <ul className="m-0 flex list-none flex-col gap-1 p-0">
+                {unchanged && (
+                  <CheckItem warn title="Nothing has changed since the published version" text="Publishing would add a new version with the same description." />
+                )}
+                {own === 'checking' && <CheckItem pending title="Checking whether this is one of your published variables…" />}
+                {own === 'failed' && (
+                  <CheckItem
+                    warn
+                    title="Couldn’t check whether this is one of your published variables"
+                    text="If it is, publishing makes a second variable instead of a new version."
+                    action={<Button size="sm" variant="outline" onClick={() => setOwnAttempt((attempt) => attempt + 1)}>Try again</Button>}
+                  />
+                )}
+                {own !== null && own !== 'checking' && own !== 'failed' && (
+                  <CheckItem
+                    warn
+                    title={`This is your published variable${own.label ? ` “${own.label}”` : ''}`}
+                    text="Publishing it here makes a second variable. To change the published one, make a new version."
+                    action={
+                      <Button
+                        size="sm"
+                        onClick={async () => {
+                          const recordId = own.record_id;
+                          onOpenChange(false);
+                          if (recordId) await edit(recordId, workspace.turtle);
+                        }}
+                      >
+                        Make a new version
+                      </Button>
+                    }
+                  />
+                )}
                 {!auth.user ? (
                   <CheckItem
                     error
@@ -423,7 +523,7 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
                   <span className="block break-words">{publishError.message}</span>
                   <span className="mt-1 block">
                     {publishError.refused
-                      ? 'Nothing was published. Change the Turtle as the message says, then publish again.'
+                      ? 'Nothing was published. Fix what the message says, then publish again.'
                       : 'Try again in a moment. If it keeps failing, write to the contacts at the bottom of the start page.'}
                   </span>
                 </Callout>

@@ -47,7 +47,7 @@ export interface RecordState {
   turtle: string;
   /** The version most recently marked as best, if any. */
   markedVersion: number | null;
-  /** Whether that mark still covers `version`: false once an edit changed the description. */
+  /** Whether that mark still covers `version`, as the backend says: false once an edit changed the description. */
   markHolds: boolean;
 }
 
@@ -58,7 +58,8 @@ export type MarkStatus = 'none' | 'marked' | 'outdated';
  * Whether the version shown is the one marked as best. The mark covers the record's version, so
  * the Turtle shown must be that version, or the one a metadata step on its way will record. A step
  * that failed or was not sent (signed out, refused, offline) leaves the record behind what is
- * shown, and the mark then no longer counts until the person marks again.
+ * shown. The mark counts again when the person marks again, or when a later step catches the record
+ * up and the backend finds the marked version still covers it.
  *
  * @param shown  The Turtle the diagram was drawn from; without it, only the record is consulted.
  * @param pendingMetadata  The Turtle of a metadata step not yet answered, if any.
@@ -297,9 +298,9 @@ export function useRecorder(auth: Auth, initial: RecordState | null): Recorder {
         ...current,
         version: outcome.value.version,
         turtle: change.afterTurtle,
-        // An edit that made a new version leaves the mark behind; the backend accepts a metadata
-        // step only when it keeps the marked description.
-        markHolds: current.markHolds && (change.type === 'metadata' || outcome.value.version === current.version),
+        // The backend compares the new version with the marked one, as publishing does: a change of
+        // publication metadata or of names that publishing replaces keeps the mark, whatever the step's type.
+        markHolds: outcome.value.mark_holds,
       };
       commit(next, change.after);
       return next;

@@ -99,9 +99,9 @@ test('while another definition is decomposed, the previous result is not shown a
   await expect.element(run).toBeVisible();
   await expect.element(review).toBeVisible();
 
-  const definition = page.getByRole('region', { name: 'Definition', exact: true });
+  const definition = page.getByRole('region', { name: 'Text for the next decomposition', exact: true });
   await definition.getByRole('button', { name: 'Edit' }).click();
-  await userEvent.fill(definition.getByLabelText('Variable definition'), 'Maximum daily air temperature at 2 meters');
+  await userEvent.fill(definition.getByRole('textbox'), 'Maximum daily air temperature at 2 meters');
   await definition.getByRole('button', { name: /^Run again/ }).click();
   await expect.poll(() => goOn).not.toBeNull();
   await expect.element(heading).toHaveTextContent('Maximum daily air temperature at 2 meters');
@@ -125,9 +125,9 @@ test('a run that is stopped brings the previous result back, as a failed one doe
   const identifier = page.getByText('first-run', { exact: true });
   await expect.element(identifier).toBeVisible();
 
-  const definition = page.getByRole('region', { name: 'Definition', exact: true });
+  const definition = page.getByRole('region', { name: 'Text for the next decomposition', exact: true });
   await definition.getByRole('button', { name: 'Edit' }).click();
-  await userEvent.fill(definition.getByLabelText('Variable definition'), 'Maximum daily air temperature at 2 meters');
+  await userEvent.fill(definition.getByRole('textbox'), 'Maximum daily air temperature at 2 meters');
   await definition.getByRole('button', { name: /^Run again/ }).click();
   await expect.poll(() => goOn).not.toBeNull();
   await definition.getByRole('button', { name: 'Stop the decomposition' }).click();

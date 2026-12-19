@@ -75,12 +75,14 @@ export interface OrcidChoice {
  * over and waits for the saved list. The first choice is then the draft's or publication's own
  * creator (`findPreferred`), then the iD this browser remembered, then the most recently used
  * saved iD; an iD that is not saved is shown in the typed field, so whatever is used is always
- * visible.
+ * visible. With `savedOnly`, a creator that is not one of the saved iDs is passed over: a copy
+ * of another person's variable still names them.
  */
 export function useOrcidChoice(
   session: string | null,
   emptyMessage: string,
   findPreferred: () => Promise<string | null>,
+  { savedOnly = false }: { savedOnly?: boolean } = {},
 ): OrcidChoice {
   const auth = useAuth();
   const [loaded, setLoaded] = React.useState(false);
@@ -99,6 +101,8 @@ export function useOrcidChoice(
   const generation = React.useRef(0);
   const findPreferredRef = React.useRef(findPreferred);
   findPreferredRef.current = findPreferred;
+  const savedOnlyRef = React.useRef(savedOnly);
+  savedOnlyRef.current = savedOnly;
 
   React.useEffect(() => {
     generation.current += 1;
@@ -127,7 +131,8 @@ export function useOrcidChoice(
       const legacy = remembered.current;
       // Already on the account, so this browser's copy is no longer needed.
       if (legacy && list.some((item) => item.orcid === legacy)) writeString(REMEMBERED_ORCID_KEY, null);
-      const candidate = validUri(preferred) ?? legacy;
+      const named = validUri(preferred);
+      const candidate = (named && (!savedOnlyRef.current || list.some((item) => item.orcid === named)) ? named : null) ?? legacy;
       if (candidate && list.some((item) => item.orcid === candidate)) {
         setSelection(candidate);
       } else if (candidate) {

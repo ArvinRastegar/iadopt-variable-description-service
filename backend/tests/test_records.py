@@ -253,7 +253,7 @@ class RecordRouteTests(RecordTestCase):
 
         response = self.step(record_id, type="edit", version=0, turtle=EDITED, changes=[change])
         self.assertEqual(response.status_code, 201, response.text)
-        self.assertEqual(response.json(), {"record_id": record_id, "event": 2, "version": 1})
+        self.assertEqual(response.json(), {"record_id": record_id, "event": 2, "version": 1, "mark_holds": False})
 
         # The same graph written differently is the same version.
         again = self.step(record_id, type="edit", version=1, turtle=EDITED_REWRITTEN)
@@ -279,6 +279,16 @@ class RecordRouteTests(RecordTestCase):
         self.assertIn("only add or change nanopublication metadata", refused.json()["detail"])
 
         self.assertEqual([v["kind"] for v in self.summary(record_id)["versions"]], ["imported", "metadata"])
+
+    def test_a_step_says_whether_the_best_mark_still_covers_the_version_it_leaves(self):
+        self.login()
+        record_id = self.start()
+        self.assertTrue(self.step(record_id, type="mark_best", version=0, unchecked_components=0).json()["mark_holds"])
+        # An edit that only adds publication metadata keeps the mark, whatever the step's type says.
+        kept = self.step(record_id, type="edit", version=0, turtle=WITH_METADATA).json()
+        self.assertEqual((kept["version"], kept["mark_holds"]), (1, True))
+        moved = self.step(record_id, type="edit", version=1, turtle=EDITED).json()
+        self.assertEqual((moved["version"], moved["mark_holds"]), (2, False))
 
     def test_checks_and_the_best_mark_point_at_a_version(self):
         self.login()
@@ -468,10 +478,10 @@ class DecomposeRecordTests(RecordTestCase):
 
 
 class PublishRecordTests(RecordTestCase):
-    def publish(self, turtle, record_id, client=None):
+    def publish(self, turtle, record_id, client=None, orcid="0000-0002-1825-0097"):
         nanopub = MagicMock()
         nanopub.publish.return_value = ("https://w3id.org/np/RAtest", "https://registry.example.org")
-        body = {"ttl": turtle, "creator_orcid_id": "0000-0002-1825-0097"}
+        body = {"ttl": turtle, "creator_orcid_id": orcid}
         if record_id:
             body["record_id"] = record_id
         if client:
@@ -482,6 +492,7 @@ class PublishRecordTests(RecordTestCase):
             patch.object(nanopub_router, "NanopubConf", return_value=MagicMock()),
             patch.object(nanopub_router, "Nanopub", return_value=nanopub),
             patch.object(nanopub_router, "add_nanopub_metadata"),
+            patch.object(nanopub_router.nanopub_network, "send", lambda sent: sent.publish()),
         ):
             response = self.client.post("/api/nanopub/publish", json=body)
         return response, nanopub
@@ -523,6 +534,18 @@ class PublishRecordTests(RecordTestCase):
         stored = json.loads(audit["request_payload"])
         self.assertNotIn("ttl", stored)
         self.assertEqual(stored["record_id"], record_id)
+
+    def test_the_record_keeps_the_creator_orcid_in_its_canonical_form_and_the_audit_what_was_sent(self):
+        self.login()
+        record_id = self.start()
+        self.mark(record_id, 0)
+        sent = "http://orcid.org/0000-0002-1825-0097"
+        response, _ = self.publish(DRAFT, record_id, orcid=sent)
+        self.assertEqual(response.status_code, 200, response.text)
+        [publication] = self.summary(record_id)["publications"]
+        self.assertEqual(publication["orcid"], ORCID)
+        [audit] = [event for event in self.audit("nanopub.publish") if event["status_code"] == 200]
+        self.assertEqual(json.loads(audit["request_payload"])["creator_orcid_id"], sent)
 
     def test_preparing_for_publication_keeps_the_mark_and_becomes_a_version(self):
         self.login()

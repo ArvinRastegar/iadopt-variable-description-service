@@ -441,8 +441,8 @@ function RetractSheet({
 }
 
 /**
- * The person's drafts that openings from Similar variables replaced. They are kept on this device, not with the
- * account, and listed here for a signed-in account.
+ * The person's drafts that openings from Similar variables, a shared link or another tab replaced. They are kept on this device,
+ * not with the account, and listed here for a signed-in account.
  */
 function KeptDrafts() {
   const workspace = useWorkspace();
@@ -452,7 +452,7 @@ function KeptDrafts() {
       <div className="flex flex-col gap-1">
         <h2 id="kept-drafts-heading" className="m-0 text-[15px] leading-[22px] font-semibold">Drafts on this device</h2>
         <p className="m-0 text-[13px] text-muted-foreground">
-          Your work that a variable opened from Similar variables replaced. It stays on this device until you open it again or discard it.
+          Your work that a variable opened from Similar variables, a shared link or another tab replaced. It stays on this device until you open it again or discard it.
         </p>
       </div>
       <ul aria-label="Kept drafts" className="m-0 flex list-none flex-col divide-y divide-border p-0">

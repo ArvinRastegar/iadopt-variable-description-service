@@ -82,7 +82,9 @@ function fakeBackend(answers: {
     if (path === '/api/records' && method === 'POST') return json({ record_id: 'ffffffffffffffff', version: 0 }, 201);
     if (path === `/api/records/${RECORD}/events` && method === 'POST') {
       if (typeof body.turtle === 'string') version += 1;
-      return json({ record_id: RECORD, event: 9, version }, 201);
+      // The backend compares the new version with the marked one; here an edit always changes the description and a
+      // metadata step never does, and without a mark the answer is not read.
+      return json({ record_id: RECORD, event: 9, version, mark_holds: body.type !== 'edit' }, 201);
     }
     if (path === '/api/nanopub/publish' && method === 'POST') {
       if (answers.publish) return answers.publish();
@@ -185,7 +187,9 @@ test('a published variable opens from the list as a new version and is published
     latest: () => json({
       record_id: RECORD,
       version: 2,
-      stored_turtle: stored,
+      // Once the workspace has recorded the network's version, that is what the service has stored.
+      stored_turtle: api.calls.some((call) => call.path === `/api/records/${RECORD}/events`) ? networkTurtle : stored,
+      unchanged: true,
       turtle: networkTurtle,
       head: HEAD,
       status: 'current',
@@ -204,9 +208,13 @@ test('a published variable opens from the list as a new version and is published
   const step = api.calls.find((call) => call.path === `/api/records/${RECORD}/events`);
   expect(step?.body).toMatchObject({ version: 2, turtle: networkTurtle });
 
+  await expect.element(page.getByText('New version of “dissolved oxygen in water”')).toBeVisible();
   await page.getByRole('button', { name: 'Publish', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Publish a new version' });
   await expect.element(dialog.getByText(/kept: this publishes a new version that replaces/)).toBeVisible();
+  // The definition that will be published, and that nothing differs from the version it replaces.
+  await expect.element(dialog.getByText('This variable has no definition.')).toBeVisible();
+  await expect.element(dialog.getByText('Nothing has changed since the published version')).toBeVisible();
   await expect.element(dialog.getByText('Nanopublication metadata is in place')).toBeVisible();
   await dialog.getByRole('button', { name: 'Continue' }).click();
   await userEvent.fill(dialog.getByLabelText('Your ORCID iD'), '0000-0002-1825-0097');
@@ -275,7 +283,7 @@ test('a publication refused as sent says what to change, not to try again later'
   await dialog.getByRole('button', { name: 'Publish nanopublication' }).click();
 
   await expect.element(dialog.getByText(clash)).toBeVisible();
-  await expect.element(dialog.getByText('Nothing was published. Change the Turtle as the message says, then publish again.')).toBeVisible();
+  await expect.element(dialog.getByText('Nothing was published. Fix what the message says, then publish again.')).toBeVisible();
   expect(dialog.getByText(/Try again in a moment/).all()).toHaveLength(0);
 });
 
@@ -341,6 +349,30 @@ test('Turtle that writes one of your published variables with a prefix asks too'
 
   await expect.element(page.getByRole('dialog', { name: 'This is one of your published variables' })).toBeVisible();
   expect(api.calls.find((call) => call.path === '/api/publications/resolve')?.body).toEqual({ reference: IRI });
+});
+
+test('Turtle naming a variable with a date and time asks when it is yours and opens as before when it is a draft', async () => {
+  const published = 'https://w3id.org/iadopt/variable/20260618T141103-50';
+  const draft = 'https://w3id.org/iadopt/variable/20261101T090000-01';
+  const api = fakeBackend({
+    publications: () => json({ publications: [entry('current')], network_problem: null, checked_at: '2026-11-29T10:00:00+00:00' }),
+    resolve: (body) => body.reference === published
+      ? json({ ...YOURS, variable_uri: published, turtle: DESCRIPTION(published) })
+      : json({ detail: { message: 'The nanopublication network doesn’t know this nanopublication.', source: 'nanopub_network', service: 'query', reason: 'not_found' } }, 404),
+  });
+  await mount('#/');
+  // A draft made before variables took their nanopublication's code: the network knows no such variable.
+  await paste(DESCRIPTION(draft).replace('rdfs:label "water"', 'rdfs:label "river water"'));
+  await expect.element(page.getByRole('complementary', { name: 'Definition and review' }).getByRole('button', { name: /^river water/ })).toBeVisible();
+  expect(api.calls.filter((call) => call.path === '/api/records')).toHaveLength(1);
+
+  window.location.hash = '#/';
+  await paste(DESCRIPTION(published));
+  await expect.element(page.getByRole('dialog', { name: 'This is one of your published variables' })).toBeVisible();
+  expect(api.calls.filter((call) => call.path === '/api/publications/resolve').map((call) => call.body)).toEqual([
+    { reference: draft },
+    { reference: published },
+  ]);
 });
 
 test('Turtle opened earlier with prefixes of its own does not stop the check', async () => {
@@ -600,4 +632,103 @@ test('a decomposition stopped from Publications ends in the page at once, withou
   // Nothing of the stopped run comes later to take the variable's place.
   await new Promise((settled) => setTimeout(settled, 500));
   await expect.element(page.getByRole('group', { name: 'I-ADOPT diagram of dissolved oxygen in water' })).toBeVisible();
+});
+
+/** The account's one variable, current, opened as a new version from the list, its metadata in place. */
+async function newVersionBackend(answers: Partial<Parameters<typeof fakeBackend>[0]> = {}) {
+  const published = await applyPreNanopubSettingsToTurtle(DESCRIPTION(IRI), {
+    conformsToUri: PREPARATION.conforms_to_uri, createdWithLabel: PREPARATION.created_with_label, keepVariableUri: IRI,
+  });
+  return fakeBackend({
+    publications: () => json({ publications: [entry('current')], network_problem: null, checked_at: '2026-11-29T10:00:00+00:00' }),
+    latest: () => json({
+      record_id: RECORD, version: 2, stored_turtle: published, turtle: published, head: HEAD, status: 'current', unchanged: true,
+      variable_uri: IRI, label: 'dissolved oxygen in water', marked_version: 2, mark_holds: true,
+    }),
+    ...answers,
+  });
+}
+
+test('decomposing inside a new version asks first, and keeping it changes nothing', async () => {
+  const run = heldDecomposition();
+  const api = await newVersionBackend({ decompose: run.decompose });
+  await mount('#/publications');
+  await page.getByRole('button', { name: 'New version' }).click();
+  await userEvent.fill(page.getByRole('textbox', { name: 'Text for the next decomposition' }), 'Dissolved oxygen in sea water');
+  await page.getByRole('button', { name: /^Decompose/ }).click();
+  const ask = page.getByRole('dialog', { name: 'Decompose as a new variable?' });
+  await ask.getByRole('button', { name: 'Keep the new version' }).click();
+  await expect.element(page.getByText('New version of “dissolved oxygen in water”')).toBeVisible();
+  expect(api.calls.some((call) => call.path === '/api/decompose/stream')).toBe(false);
+
+  await page.getByRole('button', { name: /^Decompose/ }).click();
+  await ask.getByRole('button', { name: 'Decompose anyway' }).click();
+  await expect.element(page.getByText('Decomposing your definition')).toBeVisible();
+});
+
+test('the question about decomposing goes with the new version it was about', async () => {
+  await newVersionBackend();
+  await mount('#/publications');
+  await page.getByRole('button', { name: 'New version' }).click();
+  await userEvent.fill(page.getByRole('textbox', { name: 'Text for the next decomposition' }), 'Dissolved oxygen in sea water');
+  await page.getByRole('button', { name: /^Decompose/ }).click();
+  const ask = page.getByRole('dialog', { name: 'Decompose as a new variable?' });
+  await expect.element(ask).toBeVisible();
+  // The browser's Back with the question open, then other work opened: it is not asked again.
+  window.location.hash = '#/';
+  await paste(DESCRIPTION('https://example.org/other'));
+  await expect.element(page.getByRole('complementary', { name: 'Definition and review' }).getByRole('button', { name: /^water/ })).toBeVisible();
+  expect(ask.query()).toBeNull();
+});
+
+test('when the app cannot check whose Turtle it is, it says so and asks', async () => {
+  await newVersionBackend({
+    // Known to the network, not given by the registry: that is not "nobody's variable".
+    resolve: () => json({ detail: { message: 'The registry does not have it yet.', source: 'nanopub_network', service: 'registry', reason: 'not_found' } }, 502),
+  });
+  await mount('#/');
+  await paste(DESCRIPTION(IRI));
+  const ask = page.getByRole('dialog', { name: 'Couldn’t check whether this variable is yours' });
+  await expect.element(ask.getByText('The registry does not have it yet.')).toBeVisible();
+  await ask.getByRole('button', { name: 'Open it as it is' }).click();
+  await expect.element(page.getByRole('complementary', { name: 'Definition and review' }).getByRole('button', { name: /^water/ })).toBeVisible();
+});
+
+test('publishing your own published variable as a new one offers a new version instead', async () => {
+  await newVersionBackend({ resolve: () => json(YOURS) });
+  await mount('#/');
+  await paste(DESCRIPTION(IRI));
+  await page.getByRole('dialog', { name: 'This is one of your published variables' }).getByRole('button', { name: 'Start a new variable' }).click();
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Publish as a nanopublication' });
+  await expect.element(dialog.getByText('This is your published variable “dissolved oxygen in water”')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Make a new version' }).click();
+  await expect.element(page.getByText('New version of “dissolved oxygen in water”')).toBeVisible();
+});
+
+test('a press while one is still sending, and an unconfirmed send, are said as they are', async () => {
+  const link = `https://w3id.org/np/RA${'u'.repeat(43)}`;
+  const answers = [
+    () => json({ detail: { message: 'This is still being sent from an earlier try.', reason: 'in_progress' } }, 409),
+    () => json({ detail: { message: `Nobody knows whether it arrived. Open ${link} in a few minutes.`, source: 'nanopub_network', service: 'registry', reason: 'unconfirmed' } }, 502),
+  ];
+  await newVersionBackend({ publish: () => answers.shift()!() });
+  await mount('#/publications');
+  await page.getByRole('button', { name: 'New version' }).click();
+  await expect.element(page.getByText(/Opened dissolved oxygen in water/)).toBeVisible();
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Publish a new version' });
+  const send = async (orcid?: string) => {
+    await dialog.getByRole('button', { name: 'Continue' }).click();
+    if (orcid) await userEvent.fill(dialog.getByLabelText('Your ORCID iD'), orcid);
+    await dialog.getByRole('button', { name: 'Continue' }).click();
+    await dialog.getByRole('checkbox', { name: /I checked the components and links/ }).click();
+    await dialog.getByRole('button', { name: 'Publish nanopublication' }).click();
+  };
+
+  await send('0000-0002-1825-0097');
+  await expect.element(dialog.getByText('Still being sent')).toBeVisible();
+  await send();
+  await expect.element(dialog.getByRole('link', { name: link })).toHaveAttribute('href', link);
+  await expect.element(dialog.getByText(/If the link opens, the variable is published/)).toBeVisible();
 });

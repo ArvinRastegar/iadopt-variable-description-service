@@ -17,12 +17,15 @@ import json
 import re
 from typing import Any, Optional, Tuple
 
+import requests
+
 from ..clients.http import get_http_session
 from ..core.config import settings
 from ..core.text import normalize_text
 from ..schemas.common import canonical_orcid_uri, normalize_orcid, orcid_suffix
 
 __all__ = [
+    "OrcidUnavailable",
     "normalize_orcid",
     "orcid_suffix",
     "canonical_orcid_uri",
@@ -32,8 +35,16 @@ __all__ = [
     "resolve_creator_metadata",
 ]
 
-# Process-wide cache of resolved ORCID display names (None = looked up, not found).
-_orcid_name_cache: dict[str, Optional[str]] = {}
+# Process-wide cache of the ORCID display names found.
+_orcid_name_cache: dict[str, str] = {}
+
+
+class OrcidUnavailable(Exception):
+    """ORCID gave no answer (no connection, a time-out, 429 or a server error): the same request may work later."""
+
+    def __init__(self) -> None:
+        """Say so in words a person can act on."""
+        super().__init__("ORCID did not answer, so a public name could not be looked up. Try again in a moment.")
 
 def extract_orcid_display_name(payload: Any) -> Optional[str]:
     """Pull a human-readable name from ORCID public JSON-LD or record-style JSON.
@@ -85,13 +96,17 @@ def extract_orcid_display_name(payload: Any) -> Optional[str]:
 def lookup_orcid_display_name(orcid_id: Optional[str]) -> Optional[str]:
     """Resolve the public display name for an ORCID via content negotiation.
 
-    Results (including misses) are cached for the process lifetime.
+    A found name is cached for the process lifetime. An iD without a public name is asked again next time, so a
+    name made public on orcid.org counts at the next try.
 
     Args:
         orcid_id: A bare ORCID, full ORCID URI, or ``None``.
 
     Returns:
-        The public display name, or ``None`` if unavailable.
+        The public display name, or ``None`` when ORCID shows none for this iD (or has no record of it).
+
+    Raises:
+        OrcidUnavailable: When ORCID gives no answer: no connection, a time-out, 429 or another error status.
 
     Side effects:
         Performs an HTTP GET against the ORCID registry on a cache miss.
@@ -112,10 +127,12 @@ def lookup_orcid_display_name(orcid_id: Optional[str]) -> Optional[str]:
             },
             timeout=20,
         )
-        response.raise_for_status()
-    except Exception:
-        _orcid_name_cache[normalized_orcid] = None
+    except requests.RequestException as e:
+        raise OrcidUnavailable() from e
+    if response.status_code in (404, 410):  # ORCID has no record of this iD: an answer, not an outage
         return None
+    if not response.ok:
+        raise OrcidUnavailable()
 
     resolved_name: Optional[str] = None
     body = response.text
@@ -149,7 +166,8 @@ def lookup_orcid_display_name(orcid_id: Optional[str]) -> Optional[str]:
         if meta_match:
             resolved_name = normalize_text(meta_match.group(1))
 
-    _orcid_name_cache[normalized_orcid] = resolved_name
+    if resolved_name:
+        _orcid_name_cache[normalized_orcid] = resolved_name
     return resolved_name
 
 
@@ -176,20 +194,24 @@ def resolve_creator_metadata(creator_orcid_id: Optional[str]) -> Tuple[str, str]
     publishing or retracting.
 
     Args:
-        creator_orcid_id: The ORCID supplied by the caller (bare id or URI).
+        creator_orcid_id: The ORCID supplied by the caller (bare id or orcid.org URL).
 
     Returns:
-        A ``(orcid_uri, display_name)`` tuple.
+        A ``(orcid_uri, display_name)`` tuple, the URI in its canonical ``https://orcid.org/`` form.
 
     Raises:
-        RuntimeError: If no ORCID is given, or no public name can be resolved.
+        RuntimeError: If no ORCID is given, it is not a well-formed ORCID iD, or ORCID shows no public name for it.
 
     Side effects:
-        May perform an ORCID HTTP lookup (via :func:`lookup_orcid_display_name`).
+        May perform an ORCID HTTP lookup (via :func:`lookup_orcid_display_name`), only for a well-formed iD; its
+        ``OrcidUnavailable`` passes through when ORCID gives no answer, so the same request may work later.
     """
-    resolved_orcid = normalize_orcid(creator_orcid_id)
-    if not resolved_orcid:
+    if not creator_orcid_id:
         raise RuntimeError("A creator ORCID is required. Please put in your ORCID.")
+    try:
+        resolved_orcid = canonical_orcid_uri(creator_orcid_id)
+    except ValueError as e:
+        raise RuntimeError(str(e)) from e
 
     resolved_profile_name = lookup_orcid_display_name(resolved_orcid)
     if not resolved_profile_name:

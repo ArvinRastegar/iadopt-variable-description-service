@@ -5,7 +5,8 @@ Readiness (``/api/readyz``) says only that the keys are set and never asks a pro
 connection and a TLS handshake to the provider's host, the way an uptime probe times the phases of a request, so a
 blocked network path shows apart from a refused key; then it sends each model the backend uses one small request, over
 a connection of its own. OpenRouter is in use as PSNC's fallback too (``pipeline.fallback_route``), even when users are
-not offered it: its fallback model is asked as ``openrouter:fallback``.
+not offered it: its fallback model is asked as ``openrouter:fallback``, and the embedding model the lookup of published
+variables falls back to (``catalogue_lookup``) as ``openrouter:embedding``.
 
 The answer has the shape of the IETF health-check draft (``application/health+json``,
 draft-inadarei-api-health-check-06): an overall ``status`` of ``pass``, ``warn`` or ``fail``, the ``time`` it began,
@@ -34,6 +35,7 @@ from ..clients.openai_client import OPENROUTER_BASE_URL, openrouter_chat_complet
 from ..clients.psnc_client import build_measured_psnc_payload, psnc_chat_completions_url, psnc_chat_headers
 from ..core.config import OPENROUTER_MODEL_PROVIDER, PSNC_MODEL_PROVIDER, settings
 from ..core.provider_keys import without_keys
+from .catalogue_lookup import FALLBACK_EMBEDDING_MODEL, OPENROUTER_EMBEDDINGS_URL, fallback_on
 from .example_retrieval import EMBEDDING_MODEL, embeddings_url
 from .psnc_failures import named, status_hint
 
@@ -282,6 +284,12 @@ def psnc_embedding() -> Outcome:
     return ask(PSNC, "Embedding request", embeddings_url(), psnc_chat_headers, body, has_vector)
 
 
+def openrouter_embedding() -> Outcome:
+    """Ask OpenRouter's embedding model, which gives the lookup its vectors when PSNC gives none, for one vector."""
+    body = {"model": FALLBACK_EMBEDDING_MODEL, "input": [PROMPT]}
+    return ask(OPENROUTER, "Embedding request", OPENROUTER_EMBEDDINGS_URL, openrouter_chat_headers, body, has_vector)
+
+
 def openrouter_chat(model: str) -> Outcome:
     """Ask an OpenRouter chat model, with reasoning off the way the decomposition switches it off there."""
     body = {
@@ -316,27 +324,33 @@ def openrouter_fallback(model: str) -> Outcome:
 def probes() -> List[Probe]:
     """The measurements for the providers in use: per provider its connection, then each model the backend asks.
 
-    PSNC's embedding model is asked only while the measured configuration is on, the one path that uses it. So is the
-    fallback's model (``FALLBACK_MODEL_NAME``), the one path with a fallback; without an OpenRouter key that can be
-    sent, it fails, as the fallback would.
+    PSNC's embedding model is asked whenever PSNC is in use or has a key: the best pipeline chooses its examples with
+    it, and the lookup of published variables asks it whenever a PSNC key is set, whichever providers decompose. The
+    fallback's model (``FALLBACK_MODEL_NAME``) is
+    asked only while the measured configuration is on, the one path with a fallback; without an OpenRouter key that
+    can be sent, it fails, as the fallback would. OpenRouter's embedding model is asked whenever the lookup may fall
+    back to it (``catalogue_lookup.fallback_on``).
     """
     found: List[Probe] = []
     enabled = settings.enabled_model_providers
     measured_on_psnc = PSNC_MODEL_PROVIDER in enabled and settings.use_measured_configuration
     fallback = settings.fallback_model_name.strip() if measured_on_psnc else ""
-    if PSNC_MODEL_PROVIDER in enabled:
+    lookup_fallback = fallback_on()
+    if PSNC_MODEL_PROVIDER in enabled or settings.psnc_api_key:
         base = settings.psnc_api_base_url
         found.append(Probe("psnc:connection", _host_port(base), "network", partial(reach, base, PSNC)))
-        found.append(Probe("psnc:chat", settings.psnc_model_name, "chat model", partial(psnc_chat, settings.psnc_model_name)))
-        if measured_on_psnc:
-            found.append(Probe("psnc:embedding", EMBEDDING_MODEL, "embedding model", psnc_embedding))
-    if OPENROUTER_MODEL_PROVIDER in enabled or fallback:
+        if PSNC_MODEL_PROVIDER in enabled:
+            found.append(Probe("psnc:chat", settings.psnc_model_name, "chat model", partial(psnc_chat, settings.psnc_model_name)))
+        found.append(Probe("psnc:embedding", EMBEDDING_MODEL, "embedding model", psnc_embedding))
+    if OPENROUTER_MODEL_PROVIDER in enabled or fallback or lookup_fallback:
         where = _host_port(OPENROUTER_BASE_URL)
         found.append(Probe("openrouter:connection", where, "network", partial(reach, OPENROUTER_BASE_URL, OPENROUTER)))
     if OPENROUTER_MODEL_PROVIDER in enabled:
         found.append(Probe("openrouter:chat", settings.model_name, "chat model", partial(openrouter_chat, settings.model_name)))
     if fallback:
         found.append(Probe("openrouter:fallback", fallback, "chat model", partial(openrouter_fallback, fallback)))
+    if lookup_fallback:
+        found.append(Probe("openrouter:embedding", FALLBACK_EMBEDDING_MODEL, "embedding model", openrouter_embedding))
     return found
 
 

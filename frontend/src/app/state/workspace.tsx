@@ -96,14 +96,18 @@ interface Draft {
   record?: RecordState | null;
   /** The published variable this work is a new version of. */
   update?: UpdateTarget | null;
+  /** The tab that saved it. */
+  tab?: string;
 }
 
-/** A draft kept on this device while variables opened from Similar variables are worked on. */
+/** A draft kept on this device when a variable opened from Similar variables, a shared link or another tab took its place. */
 interface KeptDraft {
   id: string;
   /** Its definition, else its variable's label. */
   name: string;
   draft: Draft;
+  /** For a draft another tab saved: that tab. */
+  from?: string;
 }
 
 function readKeptDrafts(): KeptDraft[] {
@@ -169,7 +173,10 @@ interface WorkspaceValue {
   hasContent: boolean;
   /** The page was opened with a shared ?ttl= link. */
   openedFromUrl: boolean;
-  decompose: () => Promise<void>;
+  decompose: (options?: { confirmed?: boolean }) => Promise<void>;
+  /** Decompose waits on the person: it would make a new variable of the new version shown. */
+  confirmingNewVariable: boolean;
+  keepNewVersion: () => void;
   /** Stop the running decomposition: its result never comes, and the previous one is shown again. */
   stopDecomposition: () => void;
   /** The latest catalogue check of the definition. */
@@ -259,6 +266,30 @@ function otherWork(draft: Draft, other: Draft): boolean {
     || (draft.rawOutput ?? '') !== (other.rawOutput ?? '')
     || !sameTurtle(draft.turtle ?? '', other.turtle ?? '')
     || JSON.stringify(Object.keys(draft.checks ?? {}).sort()) !== JSON.stringify(Object.keys(other.checks ?? {}).sort());
+}
+
+/** Everything a draft holds, without when and where it was saved, for telling whether it changed. */
+function contentOf(draft: Draft | null): string {
+  return JSON.stringify([
+    draft?.definition ?? '', draft?.rawOutput ?? '', draft?.validationErrors ?? null, draft?.schemaValid ?? null,
+    draft?.turtle ?? '', draft?.checks ?? {}, draft?.run ?? null, draft?.record ?? null, draft?.update ?? null,
+  ]);
+}
+
+/** What an empty workspace holds, for comparing with a draft where none was stored. */
+const NO_WORK = { definition: '', rawOutput: '', turtle: '', checks: {} } as unknown as Draft;
+
+const newId = () => Math.random().toString(36).slice(2, 8);
+
+/** The label a draft's Turtle gives its variable, for naming a draft whose definition box is empty. */
+function labelInTurtle(turtle: string): string | undefined {
+  try {
+    const quads = new Parser().parse(turtle) as Array<Record<'subject' | 'predicate' | 'object', { value: string }>>;
+    const variable = quads.find((quad) => quad.object.value === 'https://w3id.org/iadopt/ont/Variable')?.subject;
+    return quads.find((quad) => quad.subject.value === variable?.value && quad.predicate.value === 'http://www.w3.org/2000/01/rdf-schema#label')?.object.value;
+  } catch {
+    return undefined;
+  }
 }
 
 function holdsWork(draft: Draft): boolean {
@@ -490,9 +521,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, [clearDiagram, recordRestored, visualize]);
 
   /** Offer a draft back that other work replaced; not once the browser was cleared. */
-  const offerDraft = React.useCallback((message: string, earlier: Draft) => {
+  const offerDraft = React.useCallback((message: string, restore: () => void, id?: string, description?: string) => {
     const seen = clearings.current;
     toast(message, {
+      id,
+      description,
       // The only way back to the earlier draft, so it stays until the person closes it.
       duration: Infinity,
       action: {
@@ -504,11 +537,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             toast('Restoring waits until the decomposition ends', { description: 'Its result would take the draft’s place. Restore the draft once it has ended.' });
             return;
           }
-          if (seen === clearings.current) restoreDraft(earlier);
+          if (seen === clearings.current) restore();
         },
       },
     });
-  }, [restoreDraft]);
+  }, []);
 
   // A shared link: drop ?ttl= from the address, so a reload keeps later edits (they are in the
   // draft), and offer the draft it replaced.
@@ -527,8 +560,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     const replaced = earlier && (
       earlier.definition?.trim() || earlier.rawOutput?.trim() || (earlier.turtle?.trim() && !sameTurtle(earlier.turtle, urlTurtle))
     );
-    if (earlier && replaced) offerDraft('The shared Turtle replaced the draft you had in this browser.', earlier);
-  }, [offerDraft, savedDraft, tabCopy, urlTurtle]);
+    if (!earlier || !replaced) return;
+    const message = 'The shared Turtle replaced the draft you had in this browser.';
+    if (!keepReplaced(earlier, message)) offerDraft(message, () => restoreDraft(earlier));
+  }, [offerDraft, restoreDraft, savedDraft, tabCopy, urlTurtle]);
 
   // Back from ROHub: the copy has served, also when the browser shows this page again as it was.
   // Another tab may have saved a draft meanwhile; it is offered back.
@@ -541,10 +576,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener('pageshow', onShow);
     if (!copyHandled.current && urlTurtle === null && tabCopy && savedDraft && holdsWork(savedDraft) && otherWork(tabCopy, savedDraft)) {
       copyHandled.current = true;
-      offerDraft('The work of this tab replaced a draft that another tab saved meanwhile.', savedDraft);
+      const message = 'The work of this tab replaced a draft that another tab saved meanwhile.';
+      if (!keepReplaced(savedDraft, message)) offerDraft(message, () => restoreDraft(savedDraft));
     }
     return () => window.removeEventListener('pageshow', onShow);
-  }, [offerDraft, savedDraft, tabCopy, urlTurtle]);
+  }, [offerDraft, restoreDraft, savedDraft, tabCopy, urlTurtle]);
 
   // A shared ?ttl= link opens Turtle. For an account signed in when the page loads, its record
   // starts as soon as both the drawing and the sign-in check are done, if nothing changed meanwhile.
@@ -574,8 +610,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     const next = change(keptRef.current);
     keptRef.current = next;
     // Stored also when empty: only a clear removes the list, which tells the other tabs that the browser was cleared.
-    writeJson(WORKSPACE_KEPT_DRAFTS_KEY, next);
+    const stored = writeJson(WORKSPACE_KEPT_DRAFTS_KEY, next);
     setKeptDrafts(next);
+    return stored;
   }, []);
   // The clears of this browser that other tabs made.
   const clearedElsewhere = React.useRef(0);
@@ -607,7 +644,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     const { draft } = shownRef.current;
     const savedAt = new Date().toISOString();
     return {
-      id: `${savedAt}-${Math.random().toString(36).slice(2, 8)}`,
+      id: `${savedAt}-${newId()}`,
       name: draft.definition.trim() || variableTitle(variableRef.current),
       draft: { ...draft, savedAt },
     };
@@ -626,6 +663,19 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     openedMark.current = null;
     changeKept((drafts) => [...(current ? [current] : []), ...drafts.filter((kept) => kept.id !== id)]);
     if (current) toast(`Opened “${target.name}”`, { description: 'The work it replaced is kept under Publications.' });
+  };
+  /**
+   * A draft that this tab's work takes the place of: kept apart and offered back. False when the browser refuses to
+   * store it, which leaves the offer to the caller.
+   */
+  const keepReplaced = (theirs: Draft, message: string): boolean => {
+    const name = theirs.definition?.trim() || theirs.update?.label || labelInTurtle(theirs.turtle ?? '') || 'Untitled draft';
+    // A later draft of the same record from the same tab takes the earlier one's place, so switching tabs adds no rows.
+    const previous = keptRef.current.find((kept) => theirs.tab && theirs.record && kept.from === theirs.tab && kept.draft.record?.id === theirs.record.id);
+    const entry: KeptDraft = { id: previous?.id ?? `${theirs.savedAt}-${newId()}`, name, draft: theirs, from: theirs.tab };
+    if (!changeKept((drafts) => [entry, ...drafts.filter((kept) => kept.id !== entry.id)])) return false;
+    offerDraft(message, () => restoreKept(entry.id), entry.id, 'Publications lists it when you are signed in.');
+    return true;
   };
   const discardKept = (id: string) => {
     const target = keptRef.current.find((kept) => kept.id === id);
@@ -860,13 +910,23 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   /* ------------------------------ decomposition ---------------------------- */
 
-  const decompose = React.useCallback(async () => {
+  const [confirmingNewVariable, setConfirmingNewVariable] = React.useState(false);
+  const keepNewVersion = React.useCallback(() => setConfirmingNewVariable(false), []);
+  React.useEffect(() => setConfirmingNewVariable(false), [update]);
+  const decompose = React.useCallback(async ({ confirmed = false }: { confirmed?: boolean } = {}) => {
     if (decomposingRef.current) return;
     if (!(await requireUser('decompose a variable'))) return;
     if (decomposingRef.current) return;
     const text = definition.trim();
     if (!text) {
       setDecomposeError('Enter a variable definition first.');
+      return;
+    }
+    // A decomposition starts a new record, so its result is a new variable, never the next version of the one shown.
+    // Also asked while the page showed signed out: a sign-in made in another tab is only learnt just above.
+    const versionShown = update && record?.id === update.recordId && (!auth.user || auth.user.id === record.ownerId);
+    if (versionShown && !confirmed) {
+      setConfirmingNewVariable(true);
       return;
     }
 
@@ -948,7 +1008,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setStoppable(false);
       setDecomposeStartedAt(null);
     }
-  }, [clearDiagram, definition, lookUp, modelOptions, recordAdopted, requireUser, runProtected, runSettings, visualize]);
+  }, [auth.user, clearDiagram, definition, lookUp, modelOptions, record, recordAdopted, requireUser, runProtected, runSettings, update, visualize]);
 
   const stopDecomposition = React.useCallback(() => stopRef.current?.abort(), []);
 
@@ -1006,19 +1066,34 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   /* --------------------------------- drafts -------------------------------- */
 
   const clearRef = React.useRef(() => {});
+  // The stored draft as this tab last read, wrote or removed it: every tab of the browser saves to the same place.
+  const syncedRef = React.useRef(savedDraft);
+  const tabId = React.useMemo(newId, []);
   React.useEffect(() => {
     const seen = clearings.current;
     const currentDraft = (): Draft => ({
-      definition, rawOutput, validationErrors, schemaValid, turtle, checks, run, savedAt: new Date().toISOString(), record, update,
+      definition, rawOutput, validationErrors, schemaValid, turtle, checks, run, savedAt: new Date().toISOString(), record, update, tab: tabId,
     });
+    const sayNotSaved = () => {
+      toastError('Your draft could not be saved in this browser', { id: 'draft-not-saved', description: 'Export the Turtle to keep your work.' });
+    };
     const save = () => {
-      if (!hasContent) {
-        writeString(WORKSPACE_DRAFT_KEY, null);
-        return;
-      }
       // What this render still holds was cleared meanwhile.
       if (seen !== clearings.current) return;
-      writeJson(WORKSPACE_DRAFT_KEY, currentDraft());
+      const mine = currentDraft();
+      // Nothing new here: a tab left open must not put its old work over what was saved since.
+      if (contentOf(mine) === contentOf(syncedRef.current)) return;
+      const stored = readJson<Draft | null>(WORKSPACE_DRAFT_KEY, null);
+      if (stored && contentOf(stored) !== contentOf(syncedRef.current)) {
+        // Another tab saved meanwhile. Its draft stays unless this tab has new work, which then keeps it apart.
+        if (!hasContent || !otherWork(mine, syncedRef.current ?? NO_WORK)) return;
+        // Saved over only once it is kept.
+        const message = 'This tab was saved over a draft from another tab. That one is kept on this device.';
+        if (holdsWork(stored) && otherWork(stored, mine) && !keepReplaced(stored, message)) return sayNotSaved();
+      }
+      if (!hasContent) writeString(WORKSPACE_DRAFT_KEY, null);
+      else if (!writeJson(WORKSPACE_DRAFT_KEY, mine)) return sayNotSaved();
+      syncedRef.current = mine;
     };
     const handle = window.setTimeout(save, 600);
     // Leaving the page within the delay still keeps the latest edit.
@@ -1041,6 +1116,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const reset = React.useCallback(() => {
     generationRef.current += 1;
+    syncedRef.current = null;
     setDefinition('');
     setRawOutput('');
     setValidationErrors(null);
@@ -1103,6 +1179,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     hasContent,
     openedFromUrl: urlTurtle !== null,
     decompose,
+    confirmingNewVariable,
+    keepNewVersion,
     stopDecomposition,
     catalogue,
     checkCatalogue,

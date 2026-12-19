@@ -28,7 +28,7 @@ from test_records import CLIENT, PREPARED, RecordTestCase
 
 from app.core import dependencies as core_deps
 from app.routers import nanopub as nanopub_router
-from app.services import nanopub_service
+from app.services import nanopub_network, nanopub_service
 from app.services.nanopub_service import (
     ARTIFACT_CODE_PLACEHOLDER,
     NEW_VARIABLE_URI,
@@ -88,12 +88,12 @@ def named_after_a_variable(graph: Graph) -> List[str]:
     return sorted({str(term) for s, _, o in graph for term in (s, o) if str(term).startswith(VARIABLE_BASE)})
 
 
-def signed(supersedes: Optional[str] = None, variable: URIRef = NEW_VARIABLE_URI) -> Nanopub:
-    """PREPARED as the publish route builds it, signed by the real library."""
+def signed(supersedes: Optional[str] = None, variable: URIRef = NEW_VARIABLE_URI, created: str = "2026-11-27T21:00:00Z") -> Nanopub:
+    """PREPARED as the publish route builds it at ``created``, signed by the real library."""
     graph = with_variable_uri(Graph().parse(data=PREPARED, format="turtle"), DRAFT_IRI, variable)
     nanopub = Nanopub(assertion=graph, conf=conf())
     with patch.object(nanopub_service, "resolve_creator_metadata", return_value=(f"https://orcid.org/{ORCID_ID}", "Test")):
-        add_nanopub_metadata(nanopub, variable_uri=variable, created_at=Literal("2026-11-27T21:00:00Z", datatype=XSD.dateTime),
+        add_nanopub_metadata(nanopub, variable_uri=variable, created_at=Literal(created, datatype=XSD.dateTime),
                              agent_uri=None, creator_orcid_id=ORCID_ID, supersedes=supersedes)
     nanopub.sign()
     return nanopub
@@ -184,7 +184,7 @@ class PublishedIriTests(RecordTestCase):
             (nanopub_router, "get_nanopub_profile", lambda: profile()),
             (nanopub_router, "get_nanopub_agent_uri", lambda: None),
             (nanopub_service, "resolve_creator_metadata", lambda orcid: (f"https://orcid.org/{ORCID_ID}", "Test")),
-            (Nanopub, "publish", sign_only),
+            (nanopub_network, "send", sign_only),
         ):
             patcher = patch.object(target, name, value)
             patcher.start()

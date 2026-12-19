@@ -97,7 +97,8 @@ function records(entries: () => Record<string, Entry> = () => capabilities('user
   };
   return {
     'POST /api/records': () => refusal() ?? json({ record_id: 'record-1', version: 0 }, 201),
-    'POST /api/records/record-1/events': () => refusal() ?? json({ record_id: 'record-1', event: (version += 1), version: 0 }, 201),
+    // The record stays on its first version, so a mark, once made, covers it; before one, the answer is not read.
+    'POST /api/records/record-1/events': () => refusal() ?? json({ record_id: 'record-1', event: (version += 1), version: 0, mark_holds: true }, 201),
   };
 }
 
@@ -389,8 +390,8 @@ test('the admin page shows who waits first, approves with a note and withdraws',
   await press('Approve anna');
   const dialog = page.getByRole('dialog', { name: 'Approve anna?' });
   await expect.element(dialog).toBeVisible();
-  // What an approval lets the account do, retracting other people's publications included.
-  await expect.element(dialog.getByText(/decompose, save their work, publish, and retract any publication of this service/)).toBeVisible();
+  // What an approval lets the account do: retracting its own publications, not other people's.
+  await expect.element(dialog.getByText(/decompose, save their work, publish, and retract their own publications, like a local account/)).toBeVisible();
   await userEvent.fill(dialog.getByLabelText('Note (optional)'), '  accepted the terms by email on 25 November ');
   await dialog.getByRole('button', { name: 'Approve' }).click();
   await expect.element(page.getByRole('heading', { name: 'Waiting for approval (1)' })).toBeVisible();

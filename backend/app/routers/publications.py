@@ -13,7 +13,8 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any, Dict, List, Optional
+import urllib.parse
+from typing import Any, Dict, Iterator, List, Optional
 
 import requests
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
@@ -23,6 +24,7 @@ from ..access.policy import Capability
 from ..auth import utc_iso
 from ..core.config import settings
 from ..core.dependencies import API_PREFIX, auth_store, record_store, require_current_user
+from ..records import parse_turtle, same_description
 from ..schemas import (
     ContinuePublicationResponse,
     PublicationsResponse,
@@ -34,6 +36,7 @@ from ..schemas import (
 from ..services import nanopub_network
 from ..services.nanopub_network import NetworkHTTPException, NetworkProblem
 from ..services.nanopub_service import build_retraction_nanopub, get_nanopub_profile, normalize_target_nanopub_uri
+from ..services.orcid import OrcidUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -66,8 +69,8 @@ ANOTHER_KEY = (
     "it as a copy, or ask an admin."
 )
 UNCONFIRMED = (
-    "The nanopublication network didn't answer, so it is not known whether the {what} arrived. Check your "
-    "Publications in a minute before you try again."
+    "The nanopublication network didn't answer, so it is not known whether the {what} arrived. Open {link} in a few "
+    "minutes before you try again."
 )
 NOT_A_LINK = "This doesn't look like a link to a nanopublication or a variable."
 NOT_KNOWN = (
@@ -197,17 +200,35 @@ def resolve_publication(
     """Say what a link names: its current version, whose it is here, and its description for a copy.
 
     Raises:
-        HTTPException: 400 for a reference that names no nanopublication; 404, marked as the network's, when the
-            network does not know it.
+        HTTPException: 400 for a reference that names no nanopublication or variable; 404, marked as the network's,
+            when the network does not know it.
         NetworkHTTPException: When the network cannot be asked.
     """
+    reference = req.reference.strip()
+    # A variable published before IRIs took their first nanopublication's code is named with a date and time, and only
+    # the network knows its nanopublications; a Nanodash page names the variable in its `id`.
     try:
-        nanopub_uri = normalize_target_nanopub_uri(req.reference)
-    except RuntimeError as e:
-        raise HTTPException(status_code=400, detail=NOT_A_LINK) from e
-    if not nanopub_network.NANOPUB_URI.match(nanopub_uri):
-        raise HTTPException(status_code=400, detail=NOT_A_LINK)
+        dated = urllib.parse.parse_qs(urllib.parse.urlparse(reference).query).get("id", [reference])[0].strip()
+    except ValueError:  # a host with an unclosed bracket names no variable; it is refused below as no link
+        dated = ""
+    if nanopub_network.DATED_VARIABLE.match(dated):
+        nanopub_uri = ""
+    else:
+        dated = ""
+        try:
+            nanopub_uri = normalize_target_nanopub_uri(req.reference)
+        except RuntimeError as e:
+            raise HTTPException(status_code=400, detail=NOT_A_LINK) from e
+        if not nanopub_network.NANOPUB_URI.match(nanopub_uri):
+            raise HTTPException(status_code=400, detail=NOT_A_LINK)
     try:
+        if dated:
+            nanopub_uri = nanopub_network.introducing_nanopub(dated) or ""
+            if not nanopub_uri:
+                raise HTTPException(
+                    status_code=404,
+                    detail={"message": NOT_KNOWN, "source": "nanopub_network", "service": "query", "reason": "not_found"},
+                )
         state = nanopub_network.chain_states([nanopub_uri], fresh=True)[nanopub_uri]
         owner = record_store.owner_of([nanopub_uri])
         if state.status == "not_indexed":
@@ -289,24 +310,32 @@ def latest_publication(
         variable = nanopub_network.read_variable(target["head"])
     except NetworkProblem as problem:
         raise NetworkHTTPException(problem) from problem
+    described = variable.turtle()
     return ContinuePublicationResponse(
         record_id=state["record_id"],
         version=state["version"],
         stored_turtle=state["turtle"],
-        turtle=variable.turtle(),
+        turtle=described,
         head=target["head"],
         status=target["status"],
         variable_uri=variable.variable_uri or state["variable_uri"],
         label=variable.label,
         marked_version=state["marked_version"],
         mark_holds=state["mark_holds"],
+        unchanged=same_description(parse_turtle(state["turtle"]), parse_turtle(described)),
     )
+
+
+def _one_retraction_per_record(record_id: str = RECORD_ID_PATH) -> Iterator[None]:
+    # The key publishing the record holds too, so the two cannot cross.
+    with nanopub_network.only_one_send(f"record:{record_id}"):
+        yield
 
 
 @router.post(
     f"{API_PREFIX}/publications/{{record_id}}/retract",
     response_model=RetractNanopubResponse,
-    dependencies=[Depends(require(Capability.RETRACT_OWN))],
+    dependencies=[Depends(require(Capability.RETRACT_OWN)), Depends(_one_retraction_per_record)],
     tags=["Publications"],
 )
 def retract_own_publication(
@@ -326,8 +355,8 @@ def retract_own_publication(
         Refusal: When the variable was already retracted, or was signed with another key.
         NetworkProblem: When the network cannot be asked, refuses the retraction, or leaves unknown whether it
             arrived (``unconfirmed``); it is answered as a :class:`NetworkHTTPException`.
-        HTTPException: 400 for a creator ORCID the person can fix; 500 when signing is not configured or the
-            retraction fails otherwise.
+        HTTPException: 400 for a creator ORCID the person can fix; 502 when ORCID gives no answer; 500 when signing
+            is not configured or the retraction fails otherwise.
     """
     start = time.perf_counter()
     audit_payload = {"record_id": record_id, "creator_orcid_id": req.creator_orcid_id}
@@ -367,14 +396,14 @@ def retract_own_publication(
         except RuntimeError as e:  # the creator's ORCID, which the person can fix
             raise HTTPException(status_code=400, detail=str(e)) from e
         try:
-            published = retraction.publish()
+            published = nanopub_network.send(retraction)
         except requests.RequestException as error:
             if not nanopub_network.arrived(retraction.source_uri):
                 reason, message = nanopub_network.failure(error, what="publish the retraction")
                 if reason != "rejected":
-                    reason, message = "unconfirmed", UNCONFIRMED.format(what="retraction")
+                    reason, message = "unconfirmed", UNCONFIRMED.format(what="retraction", link=retraction.source_uri)
                 raise NetworkProblem("registry", reason, message) from error
-            published = (str(retraction.source_uri), settings.nanopub_publish_server, None)
+            published = (str(retraction.source_uri), settings.nanopub_publish_server)
     except NetworkProblem as problem:
         answer = NetworkHTTPException(problem)
         audit(answer.status_code, error=problem.message, target=target)
@@ -382,6 +411,9 @@ def retract_own_publication(
     except HTTPException as refused:
         audit(refused.status_code, error=str(refused.detail), target=target)
         raise
+    except OrcidUnavailable as e:  # ORCID's outage, not the person's mistake: the same request may work later
+        audit(502, error=str(e), target=target)
+        raise HTTPException(status_code=502, detail=str(e)) from e
     except Exception as e:  # nothing else may leave this irreversible route without an audit row
         audit(500, error=f"Retraction failed: {e}", target=target)
         raise HTTPException(status_code=500, detail=f"Retraction failed: {e}") from e

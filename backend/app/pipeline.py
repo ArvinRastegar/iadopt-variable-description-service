@@ -1132,6 +1132,7 @@ def _stream_route(
                     prompt,
                     settings.temperature,
                     disable_thinking=disable_thinking,
+                    measured=route.measured,
                     calls=calls,
                 )
                 if selected_model_provider == PSNC_MODEL_PROVIDER

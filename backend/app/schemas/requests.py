@@ -27,7 +27,7 @@ from pydantic import (
     model_validator,
 )
 
-from .common import ActionName, NonEmptyStr, Password, Username
+from .common import ActionName, NonEmptyStr, OrcidId, Password, Username
 from ..core.config import settings
 
 MAX_RECORD_TURTLE_CHARS = 500_000
@@ -166,7 +166,7 @@ class PublishNanopubRequest(BaseModel):
     """
 
     ttl: str = Field(..., min_length=1, description="TTL assertion payload currently shown in the frontend")
-    creator_orcid_id: NonEmptyStr = Field(
+    creator_orcid_id: OrcidId = Field(
         ..., description="ORCID of the person publishing (bare id or https://orcid.org/ URI); required."
     )
     record_id: Optional[str] = Field(
@@ -191,8 +191,8 @@ class ResolvePublicationRequest(BaseModel):
     """Input for ``POST /api/publications/resolve``: a link to a published variable.
 
     Attributes:
-        reference: A ``https://w3id.org/np/RA…`` link, a variable IRI ending in an artifact code, a raw ``RA…``
-            code, or a Nanodash explore link.
+        reference: A ``https://w3id.org/np/RA…`` link, a variable IRI ending in an artifact code or named with a
+            date and time, a raw ``RA…`` code, or a Nanodash explore link.
     """
 
     reference: str = Field(..., min_length=1, max_length=2000, description="A link to a nanopublication or variable")
@@ -215,7 +215,7 @@ class RetractOwnRequest(BaseModel):
         creator_orcid_id: The retracting person's ORCID (required; no server default).
     """
 
-    creator_orcid_id: NonEmptyStr = Field(
+    creator_orcid_id: OrcidId = Field(
         ..., description="ORCID of the person retracting (bare id or https://orcid.org/ URI); required."
     )
 
@@ -231,7 +231,7 @@ class RetractNanopubRequest(BaseModel):
     nanopub_uri: str = Field(
         ..., min_length=1, description="The published nanopub URI or Nanodash explore URL to retract"
     )
-    creator_orcid_id: NonEmptyStr = Field(
+    creator_orcid_id: OrcidId = Field(
         ..., description="ORCID of the person retracting (bare id or https://orcid.org/ URI); required."
     )
 

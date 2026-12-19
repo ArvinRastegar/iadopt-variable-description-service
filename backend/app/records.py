@@ -603,7 +603,7 @@ class RecordStore:
         note: Optional[str] = None,
         unchecked_components: Optional[int] = None,
         client: Optional[Dict[str, Any]] = None,
-    ) -> Tuple[int, int]:
+    ) -> Tuple[int, int, bool]:
         """Add one step to the user's own record.
 
         ``edit`` and ``metadata`` carry the Turtle after the change, made on ``version``. A
@@ -629,7 +629,9 @@ class RecordStore:
             client: Device and screen sent by the browser, if any.
 
         Returns:
-            The step's number in the record, and the version the record is on after it.
+            The step's number in the record, the version the record is on after it, and whether the version most
+            recently marked as best still covers that version (:func:`same_description`, as publishing compares
+            them); false when none is marked.
 
         Raises:
             ValueError: If a ``metadata`` step changes more than nanopublication metadata.
@@ -693,7 +695,11 @@ class RecordStore:
                     for position, change in enumerate(changes, start=1)
                 ],
             )
-        return seq, version_number
+            marked = self._latest_mark(conn, item_id)
+        if marked is None or int(marked["number"]) == version_number:
+            return seq, version_number, marked is not None
+        on = graph if content is not None else parse_turtle(str(target["turtle"]))
+        return seq, version_number, same_description(parse_turtle(str(marked["turtle"])), on)
 
     # ------------------------------------------------------------------ #
     # Reads
