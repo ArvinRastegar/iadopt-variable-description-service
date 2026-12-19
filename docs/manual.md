@@ -156,7 +156,8 @@ searched by the words of the label, so a paraphrase can miss an entry the curate
 would have found.
 
 Linking is switched off with `ENABLE_WIKIDATA_LINKING=false` (the name is historical; it
-switches all linking). It needs `PSNC_API_KEY`, and the backend must be able to reach
+switches all linking). It uses the key of the provider that made the decomposition; while it is on,
+the readiness check (`/api/readyz`) also asks for `PSNC_API_KEY`. The backend must be able to reach
 `www.wikidata.org`, `www.qudt.org` and `www.ebi.ac.uk`; a vocabulary that cannot be reached
 is skipped and logged. Every outbound request carries a User-Agent that names this project and
 its public URL, as Wikimedia asks; Wikidata rate-limited the earlier generic one after about ten
@@ -246,7 +247,9 @@ The I-ADOPT model, Turtle parsing, the diagram layout engine (from the
 [I-ADOPT Visualizer](https://doi.org/10.5281/zenodo.18097903) by Sirko Schindler) and the
 nanopublication helpers stay in `src/lib` and `src/model`. The diagram reuses that layout engine
 and only draws it in the new style; SVG and PNG exports embed the fonts and use the light colours.
-Drafts and review checks are kept in the browser's local storage. The list of publications is the
+Drafts and review checks are kept in the browser's local storage, one current draft for all tabs.
+A tab saves only when something in it changed; when another tab saved a draft meanwhile, that one is
+kept under **Drafts on this device** and a notice offers it back. The list of publications is the
 account's and comes from the backend, so it is the same on every device (see
 [Publications](#publications-new-versions-and-retraction)).
 
@@ -313,7 +316,7 @@ Replace the keys with your **OpenRouter API key** and, if you want to use PSNC m
 
 These keys are used by the backend to call the selected LLM provider.
 The nanopub values are used by the backend to sign and publish nanopublications from the frontend's Turtle payload.
-`NANOPUB_ORCID_ID` identifies the **signing profile** (the key owner) only. It is never used as the creator of a nanopublication or of generated Turtle: the person publishing or retracting types their own **Creator ORCID** below the diagram, and publishing or retracting without one is refused.
+`NANOPUB_ORCID_ID` identifies the **signing profile** (the key owner) only. It is never used as the creator of a nanopublication or of generated Turtle: the person publishing or retracting gives their own ORCID iD, one saved to their account or another they type, and the backend refuses a publication or retraction when that iD is not a well-formed ORCID iD.
 `NANOPUB_PRIVATE_KEY` and `NANOPUB_PUBLIC_KEY` can be provided either as one-line base64 key bodies or as PEM strings with `\n` escapes.
 
 Optional nanopub settings:
@@ -445,9 +448,12 @@ My system is measuring air temperature at a height of 1.7m
    changed and why is optional. Components without "Looks right" bring a warning, not a block.
 
 6. Click **Export** for SVG, PNG or Turtle, or **Publish** to sign and publish a nanopublication:
-   the dialog checks the draft, including that this version is the one marked as best, asks for
-   your ORCID iD and asks you to confirm, because publishing is permanent and public. Make new
-   versions of it, or retract it, later under **Publications**, on any device you sign in on.
+   the dialog checks the draft, including that this version is the one marked as best, shows the
+   definition that will be published, asks for your ORCID iD and asks you to confirm, because
+   publishing is permanent and public. A creator iD already written in the Turtle is filled in only
+   when it is one of your saved iDs or you publish a new version of your own variable; otherwise the
+   dialog fills in your usual one. Make new versions of it, or retract it, later under
+   **Publications**, on any device you sign in on.
 
    The variable gets its permanent IRI when it is first published, not before: until then the Turtle
    writes it as `https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~`, and a component the
@@ -489,21 +495,26 @@ network, not from this service*; your list still shows, and nothing is lost. A r
 service's own error.
 
 Above the list, **Drafts on this device** shows your work that a variable opened from **Similar
-variables** replaced, with **Open in workspace** and **Discard** (step 3 of [How to Use the
-Application](#how-to-use-the-application)). The drafts stay in this browser, not with the account:
-other devices don't list them, and signed out the page shows none until you sign in again.
+variables** or a shared link replaced, or that another tab's work was saved over, with **Open in
+workspace** and **Discard** (step 3 of [How to Use the Application](#how-to-use-the-application)).
+The drafts stay in this browser, not with the account: other devices don't list them, and signed out
+the page shows none until you sign in again.
 
-**New version** opens the version the network holds in the workspace, carrying on with its record.
-Change it, mark it as best and publish: the new nanopublication keeps the variable's IRI and
-replaces the version you opened, so Nanodash shows "has a newer version". If someone published a
-newer version meanwhile, publishing is refused and you open the latest one again. **Open a published
+**New version** opens the version the network holds in the workspace, carrying on with its record;
+the workspace says **New version of …**. Change it, mark it as best and publish: the new
+nanopublication keeps the variable's IRI and replaces the version you opened, so Nanodash shows
+"has a newer version". The publish dialog says when nothing differs from the published version.
+**Decompose** asks first here, because a decomposition makes a new variable, not a new version of
+this one. If someone published a newer version meanwhile, publishing is refused and you open the
+latest one again. **Open a published
 variable** (on the start page and in an empty workspace) does the same from a link: a nanopublication
 link, the variable's IRI, its artifact code or a Nanodash page. Your own variables open as a new
 version; any other variable opens as a copy that becomes a new variable when you publish it. That
 includes variables made in Nanodash: a new version, or a retraction, counts only when the key that
 signed the original signs it too, and this service signs with its own key. Opening or pasting Turtle
 that describes one of your published variables asks whether to make a new version of it or a new
-variable.
+variable; when that cannot be checked, it says so and offers to try again or to open the Turtle as
+it is. The publish dialog checks once more, and offers the new version when the variable is yours.
 
 While a decomposition runs, these openings wait, and so do **Open file**, **Paste Turtle** and the
 example: the decomposition's result would take the place of what they open. A line says so, with
@@ -514,6 +525,11 @@ link or another tab replaced your draft, waits too: its notice stays until the d
 **Retract** publishes a retraction of the current version, signed with the service's key. Only the
 account that published a variable can retract it here; an admin can retract any nanopublication this
 service signed by pasting its link on the admin page. Retracting needs an approved account.
+
+Publishing and retracting wait up to 30 seconds for the registry. When no answer comes, the service
+looks the nanopublication up; when it is not there either, it says that it is not known whether it
+arrived and gives its link: open that link before you try again. While one publication or retraction
+of a variable is still being sent, another of the same is refused.
 
 Variables this service published before accounts and records existed belong to no account. An
 operator attaches them to one with `python -m app.cli publications adopt --username NAME`, which lists
@@ -589,8 +605,9 @@ does not wait for them. Gatus lists a pushed check only after its first result; 
 yet". The owner has two more tools there:
 
 * **Check models** (`POST /api/admin/model-check`) opens a TCP connection and a TLS handshake to each model provider in
-  use, then sends each model the backend asks one small request, OpenRouter's fallback model included, and shows each
-  step with its time and, unless it passed, what most likely went wrong. The answer has the shape of the IETF
+  use, then sends each model the backend asks one small request, OpenRouter's fallback model and the embedding model
+  the similar-variables check falls back to included, and shows each step with its time and, unless it passed, what
+  most likely went wrong. The answer has the shape of the IETF
   health-check draft (`application/health+json`). Each run costs a few tokens, so no probe calls it.
 * **Send test alert** (`POST /api/admin/alerts/test`) fails Gatus's test check and passes it again, so the channel gets
   two posts, and says whether Gatus took them; Gatus answers once it has posted, and whether the chat got them, the

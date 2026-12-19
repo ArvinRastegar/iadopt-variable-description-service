@@ -71,7 +71,7 @@ def add_record_event(
         HTTPException: 400 when an ``edit`` or ``metadata`` step's Turtle is not valid Turtle.
     """
     try:
-        event, version = record_store.append_event(
+        event, version, mark_holds = record_store.append_event(
             user=user,
             request=request,
             record_id=record_id,
@@ -86,7 +86,7 @@ def add_record_event(
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
-    return RecordEventResponse(record_id=record_id, event=event, version=version)
+    return RecordEventResponse(record_id=record_id, event=event, version=version, mark_holds=mark_holds)
 
 
 @router.get(

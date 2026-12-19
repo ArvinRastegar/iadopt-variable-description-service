@@ -443,6 +443,7 @@ class AccessHttpTestCase(TempDatabaseTestCase):
             patch.object(nanopub_router, "NanopubConf", return_value=MagicMock()),
             patch.object(nanopub_router, "Nanopub", return_value=nanopub),
             patch.object(nanopub_router, "add_nanopub_metadata"),
+            patch.object(nanopub_router.nanopub_network, "send", lambda sent: sent.publish()),
         ):
             return client.post("/api/nanopub/publish", json={
                 "ttl": DRAFT, "creator_orcid_id": "0000-0002-1825-0097", "record_id": record_id, "client": CLIENT,
@@ -459,6 +460,7 @@ class AccessHttpTestCase(TempDatabaseTestCase):
             patch.object(publications_router, "get_nanopub_profile", return_value=profile),
             patch.object(publications_router.nanopub_network, "read_nanopub", return_value=target),
             patch.object(publications_router, "build_retraction_nanopub", return_value=retraction),
+            patch.object(publications_router.nanopub_network, "send", lambda sent: sent.publish()),
         ):
             return client.post(f"/api/publications/{record_id}/retract", json={"creator_orcid_id": "0000-0002-1825-0097"})
 

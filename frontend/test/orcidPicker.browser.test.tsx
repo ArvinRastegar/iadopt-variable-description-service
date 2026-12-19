@@ -86,8 +86,8 @@ function stubApi(initial: Array<{ orcid: string; name: string | null }>, holds: 
   };
 }
 
-function Picker({ session = 'opening', preferred, used, disabled }: { session?: string | null; preferred: string | null; used: Array<string | null>; disabled?: boolean }) {
-  const choice = useOrcidChoice(session, 'Please put in your ORCID for nanopublication.', async () => preferred);
+function Picker({ session = 'opening', preferred, used, disabled, savedOnly }: { session?: string | null; preferred: string | null; used: Array<string | null>; disabled?: boolean; savedOnly?: boolean }) {
+  const choice = useOrcidChoice(session, 'Please put in your ORCID for nanopublication.', async () => preferred, { savedOnly });
   return (
     <div>
       {session === null ? <p>Closed</p> : <OrcidPicker choice={choice} idPrefix="test" disabled={disabled} />}
@@ -185,6 +185,16 @@ test("a draft's creator that is not saved is shown in the typed field, not repla
   expect(api.posted()).toEqual([]);
   // The remembered iD was neither used nor saved, so this browser keeps it.
   expect(localStorage.getItem(REMEMBERED_KEY)).toBe(WITH_X);
+});
+
+test('with savedOnly, a creator who is not among the saved iDs is passed over', async () => {
+  stubApi([{ orcid: HAAK, name: 'Laure Haak' }]);
+  const used: Array<string | null> = [];
+  mount(<Picker preferred={CARBERRY} savedOnly used={used} />);
+
+  await expect.element(page.getByRole('radio', { name: /Laure Haak/ })).toBeChecked();
+  await page.getByRole('button', { name: 'Continue' }).click();
+  expect(used).toEqual([HAAK]);
 });
 
 test('nothing can be chosen or used before the saved list arrives', async () => {

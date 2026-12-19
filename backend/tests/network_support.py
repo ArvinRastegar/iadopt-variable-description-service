@@ -7,8 +7,9 @@ again counts as waiting for the network and replaces its latest publication, as 
 A test that needs the network to say something tells it: :meth:`FakeNetwork.publish` (a signed nanopublication the
 registry then serves and the query service knows), :meth:`FakeNetwork.retract`, :meth:`FakeNetwork.supersede`
 (also for a fork), :meth:`FakeNetwork.know` (a nanopublication the query service knows without serving it), and
-``down`` for an outage. It answers the three queries of ``nanopub_network`` the way the real query service does:
-a version counts as replaced or retracted only when the network knows the one that replaces or retracts it. A query
+``down`` for an outage. It answers the queries of ``nanopub_network`` the way the real query service does: a
+version counts as replaced or retracted only when the network knows the one that replaces or retracts it, and the
+nanopublications that introduce a variable are those it knows whose pubinfo says ``npx:introduces``. A query
 run at the query service's API (``/api/RA…/<name>``, as for the I-ADOPT catalogue) lists :attr:`FakeNetwork.catalogue`.
 """
 
@@ -62,6 +63,8 @@ class FakeNetwork:
         self.keys: Dict[str, str] = {}
         """The key that signed a nanopublication, as the query service reports it (``?pubkey``)."""
         self.trig: Dict[str, str] = {}
+        self.introduced: Dict[str, List[str]] = {}
+        """The nanopublications whose pubinfo introduces an IRI, by that IRI."""
         self.variables: List[str] = []
         """What the query for the service's current variables lists, in order."""
         self.catalogue: List[str] = []
@@ -93,6 +96,8 @@ class FakeNetwork:
             self.indexed.add(uri)
         for replaced in nanopub.pubinfo.objects(None, NPX.supersedes):
             self.supersede(str(replaced), uri)
+        for introduced in nanopub.pubinfo.objects(None, NPX.introduces):
+            self.introduced.setdefault(str(introduced), []).append(uri)
         return uri
 
     def supersede(self, old: str, new: str) -> None:
@@ -156,6 +161,11 @@ class FakeNetwork:
         elif "values ?head" in query:
             for head in named:
                 rows.extend({"head": head, "member": member} for member in self._members(head))
+        elif "npx:introduces" in query:
+            [iri] = re.findall(r"npx:introduces <([^>]+)>", query)
+            found = [n for n in self.introduced.get(iri, []) if n in self.indexed]
+            found.sort(key=lambda n: self.dates.get(n, DEFAULT_DATE), reverse=True)
+            rows.extend({"np": n, "date": self.dates.get(n, DEFAULT_DATE)} for n in found)
         elif "order by desc(?date)" in query:
             [start, *_] = IRI.findall(query)
             later = [n for n in self._reachable(start) if n in self.indexed]

@@ -3,6 +3,7 @@ import { ChevronRightIcon, CloudUploadIcon, CopyIcon, DownloadIcon, FilePlus2Ico
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Callout, Pill } from '@/components/ui/feedback';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/controls';
 import { EXAMPLE_TURTLE } from '@/lib/iadopt/example';
@@ -50,6 +51,12 @@ export function WorkspacePage() {
         <div className="flex min-w-0 flex-[1_1_380px] flex-col gap-0.5">
           <div className="flex items-center gap-1.5 text-xs leading-4 text-muted-foreground">
             <span>Workspace</span>
+            {workspace.update && !workspace.decomposing && (
+              <>
+                <ChevronRightIcon className="size-3" aria-hidden="true" />
+                <span className="truncate font-semibold text-foreground">New version of “{workspace.update.label ?? variableTitle(shown)}”</span>
+              </>
+            )}
             {identifier && (
               <>
                 <ChevronRightIcon className="size-3" aria-hidden="true" />
@@ -150,6 +157,7 @@ export function WorkspacePage() {
 
       <PublishDialog open={publish.open} onOpenChange={publish.setOpen} />
       <MarkBestDialog open={markBest.open} onOpenChange={markBest.setOpen} />
+      <NewVariableDialog />
     </main>
   );
 }
@@ -221,6 +229,28 @@ function TurtlePanel() {
         <TurtleEditor label="Turtle" value={workspace.turtle} onChange={workspace.setTurtle} />
       </div>
     </div>
+  );
+}
+
+/** Decomposing a new version would make a new variable instead, so it asks first. */
+function NewVariableDialog() {
+  const workspace = useWorkspace();
+  const name = workspace.update?.label ?? variableTitle(workspace.variable);
+  return (
+    <Dialog open={workspace.confirmingNewVariable} onOpenChange={(open) => !open && workspace.keepNewVersion()}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Decompose as a new variable?</DialogTitle>
+          <DialogDescription>
+            You are making a new version of “{name}”. A decomposition starts afresh: publishing its result would make a second variable, and “{name}” would stay as it is.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter className="mt-5">
+          <Button variant="ghost" onClick={workspace.keepNewVersion}>Keep the new version</Button>
+          <Button onClick={() => { workspace.keepNewVersion(); void workspace.decompose({ confirmed: true }); }}>Decompose anyway</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

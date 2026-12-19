@@ -236,7 +236,7 @@ test('each listed variable has its diagram, folded until it is opened, as the ne
 /** The drafts kept on this device, as Publications lists them. */
 const keptList = () => page.getByRole('list', { name: 'Kept drafts' });
 /** The workspace's definition, as it shows once a draft is opened there. */
-const definitionShown = (text: string) => page.getByRole('region', { name: 'Definition', exact: true }).getByText(text, { exact: true });
+const definitionShown = (text: string) => page.getByRole('region', { name: 'Text for the next decomposition', exact: true }).getByText(text, { exact: true });
 
 async function openPublications() {
   await page.getByRole('button', { name: 'Menu', exact: true }).click();
@@ -346,7 +346,7 @@ test('each piece of work an opening replaces is kept, newest first, and a variab
   expect(kept()).toEqual(['Temperature of the sea']);
 
   // Starting changes from the opened variable makes it the person's work.
-  await userEvent.fill(page.getByLabelText('Variable definition'), 'Temperature of the sea surface');
+  await userEvent.fill(page.getByRole('textbox', { name: 'Text for the next decomposition' }), 'Temperature of the sea surface');
   await openSimilar();
   await openListed(2, 'Sea ice temperature');
   expect(kept()).toEqual(['Temperature of the sea surface', 'Temperature of the sea']);
@@ -360,7 +360,7 @@ test('opening a kept draft keeps the work shown in its place, and a discarded dr
   await decompose('Temperature of the sea');
   await openSimilar();
   await openListed(0, 'Sea water temperature');
-  await userEvent.fill(page.getByLabelText('Variable definition'), 'Temperature of the sea surface');
+  await userEvent.fill(page.getByRole('textbox', { name: 'Text for the next decomposition' }), 'Temperature of the sea surface');
 
   await openPublications();
   await keptList().getByRole('button', { name: 'Open “Temperature of the sea” in the workspace' }).click();
@@ -436,7 +436,7 @@ test('a draft restored while an opened variable is drawn carries on with its rec
   await openSimilar();
   await openListed(0, 'Sea water temperature');
   // Changed, the opened variable is the person's work, recorded since it was drawn.
-  await userEvent.fill(page.getByLabelText('Variable definition'), 'Temperature of the sea surface');
+  await userEvent.fill(page.getByRole('textbox', { name: 'Text for the next decomposition' }), 'Temperature of the sea surface');
   await expect.poll(savedRecord).toBe('aaaaaaaaaaaaaaaa');
   await openSimilar();
   const release = await openListedHeld(1);
@@ -459,7 +459,7 @@ test('a draft opened while the account\'s own variable is drawn carries on with 
   await decompose('Temperature of the sea');
   await openSimilar();
   await openListed(0, 'Sea water temperature');
-  await userEvent.fill(page.getByLabelText('Variable definition'), 'Temperature of the sea surface');
+  await userEvent.fill(page.getByRole('textbox', { name: 'Text for the next decomposition' }), 'Temperature of the sea surface');
   await expect.poll(savedRecord).toBe('aaaaaaaaaaaaaaaa');
   // The network's version differs from the one this service stored: an opening would record it as a step.
   const read = holdLatest(mine, description(2, 'Sea surface temperature, as stored'));
@@ -607,7 +607,7 @@ test('drafts the browser refuses to store stay kept in the tab', async () => {
   await decompose('Temperature of the sea');
   await openSimilar();
   await openListed(0, 'Sea water temperature');
-  await userEvent.fill(page.getByLabelText('Variable definition'), 'Temperature of the sea surface');
+  await userEvent.fill(page.getByRole('textbox', { name: 'Text for the next decomposition' }), 'Temperature of the sea surface');
   await openSimilar();
   await openListed(1, 'Sea surface temperature');
   await openPublications();
@@ -642,8 +642,8 @@ test('an opening that fails keeps nothing', async () => {
 test('opening from an empty workspace keeps nothing', async () => {
   answers.push(found({ nearest: [entry(1, 'Sea water temperature')], similar: true }));
   await decompose('Temperature of the sea');
-  await page.getByRole('region', { name: 'Definition', exact: true }).getByRole('button', { name: 'Edit' }).click();
-  await userEvent.clear(page.getByLabelText('Variable definition'));
+  await page.getByRole('region', { name: 'Text for the next decomposition', exact: true }).getByRole('button', { name: 'Edit' }).click();
+  await userEvent.clear(page.getByRole('textbox', { name: 'Text for the next decomposition' }));
   await openSimilar();
   await openListed(0, 'Sea water temperature');
   expect(localStorage.getItem(KEPT)).toBeNull();
@@ -755,8 +755,8 @@ test('an answer from an earlier list says so, and a changed definition is pointe
     catalogue_problem: { service: 'query', reason: 'timeout', message: 'The nanopublication network took too long to list the I-ADOPT catalogue.' },
   }));
   await decompose('Temperature of sea water');
-  await page.getByRole('region', { name: 'Definition', exact: true }).getByRole('button', { name: 'Edit', exact: true }).click();
-  await userEvent.fill(page.getByLabelText('Variable definition'), 'Temperature of fresh water');
+  await page.getByRole('region', { name: 'Text for the next decomposition', exact: true }).getByRole('button', { name: 'Edit', exact: true }).click();
+  await userEvent.fill(page.getByRole('textbox', { name: 'Text for the next decomposition' }), 'Temperature of fresh water');
   await openSimilar();
   await expect.element(tab().getByText('took too long to list the I-ADOPT catalogue. This is the list from', { exact: false })).toBeVisible();
   await expect.element(tab().getByText('The definition changed since this check.')).toBeVisible();
@@ -793,7 +793,7 @@ test('only the latest check shows its answer', async () => {
   }));
   answers.push(found({ nearest: [entry(2, 'The later answer')], similar: true }));
   await decompose('Nitrate in river water');
-  await page.getByRole('region', { name: 'Definition', exact: true }).getByRole('button', { name: /^Decompose/ }).click();
+  await page.getByRole('region', { name: 'Text for the next decomposition', exact: true }).getByRole('button', { name: /^Decompose/ }).click();
   await expect.poll(() => decompositions).toBe(2);
   await openSimilar();
   await expect.element(tab().getByRole('link', { name: 'The later answer' })).toBeVisible();
@@ -811,4 +811,110 @@ test('signed out, the tab asks for a sign-in and checks nothing', async () => {
   await expect.element(tab().getByText('Sign in to look for similar variables')).toBeVisible();
   await expect.element(tab().getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
   expect(lookups).toEqual([]);
+});
+
+/** A saved draft holding only a definition, as another tab of this browser leaves it. */
+const draftOf = (definition: string, tab: string, record?: string) => JSON.stringify({
+  definition, rawOutput: '', validationErrors: null, schemaValid: null, turtle: '', checks: {}, run: null, savedAt: new Date().toISOString(), tab,
+  // Another account's, so that nothing is recorded for it here.
+  record: record ? { id: record, ownerId: 999, version: 0, turtle: '', markedVersion: null, markHolds: false } : null,
+});
+const savedDefinition = () => (JSON.parse(localStorage.getItem(DRAFT) ?? 'null') as { definition?: string } | null)?.definition ?? null;
+/** Past the delay after which a change is saved. */
+const saveDelay = () => new Promise((resolve) => setTimeout(resolve, 900));
+
+test('a tab left open never puts its old work, or its empty workspace, over another tab’s draft', async () => {
+  localStorage.setItem(DRAFT, draftOf('Old work', 'b'));
+  await mountApp('#/workspace');
+  await expect.element(definitionShown('Old work')).toBeVisible();
+  await saveDelay();
+  localStorage.setItem(DRAFT, draftOf('Newer work of another tab', 'a'));
+  window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+  await saveDelay();
+  expect(savedDefinition()).toBe('Newer work of another tab');
+  expect(kept()).toEqual([]);
+
+  unmount?.();
+  localStorage.removeItem(DRAFT);
+  await mountApp('#/');
+  localStorage.setItem(DRAFT, draftOf('Newer work of another tab', 'a'));
+  window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+  await saveDelay();
+  expect(savedDefinition()).toBe('Newer work of another tab');
+});
+
+test('what a tab changes is saved; another tab’s draft in its place is kept and offered back', async () => {
+  localStorage.setItem(DRAFT, draftOf('Old work', 'b'));
+  await mountApp('#/workspace');
+  await expect.element(definitionShown('Old work')).toBeVisible();
+  await saveDelay();
+  localStorage.setItem(DRAFT, draftOf('Newer work of another tab', 'a', 'r1'));
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await userEvent.fill(page.getByRole('textbox', { name: 'Text for the next decomposition' }), 'Work of this tab');
+  await expect.poll(savedDefinition).toBe('Work of this tab');
+  expect(kept()).toEqual(['Newer work of another tab']);
+
+  // Switching between the two tabs adds no rows: a newer draft of the same record takes the earlier one's place.
+  localStorage.setItem(DRAFT, draftOf('Newer work of another tab', 'a', 'r1'));
+  await userEvent.fill(page.getByRole('textbox', { name: 'Text for the next decomposition' }), 'Work of this tab, more');
+  await expect.poll(savedDefinition).toBe('Work of this tab, more');
+  expect(kept()).toEqual(['Newer work of another tab']);
+
+  await page.getByRole('button', { name: 'Restore draft' }).click();
+  await expect.element(definitionShown('Newer work of another tab')).toBeVisible();
+  await expect.poll(savedDefinition).toBe('Newer work of another tab');
+  expect(kept()).toEqual(['Work of this tab, more']);
+});
+
+test('a draft the browser refuses to save says so', async () => {
+  await mountApp('#/');
+  const setItem = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
+    if (key === DRAFT) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+    setItem.call(this, key, value);
+  });
+  await userEvent.fill(page.getByLabelText('Variable definition'), 'Temperature of the sea');
+  await expect.element(page.getByText('Your draft could not be saved in this browser')).toBeVisible();
+});
+
+test('another tab’s draft stays in place when the browser refuses to keep a copy of it', async () => {
+  localStorage.setItem(DRAFT, draftOf('Old work', 'b'));
+  await mountApp('#/workspace');
+  await expect.element(definitionShown('Old work')).toBeVisible();
+  await saveDelay();
+  localStorage.setItem(DRAFT, draftOf('Newer work of another tab', 'a'));
+  const setItem = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
+    if (key === KEPT) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+    setItem.call(this, key, value);
+  });
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await userEvent.fill(page.getByRole('textbox', { name: 'Text for the next decomposition' }), 'Work of this tab');
+  await expect.element(page.getByText('Your draft could not be saved in this browser')).toBeVisible();
+  expect(savedDefinition()).toBe('Newer work of another tab');
+});
+
+test('another tab’s unrelated draft of the same name is kept beside the earlier one', async () => {
+  localStorage.setItem(DRAFT, draftOf('Old work', 'b'));
+  await mountApp('#/workspace');
+  await page.getByRole('button', { name: 'Edit' }).click();
+  for (const record of ['r1', 'r2']) {
+    await saveDelay();
+    localStorage.setItem(DRAFT, draftOf('Water temperature', 'a', record));
+    await userEvent.fill(page.getByRole('textbox', { name: 'Text for the next decomposition' }), `Work of this tab after ${record}`);
+    await expect.poll(savedDefinition).toBe(`Work of this tab after ${record}`);
+  }
+  expect(kept()).toEqual(['Water temperature', 'Water temperature']);
+});
+
+test('a shared link keeps the draft it takes the place of, and offers it back', async () => {
+  localStorage.setItem(DRAFT, draftOf('Work of a closed tab', 'a'));
+  const url = new URL(window.location.href);
+  url.searchParams.set('ttl', '<https://example.org/v> a <https://w3id.org/iadopt/ont/Variable> .');
+  window.history.replaceState(window.history.state, '', url.href);
+  await mountApp('#/workspace');
+  await expect.element(page.getByText('The shared Turtle replaced the draft you had in this browser.')).toBeVisible();
+  expect(kept()).toEqual(['Work of a closed tab']);
+  await page.getByRole('button', { name: 'Restore draft' }).click();
+  await expect.element(definitionShown('Work of a closed tab')).toBeVisible();
 });

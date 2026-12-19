@@ -15,7 +15,7 @@ import unittest
 import zipfile
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import network_support
 import requests
@@ -24,20 +24,24 @@ from nanopub import Nanopub, Profile
 from nanopub.namespaces import NPX
 from fastapi.testclient import TestClient
 from rdflib import BNode, Graph, Literal, URIRef
-from rdflib.namespace import RDF, XSD
+from rdflib.namespace import PROV, RDF, RDFS, XSD
 from test_records import CLIENT, PREPARED, RecordTestCase
 from test_variable_ids import (DRAFT_IRI, ORCID_ID, SERVER, VARIABLE_BASE, WITH_PARTS, code_of, conf, named_after_a_variable,
                                profile, signed)
 
 from app import main
+from app.core.config import settings
 from app.records import ADOPTED_NOTE
 from app.routers import nanopub as nanopub_router
 from app.routers import publications as publications_router
 from app.services import nanopub_network, nanopub_service
+from app.services.orcid import OrcidUnavailable
 
 IOP_VARIABLE = URIRef("https://w3id.org/iadopt/ont/Variable")
 EDITED = PREPARED.replace('rdfs:label "water"', 'rdfs:label "sea water"')
 OTHER_HEAD = "https://w3id.org/np/RA" + "x" * 43
+AGENT = "https://w3id.org/iadopt/agent/service"
+read_agent_uri = nanopub_service.get_nanopub_agent_uri  # the real one: publishing tests replace it
 SECOND_HEAD = "https://w3id.org/np/RA" + "y" * 43
 UNKNOWN = "https://w3id.org/np/RA" + "z" * 43
 
@@ -210,6 +214,7 @@ class PublishingTestCase(RecordTestCase):
                     network().retract(str(retracted))
             return nanopub.source_uri, SERVER
 
+        self.real_send = nanopub_network.send
         for target, name, value in (
             (nanopub_router, "get_nanopub_profile", lambda: profile()),
             (nanopub_router, "get_nanopub_agent_uri", lambda: None),
@@ -217,7 +222,7 @@ class PublishingTestCase(RecordTestCase):
             (nanopub_service, "get_nanopub_agent_uri", lambda: None),
             (nanopub_service, "resolve_creator_metadata", lambda orcid: (f"https://orcid.org/{ORCID_ID}", "Test")),
             (nanopub_network, "service_public_key", lambda: profile().public_key),
-            (Nanopub, "publish", sign_only),
+            (nanopub_network, "send", sign_only),
         ):
             patcher = patch.object(target, name, value)
             patcher.start()
@@ -229,9 +234,8 @@ class PublishingTestCase(RecordTestCase):
         self.login(username, password)
 
     def admin_retract(self, reference: str, status: int = 200) -> Dict[str, Any]:
-        """Retract by a pasted link, as an admin; the key check reads the real registry, so it is stubbed."""
-        with patch.object(nanopub_router, "assert_retraction_allowed"):
-            response = self.client.post("/api/nanopub/retract", json={"nanopub_uri": reference, "creator_orcid_id": ORCID_ID})
+        """Retract by a pasted link, as an admin."""
+        response = self.client.post("/api/nanopub/retract", json={"nanopub_uri": reference, "creator_orcid_id": ORCID_ID})
         self.assertEqual(response.status_code, status, response.text)
         return response.json()
 
@@ -284,6 +288,7 @@ class NewVersionTests(PublishingTestCase):
                          (first["nanopub_url"], "current", 0, 0, True))
         self.assertEqual(variables_of(latest["turtle"]), [iri])
         self.assertEqual(variables_of(latest["stored_turtle"]), [str(DRAFT_IRI)])
+        self.assertTrue(latest["unchanged"])  # though the stored Turtle still names the draft's IRI
 
         # The workspace records the network's version, which differs from the stored one only in its IRI ...
         opened = self.step(record_id, type="metadata", version=0, turtle=latest["turtle"])
@@ -291,6 +296,7 @@ class NewVersionTests(PublishingTestCase):
         # ... then the change, marks it and publishes it as a new version of what it opened.
         edited = latest["turtle"].replace('"water"', '"sea water"')
         self.assertEqual(self.step(record_id, type="edit", version=opened.json()["version"], turtle=edited).json()["version"], 2)
+        self.assertFalse(self.latest(record_id)["unchanged"])
         self.mark(record_id, 2)
         second = self.publish(record_id, edited, replaces=first["nanopub_url"])
 
@@ -467,10 +473,47 @@ class ResolveTests(PublishingTestCase):
         unknown = self.resolve(UNKNOWN, status=404)
         self.assertEqual((unknown["detail"]["source"], unknown["detail"]["reason"]), ("nanopub_network", "not_found"))
         self.assertEqual(self.resolve("air temperature", status=400)["detail"], publications_router.NOT_A_LINK)
+        self.assertEqual(self.resolve("https://[w3id.org/np/RA", status=400)["detail"], publications_router.NOT_A_LINK)
         network().down = "registry"
         nanopub = signed()
         network().know(nanopub.source_uri)
         self.assertEqual(self.resolve(nanopub.source_uri, status=502)["detail"]["service"], "registry")
+
+    def test_a_variable_named_with_a_date_and_time_is_found_from_its_iri_or_its_nanodash_page(self):
+        self.login()
+        iri = f"{VARIABLE_BASE}20260316T134428-06"
+        # Published twice from one draft, as before IRIs took the nanopublication's code; the later one was retracted.
+        kept = signed(variable=URIRef(iri), created="2026-03-16T13:44:28Z")
+        again = signed(variable=URIRef(iri), created="2026-03-16T13:45:20Z")
+        network().publish(kept, date="2026-03-16T13:44:34.919Z")
+        network().publish(again, date="2026-03-16T13:45:25.000Z")
+        network().retract(again.source_uri)
+        network().variables = [kept.source_uri]
+        code, out = run_cli("publications", "adopt", "--username", "alice", "--apply")
+        self.assertEqual(code, 0, out)
+
+        self.as_user("alice")
+        [entry] = self.listed()["publications"]
+        page = f"https://nanodash.knowledgepixels.com/explore?id={iri}&context=https://w3id.org/spaces/I-ADOPT"
+        for reference in (iri, page):
+            with self.subTest(reference=reference):
+                found = self.resolve(reference)
+                self.assertEqual(
+                    (found["relation"], found["record_id"], found["status"], found["nanopub_uri"], found["variable_uri"]),
+                    ("yours", entry["record_id"], "current", kept.source_uri, iri),
+                )
+        # Published twice and both retracted: the newest is the one to copy.
+        gone = f"{VARIABLE_BASE}20260327T055111-57"
+        first = signed(variable=URIRef(gone), created="2026-03-27T05:51:28Z")
+        last = signed(variable=URIRef(gone), created="2026-03-27T08:19:44Z")
+        for nanopub, date in ((first, "2026-03-27T05:51:28.000Z"), (last, "2026-03-27T08:19:44.000Z")):
+            network().publish(nanopub, date=date)
+            network().retract(nanopub.source_uri)
+        found = self.resolve(gone)
+        self.assertEqual((found["status"], found["nanopub_uri"]), ("retracted", last.source_uri))
+
+        unknown = self.resolve(f"{VARIABLE_BASE}20260101T000000-01", status=404)
+        self.assertEqual((unknown["detail"]["source"], unknown["detail"]["reason"]), ("nanopub_network", "not_found"))
 
 
 class RetractTests(PublishingTestCase):
@@ -539,6 +582,30 @@ class RobustnessTests(PublishingTestCase):
         found = self.resolve(page)
         self.assertEqual((found["relation"], found["record_id"], found["nanopub_uri"]), ("yours", record_id, first["nanopub_url"]))
 
+    def test_a_second_press_while_the_first_runs_sends_nothing(self):
+        self.login()
+        record_id, _ = self.publish_new()
+        with nanopub_network.only_one_send(f"record:{record_id}"):
+            refused = self.publish(record_id, PREPARED, status=409)
+            self.assertEqual(refused["detail"]["reason"], "in_progress")
+            self.assertEqual(self.retract(record_id, status=409)["detail"]["reason"], "in_progress")
+            # Retraction by link too, however the link is written: it names the same record.
+            self.as_user("admin", "admin-password")
+            first = str(self.published[0].source_uri)
+            for link in (first, code_of(first)):
+                self.assertEqual(self.admin_retract(link, status=409)["detail"]["reason"], "in_progress")
+        self.assertEqual(len(self.published), 1)
+        self.as_user("bob")
+        self.retract(record_id)  # free again once the first has ended
+
+    def test_sending_waits_only_so_long_for_the_registry(self):
+        nanopub = signed_turtle(PREPARED)
+        session = MagicMock()
+        session.post.side_effect = requests.Timeout("fake registry: no answer")
+        with patch.object(nanopub_network, "get_http_session", return_value=session), self.assertRaises(requests.Timeout):
+            self.real_send(nanopub)
+        self.assertEqual(session.post.call_args.kwargs["timeout"], nanopub_network.SEND_TIMEOUT_SECONDS)
+
     def test_a_publication_whose_answer_was_lost_counts_when_the_registry_has_it(self):
         self.login()
         record_id = self.start(PREPARED)
@@ -553,6 +620,7 @@ class RobustnessTests(PublishingTestCase):
         self.answer_lost = "gone"
         answer = self.publish(other, EDITED, status=502)
         self.assertEqual((answer["detail"]["service"], answer["detail"]["reason"]), ("registry", "unconfirmed"))
+        self.assertIn("Open https://w3id.org/np/RA", answer["detail"]["message"])
         self.assertEqual(len(self.rows("SELECT * FROM record_events WHERE type = 'publish'")), 1)
 
     def test_a_new_version_needs_a_publication_of_the_record_and_a_head_this_service_signed(self):
@@ -566,6 +634,31 @@ class RobustnessTests(PublishingTestCase):
             refused = self.publish(record_id, PREPARED, replaces=first["nanopub_url"], status=409)
         self.assertEqual(refused["detail"]["reason"], "another_key")
         self.assertEqual(len(self.published), 1)
+
+    def test_a_creator_without_a_public_name_is_refused_as_the_persons_to_fix(self):
+        self.login()
+        record_id = self.start(PREPARED)
+        self.mark(record_id, 0)
+        no_name = "No public creator name could be resolved from the selected ORCID. Use an ORCID with a public name."
+        with patch.object(nanopub_service, "resolve_creator_metadata", side_effect=RuntimeError(no_name)):
+            self.assertEqual(self.publish(record_id, PREPARED, status=400)["detail"], no_name)
+        self.assertEqual(self.published, [])
+        self.assertEqual([e["status_code"] for e in self.audit("nanopub.publish")], [400])
+
+    def test_an_orcid_outage_is_answered_as_orcids_to_try_again(self):
+        self.login()
+        published_id, published = self.publish_new()
+        record_id = self.start(PREPARED)
+        self.mark(record_id, 0)
+        outage = OrcidUnavailable()
+        with patch.object(nanopub_service, "resolve_creator_metadata", side_effect=outage):
+            self.assertEqual(self.publish(record_id, PREPARED, status=502)["detail"], str(outage))
+            self.assertEqual(self.retract(published_id, status=502)["detail"], str(outage))
+            self.as_user("admin", "admin-password")
+            self.assertEqual(self.admin_retract(published["nanopub_url"], status=502)["detail"], str(outage))
+        self.assertEqual(len(self.published), 1)
+        self.assertEqual(sorted(e["status_code"] for e in self.audit("nanopub.publish")), [200, 502])
+        self.assertEqual([e["status_code"] for e in self.audit("nanopub.retract")], [502, 502])
 
     def test_the_owners_retraction_is_audited_whatever_happens(self):
         self.login()
@@ -588,6 +681,37 @@ class RobustnessTests(PublishingTestCase):
         self.assertEqual(self.admin_retract(first["nanopub_url"], status=409)["detail"]["reason"], "retracted")
         self.as_user("bob")
         self.assertEqual(self.listed()["publications"][0]["network"]["status"], "retracted")
+
+    def test_an_admin_retracts_by_link_only_what_the_registry_shows_signed_with_the_services_key(self):
+        self.login()
+        theirs = network().publish(signed_turtle(PREPARED, other_profile()))
+        self.as_user("admin", "admin-password")
+        self.assertIn("not signed with the key currently configured", self.admin_retract(theirs, status=400)["detail"])
+        registry = settings.nanopub_publish_server.rstrip("/") + "/" + code_of(theirs) + ".trig"
+        self.assertIn(registry, network().requests)
+        self.assertEqual(self.admin_retract("https://[w3id.org/np/RA", status=400)["detail"],
+                         nanopub_service.UNSUPPORTED_REFERENCE)
+        # A well-formed link the network does not have is named so, not as an outage.
+        self.assertEqual(self.admin_retract(OTHER_HEAD, status=502)["detail"]["reason"], "not_found")
+        self.assertEqual(self.published, [])
+
+    def test_the_agent_intro_is_read_from_the_registry_with_a_time_out(self):
+        intro = Nanopub(assertion=Graph().add((URIRef(AGENT), RDFS.label, Literal("I-ADOPT service"))), conf=conf())
+        intro.provenance.add((intro.assertion.identifier, PROV.wasAttributedTo, URIRef(f"https://orcid.org/{ORCID_ID}")))
+        intro.pubinfo.add((intro.metadata.namespace[""], NPX.introduces, URIRef(AGENT)))
+        intro.sign()
+        network().publish(intro)
+        registry = settings.nanopub_publish_server.rstrip("/") + "/" + code_of(intro.source_uri) + ".trig"
+        with patch.object(settings, "nanopub_agent_intro_uri", intro.source_uri), \
+                patch.object(nanopub_service, "_nanopub_agent_uri_cache", None), \
+                patch.object(nanopub_service, "_nanopub_agent_label_cache", None):
+            network().timeout = "registry"
+            with self.assertRaises(nanopub_network.NetworkProblem):
+                read_agent_uri()
+            network().timeout = None
+            self.assertEqual(read_agent_uri(), AGENT)
+            self.assertEqual(read_agent_uri(), AGENT)  # read once it is known
+        self.assertEqual(network().requests.count(registry), 2)
 
 
 class AdoptionTests(PublishingTestCase):

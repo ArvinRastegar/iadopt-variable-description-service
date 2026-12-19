@@ -36,11 +36,18 @@ export function NetworkProblem({
       )}
     >
       <span className="block text-xs font-semibold">From the nanopublication network, not from this service</span>
-      {message && <span className="mt-1 block break-words">{message}</span>}
+      {message && <span className="mt-1 block break-words">{withLinks(message)}</span>}
       {children && <span className="mt-1 block">{children}</span>}
       {action && <div className="mt-2">{action}</div>}
     </Callout>
   );
+}
+
+/** The message with its nanopublication links clickable, so that the person can look. */
+function withLinks(message: string): React.ReactNode[] {
+  return message.split(/(https:\/\/w3id\.org\/np\/RA[\w-]+)/).map((part, index) => (
+    index % 2 ? <a key={index} href={part} target="_blank" rel="noopener noreferrer">{part}</a> : part
+  ));
 }
 
 /** What went wrong, in the network's terms (`reason` of a NetworkError or of a list's network problem). */
@@ -67,7 +74,9 @@ export function networkTitle(reason: string | null | undefined): string {
 export function networkAdvice(problem: { service: string; reason: string | null }, what: 'publication' | 'retraction'): string {
   const done = what === 'publication' ? 'published' : 'retracted';
   if (problem.reason === 'unconfirmed') {
-    return `Check your Publications in a minute before you try again, so that it is not ${done} twice.`;
+    return what === 'publication'
+      ? 'If the link opens, the variable is published: don’t publish it again. An admin can add it to your Publications.'
+      : 'If the link opens, the retraction arrived: don’t retract it again.';
   }
   if (problem.service === 'query') {
     return `Nothing was ${done}: this service asks the network which version is current first. Your work is still here; try again in a moment.`;

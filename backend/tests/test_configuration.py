@@ -2,7 +2,7 @@ import os
 import pathlib
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
 
@@ -285,10 +285,46 @@ class CreatorOrcidRequiredTests(unittest.TestCase):
         from app.services import orcid as orcid_service
 
         with patch.object(orcid_service, "lookup_orcid_display_name", return_value="Test Creator"):
-            self.assertEqual(
-                orcid_service.resolve_creator_metadata("0000-0002-1825-0097"),
-                ("https://orcid.org/0000-0002-1825-0097", "Test Creator"),
-            )
+            for supplied in ("0000-0002-1825-0097", "http://orcid.org/0000-0002-1825-0097"):
+                with self.subTest(supplied=supplied):
+                    self.assertEqual(
+                        orcid_service.resolve_creator_metadata(supplied),
+                        ("https://orcid.org/0000-0002-1825-0097", "Test Creator"),
+                    )
+
+    def test_a_name_lookup_tells_no_answer_from_no_name_and_remembers_only_a_name(self):
+        import requests
+
+        from app.services import orcid as orcid_service
+
+        def answer(status: int, body: bytes) -> requests.Response:
+            response = requests.Response()
+            response.status_code, response._content = status, body
+            response.headers["Content-Type"] = "application/json"
+            return response
+
+        session = MagicMock()
+        session.get.side_effect = [requests.Timeout("ORCID did not answer"), answer(503, b"{}"), answer(200, b"{}"),
+                                   answer(200, b'{"name": "Test Creator"}')]
+        orcid = "0000-0002-1825-0097"
+        with patch.object(orcid_service, "get_http_session", return_value=session), \
+                patch.dict(orcid_service._orcid_name_cache, clear=True):
+            for _ in range(2):  # ORCID's outage, not an answer
+                with self.assertRaises(orcid_service.OrcidUnavailable):
+                    orcid_service.lookup_orcid_display_name(orcid)
+            self.assertIsNone(orcid_service.lookup_orcid_display_name(orcid))  # no public name yet
+            for _ in range(2):  # made public, it counts at the next try, then is remembered
+                self.assertEqual(orcid_service.lookup_orcid_display_name(orcid), "Test Creator")
+        self.assertEqual(session.get.call_count, 4)
+
+    def test_a_creator_that_is_not_an_orcid_id_is_refused_before_any_lookup(self):
+        from app.services import orcid as orcid_service
+
+        with patch.object(orcid_service, "lookup_orcid_display_name", return_value="A page title") as lookup:
+            for wrong in ("https://example.org/me", "0000-0002-1825-0098"):
+                with self.subTest(value=wrong), self.assertRaises(RuntimeError):
+                    orcid_service.resolve_creator_metadata(wrong)
+        lookup.assert_not_called()
 
     def test_publish_and_retract_requests_require_an_orcid(self):
         from pydantic import ValidationError
@@ -301,3 +337,18 @@ class CreatorOrcidRequiredTests(unittest.TestCase):
             for extra in ({}, {"creator_orcid_id": ""}):
                 with self.subTest(model=model.__name__, extra=extra), self.assertRaises(ValidationError):
                     model(**fields, **extra)
+
+    def test_publish_and_retract_requests_refuse_a_creator_that_is_not_an_orcid_id(self):
+        from pydantic import ValidationError
+        from app.schemas.requests import PublishNanopubRequest, RetractNanopubRequest, RetractOwnRequest
+
+        for model, fields in (
+            (PublishNanopubRequest, {"ttl": "x"}),
+            (RetractOwnRequest, {}),
+            (RetractNanopubRequest, {"nanopub_uri": "x"}),
+        ):
+            for wrong in ("https://example.org/me", "0000-0002-1825-0098"):
+                with self.subTest(model=model.__name__, value=wrong), self.assertRaises(ValidationError):
+                    model(**fields, creator_orcid_id=wrong)
+            # A valid iD stays as sent, so the audit log shows what the caller gave.
+            self.assertEqual(model(**fields, creator_orcid_id="0000-0002-1825-0097").creator_orcid_id, "0000-0002-1825-0097")

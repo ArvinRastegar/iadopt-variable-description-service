@@ -290,7 +290,7 @@ function AccountDialog({ dialog, onClose, onChanged, onSignInNeeded }: {
             {...shared}
             change="approve"
             title={`Approve ${account.username}?`}
-            description={`They can then decompose, save their work, publish, and retract any publication of this service, like a local account. ${account.blocked ? 'They stay blocked until you unblock them.' : 'It takes effect at once.'}`}
+            description={`They can then decompose, save their work, publish, and retract their own publications, like a local account. ${account.blocked ? 'They stay blocked until you unblock them.' : 'It takes effect at once.'}`}
             button={ACTION_LABELS.approve}
             label="Note"
             placeholder="For example: accepted the terms by email on 25 November"

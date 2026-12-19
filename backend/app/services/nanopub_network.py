@@ -19,9 +19,10 @@ from __future__ import annotations
 import re
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 import requests
 from fastapi import HTTPException
@@ -36,11 +37,22 @@ from ..core.config import settings
 NANOPUB_URI = re.compile(r"^https://w3id\.org/np/(RA[A-Za-z0-9_-]{43})$")
 """A nanopublication's canonical URI, with its artifact code."""
 
+DATED_VARIABLE = re.compile(r"^https://w3id\.org/iadopt/variable/[0-9]{8}T[0-9]{6}-[0-9]{2}$")
+"""A variable IRI named with a date and time, as variables published before IRIs took their first nanopublication's
+artifact code are."""
+
 QUERY_TIMEOUT_SECONDS = 8.0
 """How long one request to the query service may take."""
 
 FETCH_TIMEOUT_SECONDS = 10.0
 """How long reading one nanopublication from the registry may take."""
+
+SEND_TIMEOUT_SECONDS = 30.0
+"""How long the registry may take to accept a nanopublication before the service stops waiting and looks for it."""
+
+STILL_SENDING = (
+    "This is still being sent from an earlier try. Wait a minute, then look in your Publications before you try again."
+)
 
 CACHE_SECONDS = 60.0
 """How long an answer about a nanopublication is reused before the network is asked again."""
@@ -112,6 +124,16 @@ select ?np ?date where {
 """The current I-ADOPT variable nanopublications that one key signed. The type is the query service's own reading of
 the assertion; ``npx:introduces`` is no guide, as it sits in another graph depending on the IRI it names."""
 
+INTRODUCING_QUERY = """prefix npa: <http://purl.org/nanopub/admin/>
+prefix npx: <http://purl.org/nanopub/x/>
+prefix dct: <http://purl.org/dc/terms/>
+select ?np ?date where {
+  graph npa:graph { ?np npx:introduces <%s> . optional { ?np dct:created ?date . } }
+} order by desc(?date)"""
+"""Every nanopublication that introduces a variable IRI named with a date and time, newest first: each version of the
+variable introduces it. For such an IRI the query service keeps ``npx:introduces`` in ``npa:graph``; an artifact-code
+IRI needs no lookup, as it ends in its first nanopublication's code."""
+
 
 class NetworkProblem(Exception):
     """The nanopub network could not answer: what failed, why, and what a person reads about it."""
@@ -121,8 +143,9 @@ class NetworkProblem(Exception):
 
         Args:
             service: ``query`` (the query service) or ``registry`` (reading or publishing a nanopublication).
-            reason: ``unreachable``, ``timeout``, ``rejected`` (the registry refused a nanopublication) or
-                ``bad_answer`` (an answer this service cannot read).
+            reason: ``unreachable``, ``timeout``, ``rejected`` (the registry refused a nanopublication),
+                ``not_found`` (the registry does not have the nanopublication asked for) or ``bad_answer`` (an answer
+                this service cannot read).
             message: A sentence for the person, saying nothing was lost when that is so.
         """
         super().__init__(message)
@@ -391,6 +414,26 @@ def newest_version(uri: str) -> str:
     return rows[0]["later"] if rows and rows[0].get("later") else uri
 
 
+def introducing_nanopub(variable_iri: str) -> Optional[str]:
+    """A nanopublication of a variable named with a date and time, or ``None`` when the network knows none.
+
+    A variable published twice from one draft has two chains: the newest nanopublication whose chain has a current
+    version is chosen, else the newest of all. A network that cannot be asked raises the :class:`NetworkProblem` of the
+    request.
+
+    Raises:
+        ValueError: If the IRI is not one named with a date and time.
+    """
+    if not DATED_VARIABLE.match(variable_iri):
+        raise ValueError(f"Not a variable IRI named with a date and time: {variable_iri!r}")
+    rows = _select(INTRODUCING_QUERY % variable_iri, what="look up the variable")
+    found = list(dict.fromkeys(row["np"] for row in rows if NANOPUB_URI.match(row.get("np", ""))))
+    if len(found) < 2:
+        return found[0] if found else None
+    states = chain_states(found)
+    return next((uri for uri in found if states[uri].heads), found[0])
+
+
 def current_nanopubs_signed_with(public_key: str) -> List[Tuple[str, str]]:
     """The current variable nanopublications one key signed, oldest first, with their dates.
 
@@ -502,7 +545,7 @@ def read_nanopub(nanopub_uri: str) -> Nanopub:
         nanopub = Nanopub(rdf=dataset)
     except requests.RequestException as error:
         if isinstance(error, requests.HTTPError) and error.response is not None and error.response.status_code == 404:
-            raise NetworkProblem("registry", "bad_answer", "The nanopublication network doesn't have this nanopublication (yet).") from error
+            raise NetworkProblem("registry", "not_found", "The nanopublication network doesn't have this nanopublication (yet).") from error
         reason, message = failure(error, what="read the nanopublication")
         raise NetworkProblem("registry", reason, message) from error
     except Exception as error:  # a TriG that does not parse, or a nanopublication the library finds invalid
@@ -512,11 +555,57 @@ def read_nanopub(nanopub_uri: str) -> Nanopub:
     return nanopub
 
 
+def send(nanopub: Nanopub) -> Tuple[str, str]:
+    """Sign a nanopublication if need be, post it to the publish server and return ``(its IRI, the server)``.
+
+    This stands in for the library's ``publish()``, which posts without a time limit: a registry that takes a
+    nanopublication and then says nothing would hold the request until a proxy gives up, and the person, seeing an
+    error, would send it again.
+    """
+    if not nanopub.source_uri:
+        nanopub.sign()
+    response = get_http_session().post(
+        settings.nanopub_publish_server,
+        data=nanopub.rdf.serialize(format="trig").encode("utf-8"),
+        headers={"Content-Type": "application/trig"},
+        timeout=SEND_TIMEOUT_SECONDS,
+    )
+    response.raise_for_status()
+    return str(nanopub.source_uri), settings.nanopub_publish_server
+
+
+_sending: set[str] = set()
+_sending_lock = threading.Lock()
+
+
+@contextmanager
+def only_one_send(key: Optional[str]) -> Iterator[None]:
+    """Refuse with 409 a second publication or retraction of one thing while the first still runs.
+
+    A second press, as after a proxy gave up on the first, would otherwise send twice. The keys are held in memory:
+    the service runs as one process.
+
+    Raises:
+        HTTPException: With status 409 and reason ``in_progress`` while the first still runs.
+    """
+    if key is None:
+        yield
+        return
+    with _sending_lock:
+        if key in _sending:
+            raise HTTPException(status_code=409, detail={"message": STILL_SENDING, "reason": "in_progress"})
+        _sending.add(key)
+    try:
+        yield
+    finally:
+        with _sending_lock:
+            _sending.discard(key)
+
+
 def arrived(nanopub_uri: Optional[str]) -> bool:
     """Whether the registry holds a signed nanopublication this service sent, though its answer was lost.
 
-    Publishing posts without a timeout and a dropped connection says nothing about the outcome; reading the
-    nanopublication back does.
+    A dropped connection or a time-out says nothing about the outcome; reading the nanopublication back does.
     """
     if not nanopub_uri or not NANOPUB_URI.match(nanopub_uri):
         return False

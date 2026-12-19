@@ -122,6 +122,8 @@ function fakeBackend({ signedIn = true, user = { id: 7, username: 'reader', disp
     failNextStep: null as null | { status: number; detail: string },
     /** Refuse the next metadata step, as the backend does when it changes more than metadata. */
     refuseNextMetadata: false,
+    /** Find that the next edit changes only metadata, as the backend does for a renamed variable. */
+    nextEditOnlyMetadata: false,
     /** The Turtle the fake pipeline returns as the decomposition's draft. */
     draft: DRAFT,
   };
@@ -188,13 +190,17 @@ function fakeBackend({ signedIn = true, user = { id: 7, username: 'reader', disp
       if (body.type === 'edit' || body.type === 'metadata') {
         if (!same(record.turtles[version], body.turtle as string)) {
           record.turtles.push(body.turtle as string);
-          record.cores.push(body.type === 'metadata' ? record.cores[version] : record.turtles.length - 1);
+          const onlyMetadata = body.type === 'metadata' || state.nextEditOnlyMetadata;
+          state.nextEditOnlyMetadata = false;
+          record.cores.push(onlyMetadata ? record.cores[version] : record.turtles.length - 1);
           now = record.turtles.length - 1;
         }
       }
       if (body.type === 'mark_best') record.marks.push(version);
       record.events.push(body.type as string);
-      return json({ record_id: step[1], event: record.events.length, version: now }, 201);
+      const marked = record.marks.at(-1);
+      const markHolds = marked !== undefined && record.cores[marked] === record.cores[now];
+      return json({ record_id: step[1], event: record.events.length, version: now, mark_holds: markHolds }, 201);
     }
     if (path === '/api/nanopub/publish' && method === 'POST') {
       if (!authEnabled) return json({ detail: 'Publishing needs a signed-in account, so that the version can be marked as best first.' }, 409);
@@ -434,6 +440,29 @@ test('a decomposition keeps its record; publishing explains a refusal and asks f
   expect(api.records.get(DECOMPOSED_RECORD)?.events).toEqual(['draft', 'edit', 'metadata', 'mark_best', 'metadata', 'mark_best', 'publish']);
   expect(api.refused).toEqual([]);
 }, 60_000);
+
+test('an edit that the backend finds changes only publication metadata keeps the best mark', async () => {
+  const api = fakeBackend();
+  await mount();
+  await expect.element(page.getByRole('button', { name: /Account menu for Local reader/ })).toBeVisible();
+  await paste(PASTED);
+  await page.getByRole('button', { name: 'Mark as best', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Mark this as the best decomposition?' }).getByRole('button', { name: 'Mark as best' }).click();
+  await expect.poll(api.steps).toEqual(['start', 'mark_best']);
+
+  // A creator typed in the Turtle tab is an edit to the page, and only publication metadata to the backend.
+  api.state.nextEditOnlyMetadata = true;
+  await page.getByRole('tab', { name: /Turtle/ }).click();
+  const editor = EditorView.findFromDOM(document.querySelector('.cm-editor') as HTMLElement);
+  const withCreator = PASTED.replace('rdfs:label "dissolved oxygen in water" ;', `rdfs:label "dissolved oxygen in water" ;\n    <http://purl.org/dc/terms/creator> <${ORCID}> ;`);
+  editor?.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: withCreator } });
+  await page.getByRole('tabpanel', { name: /Turtle/ }).getByRole('button', { name: 'Update diagram' }).click();
+  await expect.poll(api.steps).toEqual(['start', 'mark_best', 'edit']);
+
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  const publishDialog = page.getByRole('dialog', { name: 'Publish as a nanopublication' });
+  await expect.element(publishDialog.getByText('You marked this version as best (v0)')).toBeVisible();
+});
 
 test('anonymous visitors are never recorded, and marking as best asks them to sign in', async () => {
   const api = fakeBackend({ signedIn: false });

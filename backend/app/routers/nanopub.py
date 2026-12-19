@@ -9,7 +9,7 @@ and the network's problems answer 502/504 marked as the network's.
 from __future__ import annotations
 
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Iterator, Optional
 
 import requests
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -26,11 +26,12 @@ from ..schemas import (
     NanopubPreparationOptionsResponse,
     PublishNanopubResponse,
     RetractNanopubResponse,
-    normalize_orcid,
 )
+from ..schemas.common import canonical_orcid_uri
 from ..schemas.requests import PublishNanopubRequest, RetractNanopubRequest
 from ..services import nanopub_network
 from ..services.nanopub_network import NetworkHTTPException, NetworkProblem
+from ..services.orcid import OrcidUnavailable
 from ..services.nanopub_service import (
     NEW_VARIABLE_URI,
     add_nanopub_metadata,
@@ -50,6 +51,11 @@ from .publications import UNCONFIRMED, network_head
 
 router = APIRouter()
 logger = get_logger(__name__)
+
+
+def _one_publication_per_record(req: PublishNanopubRequest) -> Iterator[None]:
+    with nanopub_network.only_one_send(f"record:{req.record_id}" if req.record_id else None):
+        yield
 
 
 @router.get(
@@ -72,7 +78,7 @@ def nanopub_preparation_options() -> NanopubPreparationOptionsResponse:
 @router.post(
     f"{API_PREFIX}/nanopub/publish",
     response_model=PublishNanopubResponse,
-    dependencies=[Depends(require(Capability.PUBLISH))],
+    dependencies=[Depends(require(Capability.PUBLISH)), Depends(_one_publication_per_record)],
     tags=["Nanopub"],
 )
 def publish_nanopub(
@@ -96,10 +102,11 @@ def publish_nanopub(
     ``<the variable's IRI>#<part>``. The response names the IRI as published.
 
     Raises:
-        HTTPException: 400 on an empty/unparseable TTL payload or when two of its resources
-            would be published under one IRI; 409 without an account, when the TTL is not the
-            version marked as best, or when the variable was retracted, is forked or has a newer
-            version than ``replaces``; 500 on a record failure or missing signing configuration.
+        HTTPException: 400 on an empty/unparseable TTL payload, when two of its resources
+            would be published under one IRI, or when ORCID shows no public name for the creator's
+            iD; 409 without an account, when the TTL is not the version marked as best, or when the
+            variable was retracted, is forked or has a newer version than ``replaces``; 502 when
+            ORCID gives no answer; 500 on a record failure or missing signing configuration.
         NetworkProblem: When the network cannot be asked or does not take the nanopublication;
             it is answered 502/504, marked as the network's.
     """
@@ -227,29 +234,41 @@ def publish_nanopub(
             attribute_publication_to_profile=False,
         )
         nanopub = Nanopub(assertion=published_graph, conf=nanopub_conf)
-        add_nanopub_metadata(
-            nanopub,
-            variable_uri=variable_uri,
-            created_at=created_at,
-            agent_uri=agent_uri,
-            creator_orcid_id=req.creator_orcid_id,
-            supersedes=supersedes,
-        )
+        try:
+            add_nanopub_metadata(
+                nanopub,
+                variable_uri=variable_uri,
+                created_at=created_at,
+                agent_uri=agent_uri,
+                creator_orcid_id=req.creator_orcid_id,
+                supersedes=supersedes,
+            )
+        except RuntimeError as e:  # the creator's ORCID, which the person can fix
+            auth_store.audit_event(
+                action="nanopub.publish",
+                user=user,
+                request=request,
+                status_code=400,
+                latency_ms=round((time.perf_counter() - start) * 1000),
+                request_payload=audit_payload,
+                error=str(e),
+            )
+            raise HTTPException(status_code=400, detail=str(e)) from e
 
         if assertion_label:
             # Carry the assertion label into the nanopub pubinfo so the resulting publication is easier to inspect.
             nanopub.pubinfo.add((nanopub.metadata.namespace[""], RDFS.label, Literal(assertion_label)))
 
         try:
-            publish_result = nanopub.publish()
+            publish_result = nanopub_network.send(nanopub)
         except requests.RequestException as error:
             # The answer is lost, not necessarily the nanopublication: it counts when the registry holds it.
             if not nanopub_network.arrived(nanopub.source_uri):
                 reason, message = nanopub_network.failure(error, what="publish the nanopublication")
                 if reason != "rejected":
-                    reason, message = "unconfirmed", UNCONFIRMED.format(what="nanopublication")
+                    reason, message = "unconfirmed", UNCONFIRMED.format(what="nanopublication", link=nanopub.source_uri)
                 raise NetworkProblem("registry", reason, message) from error
-            publish_result = (str(nanopub.source_uri), settings.nanopub_publish_server, None)
+            publish_result = (str(nanopub.source_uri), settings.nanopub_publish_server)
         nanopub_url = str(publish_result[0])
         published_to = str(publish_result[1])
         nanopub_network.forget([supersedes, record_target.get("supersedes"), nanopub_url])
@@ -270,7 +289,7 @@ def publish_nanopub(
                 target=record_target,
                 turtle=ttl,
                 nanopub_uri=nanopub_url,
-                orcid=normalize_orcid(req.creator_orcid_id) or req.creator_orcid_id,
+                orcid=canonical_orcid_uri(req.creator_orcid_id),
                 client=req.client.model_dump(exclude_none=True) if req.client else None,
                 variable_uri=published_uri,
             )
@@ -301,6 +320,17 @@ def publish_nanopub(
             error=problem.message,
         )
         raise answer from problem
+    except OrcidUnavailable as e:  # ORCID's outage, not the person's mistake: the same request may work later
+        auth_store.audit_event(
+            action="nanopub.publish",
+            user=user,
+            request=request,
+            status_code=502,
+            latency_ms=round((time.perf_counter() - start) * 1000),
+            request_payload=audit_payload,
+            error=str(e),
+        )
+        raise HTTPException(status_code=502, detail=str(e)) from e
     except RuntimeError as e:
         auth_store.audit_event(
             action="nanopub.publish",
@@ -345,10 +375,12 @@ def retract_nanopub(
     chain's current version, as the network says, since retracting a replaced one changes nothing.
 
     Raises:
-        HTTPException: 400 on a bad/unresolvable URI or a key-ownership failure; 409 when the chain
-            was already retracted; 500 on another retraction failure.
-        NetworkProblem: When the network cannot be asked, does not take the retraction or leaves
-            unknown whether it arrived; it is answered 502/504, marked as the network's.
+        HTTPException: 400 on a reference that names no nanopublication, a key-ownership failure or
+            a creator iD without a public name; 409 when the chain was already retracted; 502 when
+            ORCID gives no answer; 500 on another retraction failure.
+        NetworkProblem: When the network cannot be asked or does not have the target (``not_found``),
+            does not take the retraction or leaves unknown whether it arrived; it is answered 502/504,
+            marked as the network's.
     """
     start = time.perf_counter()
     try:
@@ -363,22 +395,25 @@ def retract_nanopub(
                 target_nanopub_uri = chain.head
         profile = get_nanopub_profile()
         assert_retraction_allowed(target_nanopub_uri, profile)
-        retraction = build_retraction_nanopub(
-            target_nanopub_uri,
-            profile,
-            creator_orcid_id=req.creator_orcid_id,
-        )
+        # One send at a time for what the link names, however it was written; a record's own routes hold the same key.
+        owner = record_store.owner_of([target_nanopub_uri])
+        with nanopub_network.only_one_send(f"record:{owner['record_id']}" if owner else f"np:{target_nanopub_uri}"):
+            retraction = build_retraction_nanopub(
+                target_nanopub_uri,
+                profile,
+                creator_orcid_id=req.creator_orcid_id,
+            )
 
-        # Publishing the custom retraction nanopub creates a new nanopub whose assertion retracts the target URI.
-        try:
-            publish_result = retraction.publish()
-        except requests.RequestException as error:
-            if not nanopub_network.arrived(retraction.source_uri):
-                reason, message = nanopub_network.failure(error, what="publish the retraction")
-                if reason != "rejected":
-                    reason, message = "unconfirmed", UNCONFIRMED.format(what="retraction")
-                raise NetworkProblem("registry", reason, message) from error
-            publish_result = (str(retraction.source_uri), settings.nanopub_publish_server, None)
+            # Publishing the custom retraction nanopub creates a new nanopub whose assertion retracts the target URI.
+            try:
+                publish_result = nanopub_network.send(retraction)
+            except requests.RequestException as error:
+                if not nanopub_network.arrived(retraction.source_uri):
+                    reason, message = nanopub_network.failure(error, what="publish the retraction")
+                    if reason != "rejected":
+                        reason, message = "unconfirmed", UNCONFIRMED.format(what="retraction", link=retraction.source_uri)
+                    raise NetworkProblem("registry", reason, message) from error
+                publish_result = (str(retraction.source_uri), settings.nanopub_publish_server)
         nanopub_network.forget([target_nanopub_uri])
         response_payload = RetractNanopubResponse(
             retraction_url=str(publish_result[0]),
@@ -419,6 +454,17 @@ def retract_nanopub(
             error=str(refused.detail),
         )
         raise
+    except OrcidUnavailable as e:  # ORCID's outage, not the admin's mistake: the same request may work later
+        auth_store.audit_event(
+            action="nanopub.retract",
+            user=user,
+            request=request,
+            status_code=502,
+            latency_ms=round((time.perf_counter() - start) * 1000),
+            request_payload=req.model_dump(),
+            error=str(e),
+        )
+        raise HTTPException(status_code=502, detail=str(e)) from e
     except RuntimeError as e:
         auth_store.audit_event(
             action="nanopub.retract",

@@ -51,7 +51,8 @@ export function DefinitionPanel() {
   return (
     <section aria-labelledby="definition-heading" className="flex flex-col gap-2.5">
       <div className="flex items-center justify-between">
-        <SectionLabel id="definition-heading">Definition</SectionLabel>
+        {/* Not the published definition, which is the variable's in the diagram. */}
+        <SectionLabel id="definition-heading">Text for the next decomposition</SectionLabel>
         {!editing && (
           <Button variant="ghost" size="sm" onClick={() => setEditing(true)}>
             <PencilIcon aria-hidden="true" /> Edit
@@ -60,7 +61,7 @@ export function DefinitionPanel() {
       </div>
       {editing ? (
         <>
-          <label htmlFor="workspace-definition" className="sr-only">Variable definition</label>
+          <label htmlFor="workspace-definition" className="sr-only">Text for the next decomposition</label>
           <Textarea
             id="workspace-definition"
             ref={textareaRef}

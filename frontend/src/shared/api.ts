@@ -212,6 +212,8 @@ export interface RecordEventResult {
   event: number;
   /** The version the record is on after the step. */
   version: number;
+  /** Whether the version most recently marked as best still covers that version; false when none is marked. */
+  mark_holds: boolean;
 }
 
 export interface PublishResult {
@@ -822,6 +824,8 @@ export interface LatestPublication {
   label: string | null;
   marked_version: number | null;
   mark_holds: boolean;
+  /** Whether the record's latest version describes the same variable as the network's. */
+  unchanged: boolean;
 }
 
 export function fetchLatestPublication(recordId: string): Promise<LatestPublication> {

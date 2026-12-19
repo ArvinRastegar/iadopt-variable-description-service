@@ -254,11 +254,14 @@ class RecordEventResponse(BaseModel):
         record_id: The record's id.
         event: The step's number in the record.
         version: The version the record is on after the step.
+        mark_holds: Whether the version most recently marked as best still covers that version (they differ at most
+            in nanopublication metadata and names that publishing replaces); false when none is marked.
     """
 
     record_id: str
     event: int
     version: int
+    mark_holds: bool
 
 
 class RecordVersion(BaseModel):
@@ -500,6 +503,8 @@ class ContinuePublicationResponse(BaseModel):
         label: The variable's label.
         marked_version: The version most recently marked as best.
         mark_holds: Whether that mark still covers the latest version.
+        unchanged: Whether that version describes the same variable as the network's, apart from what preparing and
+            publishing it add or change.
     """
 
     record_id: str
@@ -512,6 +517,7 @@ class ContinuePublicationResponse(BaseModel):
     label: Optional[str]
     marked_version: Optional[int]
     mark_holds: bool
+    unchanged: bool
 
 
 class RecordSummaryResponse(BaseModel):

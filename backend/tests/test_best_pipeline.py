@@ -900,6 +900,14 @@ def test_a_stream_that_fails_still_keeps_a_background_answer(psnc):
         (1, "error", "HTTP 503"), (2, "ok", None), (3, "unusable", NOT_KEPT)]
 
 
+def test_a_try_whose_stream_sent_nothing_is_asked_again_as_the_best_pipeline_asks(psnc):
+    session = psnc(**happy(fills=[chat("no"), chat(""), chat(ANSWER)], stream=[streamed("no"), Answer(status=500)]))
+    events, _ = stream()
+    assert session.kinds() == ["embedding", "finder", "fill", "fill", "stream", "stream", "fill", "label"]
+    assert session.of("fill")[2].body == session.of("fill")[0].body
+    assert events[-1]["type"] == "final" and events[-1]["data"]["raw_llm_output"].endswith(ANSWER)
+
+
 def test_a_stream_whose_kept_answer_cannot_be_used_goes_on_and_records_no_kept_answer(psnc, monkeypatch):
     psnc(embedding=[embedding(query_vector())], finder=[finder_says(41)], fill=[chat(ANSWER)] * 2,
          stream=[streamed(ANSWER), streamed(ANSWER)], label=[labelled(), labelled()])

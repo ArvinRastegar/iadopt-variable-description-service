@@ -96,8 +96,11 @@ test('public tools keep local work while sign-in gates protected actions', async
     }
     if (path === `/api/records/${recordId}/events` && method === 'POST') {
       if (!sessionActive) return json({ detail: 'Authentication required.' }, 401);
-      if (typeof JSON.parse(String(options.body)).turtle === 'string') recordVersion += 1;
-      return json({ record_id: recordId, event: 1, version: recordVersion }, 201);
+      const step = JSON.parse(String(options.body));
+      if (typeof step.turtle === 'string') recordVersion += 1;
+      // The backend compares the new version with the marked one; here an edit always changes the description and a
+      // metadata step never does, and without a mark the answer is not read.
+      return json({ record_id: recordId, event: 1, version: recordVersion, mark_holds: step.type !== 'edit' }, 201);
     }
     if (path === '/api/nanopub/publish') {
       published = 'current';
@@ -181,7 +184,7 @@ test('public tools keep local work while sign-in gates protected actions', async
 
   // Protected actions ask for a sign-in in place, send nothing and keep the work.
   // The example has no definition yet, so the definition field is already open.
-  await userEvent.fill(page.getByLabelText('Variable definition'), 'Keep this variable definition');
+  await userEvent.fill(page.getByRole('textbox', { name: 'Text for the next decomposition' }), 'Keep this variable definition');
   const signInDialog = page.getByRole('dialog', { name: 'Sign in' });
   const cancelSignIn = async () => {
     await signInDialog.getByRole('button', { name: 'Cancel' }).click();
@@ -197,7 +200,7 @@ test('public tools keep local work while sign-in gates protected actions', async
   expect(lookedUp()).toEqual([]);
   expect(recordCalls()).toEqual([]);
   expect(popup).not.toHaveBeenCalled();
-  expect((page.getByLabelText('Variable definition').element() as HTMLTextAreaElement).value).toBe('Keep this variable definition');
+  expect((page.getByRole('textbox', { name: 'Text for the next decomposition' }).element() as HTMLTextAreaElement).value).toBe('Keep this variable definition');
 
   // A failed sign-in keeps the dialog open and clears the password.
   rejectLogin = true;

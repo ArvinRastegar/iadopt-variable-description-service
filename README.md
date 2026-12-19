@@ -43,7 +43,7 @@ You get the parts:
 - Checks the answer against a schema and shows you what is wrong with it
 - Links the parts to controlled vocabularies, where the model chooses from a list of real entries
 - Shows the result as a diagram you can edit, with a list of the parts and a text editor
-- Says whether the variable is already in the [I-ADOPT catalogue](https://github.com/mabablue/catalogue): the same definition, or the closest variable for you to judge, with two more on request
+- Says whether the variable is already in the [I-ADOPT catalogue](https://github.com/mabablue/catalogue): the same definition, or up to three similar variables with their diagrams, which you can open in the workspace
 - Exports SVG, PNG and Turtle, and publishes signed nanopublications with your ORCID iD
 - Has accounts with roles, an audit log and a research export
 

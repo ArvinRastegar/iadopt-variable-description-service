@@ -10,7 +10,8 @@ behavior in ``app.main`` (``_normalize_orcid``, ``_orcid_suffix``) exactly so th
 introducing them changes no output. They are intended for *internal/domain* models;
 they are deliberately NOT attached as mutating validators to request models, because
 that would rewrite caller-supplied values (e.g. ``creator_orcid_id``) before they are
-echoed back into the audit log — a behavior change.
+echoed back into the audit log — a behavior change. ``OrcidId`` only checks the creator
+ORCID of a request and leaves the value as sent.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from __future__ import annotations
 import re
 from typing import Annotated, Optional
 
-from pydantic import Field
+from pydantic import AfterValidator, Field
 
 # --------------------------------------------------------------------------- #
 # Reusable constrained field types
@@ -117,3 +118,16 @@ def canonical_orcid_uri(value: Optional[str]) -> str:
     if _orcid_check_digit(digits[:15]) != digits[15]:
         raise ValueError("The ORCID check digit is invalid.")
     return f"https://orcid.org/{suffix}"
+
+
+def _checked_orcid(value: str) -> str:
+    """Refuse a value :func:`canonical_orcid_uri` refuses, and keep the value as the caller sent it."""
+    canonical_orcid_uri(value)
+    return value
+
+
+OrcidId = Annotated[str, Field(min_length=1), AfterValidator(_checked_orcid)]
+"""The creator ORCID iD of a publication or retraction: a bare iD or an orcid.org URL with a valid check digit.
+
+The request keeps the value as sent, so the audit log shows what the caller gave (see this module's note); the
+creator's metadata takes its canonical URI."""

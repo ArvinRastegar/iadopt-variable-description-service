@@ -23,11 +23,14 @@ export function readJson<T>(key: string, fallback: T): T {
   }
 }
 
-export function writeJson(key: string, value: unknown): void {
+/** False when the browser refuses to store it, as when its storage is full or switched off. */
+export function writeJson(key: string, value: unknown): boolean {
   try {
     window.localStorage.setItem(key, JSON.stringify(value));
+    return true;
   } catch {
     // Storage is a convenience here; failing to save must not break the page.
+    return false;
   }
 }
 

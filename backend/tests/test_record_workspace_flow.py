@@ -36,6 +36,7 @@ class WorkspaceRecordFlowTests(RecordTestCase):
             patch.object(nanopub_router, "NanopubConf", return_value=MagicMock()),
             patch.object(nanopub_router, "Nanopub", return_value=nanopub),
             patch.object(nanopub_router, "add_nanopub_metadata"),
+            patch.object(nanopub_router.nanopub_network, "send", lambda sent: sent.publish()),
         ):
             return self.client.post("/api/nanopub/publish", json=body), nanopub
 
