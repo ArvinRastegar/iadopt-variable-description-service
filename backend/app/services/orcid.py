@@ -7,7 +7,7 @@ and the shared normalization helpers in ``schemas.common`` — never on the nano
 or rdf_ttl services (which depend on it).
 
 The ORCID/URI normalization rules live in ``schemas.common`` (``normalize_orcid`` /
-``orcid_suffix`` / ``canonical_orcid_uri``) and are re-exported here for the rest of the
+``canonical_orcid_uri``) and are re-exported here for the rest of the
 backend.
 """
 
@@ -20,14 +20,12 @@ from typing import Any, Optional, Tuple
 import requests
 
 from ..clients.http import get_http_session
-from ..core.config import settings
 from ..core.text import normalize_text
-from ..schemas.common import canonical_orcid_uri, normalize_orcid, orcid_suffix
+from ..schemas.common import canonical_orcid_uri, normalize_orcid
 
 __all__ = [
     "OrcidUnavailable",
     "normalize_orcid",
-    "orcid_suffix",
     "canonical_orcid_uri",
     "cached_orcid_display_name",
     "extract_orcid_display_name",

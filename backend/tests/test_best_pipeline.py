@@ -42,7 +42,7 @@ from test_records import CLIENT, RecordTestCase
 from app import pipeline
 from app.clients import http as http_client
 from app.core.config import settings
-from app.services import answer_vote, example_retrieval, llm, matrix_finder, measured_prompt, provider_health
+from app.services import answer_vote, example_retrieval, matrix_finder, measured_prompt, provider_health
 from app.services.call_log import CallLog, start_call
 from app.services.prompts import build_prompt, list_prompt_versions, load_examples
 
@@ -969,7 +969,7 @@ def test_a_client_who_leaves_while_answers_are_on_their_way_leaves_no_call_unrec
     assert Counter(session.kinds()) == {"embedding": 1, "finder": 1, "fill": 2, "stream": 1}
 
 
-# --- the legacy path, OpenRouter, the switch the other tests use ------------------------------------ #
+# --- the legacy path, the switch the other tests use ------------------------------------------------ #
 
 
 def test_the_legacy_path_sends_one_request_and_chooses_nothing(psnc, monkeypatch):
@@ -980,22 +980,6 @@ def test_the_legacy_path_sends_one_request_and_chooses_nothing(psnc, monkeypatch
     assert session.requests[0].body["messages"] == [{"role": "user", "content": legacy_prompt(DEFINITION)}]
     assert result["raw_llm_output"] == ANSWER and log.choices() is None
     assert by_fields(log.calls(), "purpose", "status") == [("decomposition", "ok")]
-
-
-def test_openrouter_gets_no_psnc_request(psnc, monkeypatch):
-    session = psnc()
-    seen: List[Dict[str, Any]] = []
-
-    def create(**kwargs: Any) -> Any:
-        seen.append(kwargs)
-        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=ANSWER))], usage=None)
-
-    monkeypatch.setattr(llm, "get_openai_client", lambda: SimpleNamespace(chat=SimpleNamespace(
-        completions=SimpleNamespace(create=create))))
-    log = CallLog()
-    result = pipeline.run_pipeline(DEFINITION, model_provider="openrouter", calls=log)
-    assert session.requests == [] and len(seen) == 1 and result["raw_llm_output"] == ANSWER
-    assert [c.purpose for c in log.calls()] == ["decomposition"] and log.choices() is None
 
 
 def test_the_switch_the_other_tests_use_reaches_both_routes(psnc, monkeypatch):
@@ -1030,7 +1014,7 @@ def setup_fingerprint() -> str:
 
 def test_the_setup_is_named_and_fingerprinted_without_a_request(psnc):
     session = psnc()
-    assert pipeline.prompt_setup("psnc") == (SETUP, setup_fingerprint())
+    assert pipeline.prompt_setup() == (SETUP, setup_fingerprint())
     assert session.requests == []
 
 
@@ -1041,14 +1025,14 @@ def test_the_fingerprint_follows_the_prompt_the_pool_and_the_finder(psnc, monkey
         "measured_example_pool_path": json.dumps(pool(), ensure_ascii=False, indent=1),
         "measured_finder_path": json.dumps(finder_data(), ensure_ascii=False),
     }
-    seen = {pipeline.prompt_setup("psnc")[1]}
+    seen = {pipeline.prompt_setup()[1]}
     for setting, text in changed.items():
         path = tmp_path / f"{setting}.json"
         path.write_text(text, encoding="utf-8")
         with monkeypatch.context() as patched:
             patched.setattr(type(settings), setting, property(lambda self, path=path: path), raising=False)
             pipeline.warmup_assets()
-            setup, fingerprint = pipeline.prompt_setup("psnc")
+            setup, fingerprint = pipeline.prompt_setup()
         assert setup == SETUP and fingerprint not in seen, setting
         seen.add(fingerprint)
 
@@ -1056,9 +1040,8 @@ def test_the_fingerprint_follows_the_prompt_the_pool_and_the_finder(psnc, monkey
 def test_the_legacy_setup_is_unchanged(psnc, monkeypatch):
     session = psnc()
     expected = (f"few-shot:{list_prompt_versions(settings.prompt_dir)[0]}", sha256_text(legacy_prompt("{definition}")))
-    assert pipeline.prompt_setup("openrouter") == expected
     monkeypatch.setattr(settings, "use_measured_configuration", False)
-    assert pipeline.prompt_setup("psnc") == expected and session.requests == []
+    assert pipeline.prompt_setup() == expected and session.requests == []
 
 
 def test_a_broken_pool_or_finder_data_stops_the_start_and_says_what_to_do(measured, monkeypatch, tmp_path, rewarm):

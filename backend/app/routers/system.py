@@ -31,21 +31,21 @@ def readiness_checks() -> Dict[str, bool]:
     Returns:
         A dict of named boolean checks; all true means the service is ready.
     """
+    keys_set = all(
+        {
+            OPENROUTER_MODEL_PROVIDER: bool(settings.openrouter_api_key),
+            PSNC_MODEL_PROVIDER: bool(settings.psnc_api_key),
+        }[provider]
+        for provider in settings.enabled_model_providers
+    )
     return {
         "schema_exists": settings.schema_path.exists(),
         "prompt_dir_exists": settings.prompt_dir.exists(),
         "five_shot_dir_exists": settings.five_shot_dir.exists(),
-        "enabled_provider_keys_set": all(
-            {
-                OPENROUTER_MODEL_PROVIDER: bool(settings.openrouter_api_key),
-                PSNC_MODEL_PROVIDER: bool(settings.psnc_api_key),
-            }[provider]
-            for provider in settings.enabled_model_providers
-        ),
-        # The key keeps its old name: contract fixtures and clients read it. It reports PSNC's key,
-        # which linking needs on PSNC runs; an OpenRouter run's linking needs OpenRouter's
-        # key instead, which this check does not look at.
-        "wikidata_reranker_ready": not settings.enable_wikidata_linking or bool(settings.psnc_api_key),
+        "enabled_provider_keys_set": keys_set,
+        # The key keeps its old name: contract fixtures and clients read it. The model that made a decomposition
+        # chooses its links, with its provider's key, so linking needs the keys the runs need and no other.
+        "wikidata_reranker_ready": not settings.enable_wikidata_linking or keys_set,
     }
 
 

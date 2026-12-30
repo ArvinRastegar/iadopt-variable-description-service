@@ -109,7 +109,7 @@ function getNextLine( tokens, startIndex, endIndex, targetLength ) {
     && (lineLength + tokens[ splitIndex + 1 ].length < targetLength)
   ) {
     splitIndex += 1;
-    lineLength += tokens[ splitIndex + 1 ].length + 1; // account for spaces between tokens
+    lineLength += tokens[ splitIndex ].length + 1; // account for spaces between tokens
   }
 
   // short-circuit: we are using all remaining tokens

@@ -5,7 +5,6 @@ describe.skip( 'property-based testing of width-calculation', function() {
 
   const variants = {
     'equalWidth': null,
-    'proportionalWidth': null,
   };
 
   before( async function(){

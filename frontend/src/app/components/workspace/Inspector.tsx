@@ -183,17 +183,20 @@ function InspectorFor({ item }: { item: ComponentInfo }) {
             <Label htmlFor="inspector-label">Label</Label>
             <Input id="inspector-label" value={fields.label} onChange={(event) => setFields({ ...fields, label: event.target.value })} />
           </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="inspector-iri">IRI</Label>
-            <Input
-              id="inspector-iri"
-              value={fields.iri}
-              placeholder="Blank node"
-              spellCheck={false}
-              className="font-mono text-[12.5px]"
-              onChange={(event) => setFields({ ...fields, iri: event.target.value })}
-            />
-          </div>
+          {/* A constraint is always written as a blank node: it has no vocabulary link. */}
+          {item.role !== 'Constraint' && (
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="inspector-iri">IRI</Label>
+              <Input
+                id="inspector-iri"
+                value={fields.iri}
+                placeholder="Blank node"
+                spellCheck={false}
+                className="font-mono text-[12.5px]"
+                onChange={(event) => setFields({ ...fields, iri: event.target.value })}
+              />
+            </div>
+          )}
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="inspector-description">{isVariable ? 'Definition or comment (optional)' : 'Description (optional)'}</Label>
             <Textarea
@@ -520,11 +523,13 @@ function AddComponentDialog({
                 </p>
               )}
             </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="add-iri">IRI (optional)</Label>
-              <Input id="add-iri" aria-describedby="add-iri-help" spellCheck={false} className="font-mono text-[12.5px]" value={fields.iri} onChange={(event) => setFields({ ...fields, iri: event.target.value })} />
-              <p id="add-iri-help" className="m-0 text-xs text-muted-foreground">Leave it empty for a blank node.</p>
-            </div>
+            {type !== 'Constraint' && (
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="add-iri">IRI (optional)</Label>
+                <Input id="add-iri" aria-describedby="add-iri-help" spellCheck={false} className="font-mono text-[12.5px]" value={fields.iri} onChange={(event) => setFields({ ...fields, iri: event.target.value })} />
+                <p id="add-iri-help" className="m-0 text-xs text-muted-foreground">Leave it empty for a blank node.</p>
+              </div>
+            )}
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="add-description">Description (optional)</Label>
               <Textarea id="add-description" rows={2} value={fields.comment} onChange={(event) => setFields({ ...fields, comment: event.target.value })} />

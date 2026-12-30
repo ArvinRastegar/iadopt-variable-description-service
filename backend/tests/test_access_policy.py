@@ -29,7 +29,7 @@ from database_support import ISSUER, TempDatabaseTestCase, run_cli, sign_in_as
 from test_records import CLIENT, DRAFT, MATRIX, PIPELINE_RESULT
 
 from app import main
-from app.access.dependencies import ROUTE_CAPABILITIES, require
+from app.access.dependencies import ROUTE_CAPABILITIES, AccessRefused, access_refused_response, require
 from app.access.policy import AccessState, Capability, decide
 from app.access.state import access_state
 from app.accounts import AccountStore
@@ -55,7 +55,8 @@ MESSAGE = {
 }
 APPROVAL_MESSAGE = {C.PUBLISH: "Publishing needs an approved account.", C.RETRACT_OWN: "Ask an admin to retract this publication."}
 APPROVAL_FIRST = {
-    **{capability: ("approval_required", "An admin must approve your account first.") for capability in OWN_USE},
+    **{capability: ("approval_required", "An admin must approve your account first. Contact Barbara Magagna at barbara@gofair.foundation.")
+       for capability in OWN_USE},
     C.RETRACT_OWN: ("approval_required", APPROVAL_MESSAGE[C.RETRACT_OWN]),
 }
 RECORDS_DISABLED = "Records need accounts, and authentication is disabled."
@@ -336,6 +337,7 @@ class RequireTests(unittest.TestCase):
 
     def probe(self, stub: AccessState) -> TestClient:
         app = FastAPI()
+        app.add_exception_handler(AccessRefused, access_refused_response)
         for capability in Capability:
             app.add_api_route(f"/probe/{capability.value}", lambda: {"ok": True}, methods=["GET"],
                               dependencies=[Depends(require(capability))])

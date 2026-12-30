@@ -9,7 +9,7 @@ import { navigation, ROHUB_SIGN_OUT_ADDRESS, rohubSignInAddress } from '@/lib/le
 import { safeRedirect } from '@/lib/safeRedirect';
 import { fetchSession, SessionError, signIn, signInAsOwner, type SignInMethod } from '@/shared/api';
 import { Brand } from '@/shared/AppHeader';
-import { OrDivider, OwnerSignInLink, RohubButton } from '@/shared/auth';
+import { AccountContact, OrDivider, OwnerSignInLink, RohubButton } from '@/shared/auth';
 import { ThemeProvider, ThemeToggle } from '@/shared/theme';
 
 /*
@@ -133,6 +133,7 @@ export function LoginPage() {
             </Callout>
           )}
           {withPassword && fields}
+          {withPassword && <AccountContact />}
           {withPassword && withRohub && <OrDivider />}
           {withRohub && <RohubButton size="lg" autoFocus={!withPassword} onClick={() => navigation.leave(rohubSignInAddress(redirect))} />}
           {ownerLink && <OwnerSignInLink open={ownerOpen} onToggle={() => setOwnerOpen((current) => !current)} />}

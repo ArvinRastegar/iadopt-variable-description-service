@@ -26,7 +26,6 @@ from app.records import (
     graph_sha256,
     parse_turtle,
     same_description,
-    turtle_sha256,
 )
 from app.routers import decompose as decompose_router
 from app.routers import nanopub as nanopub_router
@@ -82,8 +81,8 @@ PIPELINE_RESULT = {
 
 class FingerprintTests(unittest.TestCase):
     def test_the_same_graph_in_other_words_has_one_fingerprint(self):
-        self.assertEqual(turtle_sha256(EDITED), turtle_sha256(EDITED_REWRITTEN))
-        self.assertNotEqual(turtle_sha256(DRAFT), turtle_sha256(EDITED))
+        self.assertEqual(graph_sha256(parse_turtle(EDITED)), graph_sha256(parse_turtle(EDITED_REWRITTEN)))
+        self.assertNotEqual(graph_sha256(parse_turtle(DRAFT)), graph_sha256(parse_turtle(EDITED)))
 
     def test_the_core_ignores_publication_metadata_and_a_minted_iri(self):
         def core(turtle):
@@ -135,7 +134,7 @@ class FingerprintTests(unittest.TestCase):
             with self.subTest(message=message):
                 started = time.perf_counter()
                 with self.assertRaisesRegex(ValueError, message):
-                    turtle_sha256(turtle)
+                    graph_sha256(parse_turtle(turtle))
                 self.assertLess(time.perf_counter() - started, 1)
 
 
@@ -158,7 +157,6 @@ class RecordTestCase(unittest.TestCase):
         self.store.session_secret = "test-secret"
         self.store.cookie_secure = False
         self.store.init()
-        core_deps.record_store.init()
         self.bob = self.store.create_user(username="bob", password="password-123")
         self.alice = self.store.create_user(username="alice", password="password-123")
         self.client = TestClient(main.app, headers={"User-Agent": "RecordTest/1.0"})

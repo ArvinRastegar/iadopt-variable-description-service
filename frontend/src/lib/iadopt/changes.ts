@@ -132,10 +132,15 @@ function pairComponents(before: ComponentState[], after: ComponentState[]): numb
 
 const orNull = (value: string) => value || null;
 
+/** A component's IRI apart from the name that publishing replaces: the variable's own, also in front of a part's `#`. */
+const lastingIri = ({ iri, role }: ComponentState) =>
+  iri && (role === 'variable' || iri.includes('#')) ? iri.replace(/^https:\/\/w3id\.org\/iadopt\/variable\/[^#]*/, '') : iri;
+
 /**
  * The changes that turn one snapshot into the other. A system part that only moved between the
  * properties of its system is covered by the system's `change_shape`. A step that changed nothing
- * a component shows, such as prefixes or metadata, gives an empty list.
+ * a component shows, such as prefixes or metadata, or only the names that publishing replaces,
+ * gives an empty list.
  */
 export function diffComponents(before: ComponentState[], after: ComponentState[]): RecordChange[] {
   const pairs = pairComponents(before, after);
@@ -156,7 +161,7 @@ export function diffComponents(before: ComponentState[], after: ComponentState[]
     }
     const was = before[position];
     if (was.label !== now.label) changes.push({ operation: 'relabel', role, component, before: orNull(was.label), after: orNull(now.label) });
-    if (was.iri !== now.iri) changes.push({ operation: 'relink', role, component, before: was.iri, after: now.iri });
+    if (lastingIri(was) !== lastingIri(now)) changes.push({ operation: 'relink', role, component, before: was.iri, after: now.iri });
     if (was.shape !== now.shape) changes.push({ operation: 'change_shape', role, component, before: orNull(was.shape), after: orNull(now.shape) });
     if (was.comment !== now.comment) changes.push({ operation: 'other', role, component, before: orNull(was.comment), after: orNull(now.comment) });
     if (role === 'hasConstraint') {

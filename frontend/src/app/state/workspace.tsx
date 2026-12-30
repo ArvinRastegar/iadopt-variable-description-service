@@ -5,10 +5,11 @@ import { toast } from 'sonner';
 import { toastError } from '@/components/ui/feedback';
 import extract from '@/lib/extract.js';
 import mergeCurrentTurtle from '@/lib/mergeCurrentTurtle.js';
-import { applyPreNanopubSettingsToTurtle } from '@/lib/applyPreNanopubSettingsToTurtle.js';
-import type { Concept, Variable } from '@/model/models.js';
+import { applyPreNanopubSettingsToTurtle, applyPublishedNames, publishedName } from '@/lib/applyPreNanopubSettingsToTurtle.js';
+import { Entity, type Concept, type Variable } from '@/model/models.js';
 import { clientInfo } from '@/lib/clientInfo';
-import { componentName, recordRole, snapshotComponents, type ComponentState } from '@/lib/iadopt/changes';
+import { clip, componentName, recordRole, snapshotComponents, type ComponentState } from '@/lib/iadopt/changes';
+import type { EditedTexts } from '@/lib/iadopt/editing';
 import { DEFAULT_ORDER, layoutVariable, type Layout } from '@/lib/iadopt/layout';
 import { labelOf, listComponents, stableKey, type ComponentInfo } from '@/lib/iadopt/model';
 import { dropTabCopy, readTabCopy, registerWork, saveTabCopy } from '@/lib/leaving';
@@ -154,7 +155,6 @@ interface WorkspaceValue {
   variable: Variable | null;
   layout: Layout | null;
   components: ComponentInfo[];
-  renderError: RenderError | null;
   /** The render error of the Turtle that is visible now, if drawing that text failed. */
   turtleError: RenderError | null;
   rendering: boolean;
@@ -183,7 +183,6 @@ interface WorkspaceValue {
   catalogue: CatalogueCheck;
   /** Check the definition as it is now against the I-ADOPT catalogue. */
   checkCatalogue: () => void;
-  visualize: (turtle: string, options?: { log?: boolean }) => Promise<boolean>;
   /** "Update diagram": draw the visible Turtle and record it as an applied change. */
   applyTurtle: () => Promise<boolean>;
   /**
@@ -192,9 +191,8 @@ interface WorkspaceValue {
    */
   openTurtle: (turtle: string, options?: OpenOptions) => Promise<boolean | null>;
   /** Apply an edit to the model; true when it was saved into the Turtle. */
-  mutate: (change: () => { syncVariableLabels?: boolean; syncVariableDefinition?: boolean } | void) => Promise<boolean>;
+  mutate: (change: () => EditedTexts | void) => Promise<boolean>;
   applyNanopubMetadata: () => Promise<boolean>;
-  reset: () => void;
 
   /** The record of this work, when the signed-in account is recorded. */
   record: RecordState | null;
@@ -219,8 +217,8 @@ interface WorkspaceValue {
    * workspace before it was.
    */
   continuePublished: (latest: LatestPublication, options?: OpenOptions) => Promise<boolean | null>;
-  /** A publication went out: further publications from this work are new versions of it. */
-  publicationDone: (result: PublishResult, recordId: string) => void;
+  /** A publication went out: the work gets the published names, and further publications from it are new versions of it. */
+  publicationDone: (result: PublishResult, recordId: string) => Promise<void>;
   /**
    * A mark of the work shown now: it changes when other work is opened, a decomposition begins, or the definition or
    * Turtle is edited.
@@ -471,13 +469,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           return listComponents(variable).find((item) => item.key === key)?.comp ?? null;
         });
         setVersion((value) => value + 1);
-        if (log) logEvent('visualize', { ttl: source });
+        if (log) logEvent('visualize');
         return true;
       } catch (error) {
         console.error(error);
         if (!latest()) return false;
         const message = error instanceof Error ? error.message : String(error);
-        logEvent('visualize_failed', { ttl: source }, { error: message });
+        logEvent('visualize_failed', {}, { error: message });
         setRenderError({ phase: 'Rendering', message, source });
         return false;
       }
@@ -596,7 +594,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     if (variableRef.current) {
       void relayout(variableRef.current, next);
       // The previous page redrew, and logged, the diagram when the order changed.
-      logEvent('visualize', { ttl: turtleRef.current });
+      logEvent('visualize');
     }
   }, [logEvent, relayout]);
 
@@ -763,26 +761,51 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     return drawn;
   }, [auth.user?.id, clearDiagram, currentStates, keepShownWork, recordApplied, recordRestored, visualize]);
 
-  const publicationDone = React.useCallback((result: PublishResult, recordId: string) => {
+  const publicationDone = React.useCallback(async (result: PublishResult, recordId: string) => {
+    // A decomposition begun just before may have put its result in the work's place, which keeps its own names.
+    if (shownRef.current.draft.record?.id !== recordId) return;
     setUpdate((current) => ({
       recordId,
       head: result.nanopub_url,
       variableUri: result.variable_uri || current?.variableUri || null,
       label: current?.label ?? (variableRef.current ? labelOf(variableRef.current) || null : null),
     }));
-  }, []);
+    const variableUri = result.variable_uri;
+    if (!variableUri) return;
+    // The draft names become the published ones, so that an export names the variable that was published.
+    const draft = turtleRef.current;
+    const published = await applyPublishedNames(draft, variableUri);
+    const variable = variableRef.current;
+    // An edit that is not saved yet stays as it is: the next publication names the work.
+    if (!variable || published === draft || turtleRef.current !== draft || selectionGuard.current) return;
+    // Renamed in place, so that what is selected and checked stays.
+    const draftUri = variable.getIri();
+    const before = listComponents(variable);
+    // The list leaves out the parts of a property or a statistical modifier.
+    const parts = before.flatMap(({ comp }) => (comp instanceof Entity ? Object.values(comp.getComponents()).flat() : []));
+    for (const comp of [...before.map((item) => item.comp), ...parts]) {
+      if (!comp.isBlank()) comp.setIri(publishedName(comp.getIri(), draftUri, variableUri));
+    }
+    const keys = new Map(listComponents(variable).map(({ key }, index) => [before[index].key, key]));
+    setTurtle(published);
+    turtleRef.current = published;
+    setRenderedTurtle(published);
+    void recordApplied({ type: 'metadata', beforeTurtle: draft, before: null, afterTurtle: published, after: currentStates() });
+    await relayout(variable);
+    setChecks((current) => Object.fromEntries(Object.keys(current).map((key) => [keys.get(key) ?? key, true])));
+  }, [currentStates, recordApplied, relayout, setRenderedTurtle]);
 
   /* --------------------------------- edits -------------------------------- */
 
-  const mutate = React.useCallback(async (change: () => { syncVariableLabels?: boolean; syncVariableDefinition?: boolean } | void) => {
+  const mutate = React.useCallback(async (change: () => EditedTexts | void) => {
     const variable = variableRef.current;
     if (!variable) return false;
     const before = turtleRef.current;
     const beforeTurtle = renderedRef.current;
     const beforeStates = snapshotComponents(variable);
-    let result: { syncVariableLabels?: boolean; syncVariableDefinition?: boolean } | void;
+    let edited: EditedTexts | void;
     try {
-      result = change();
+      edited = change();
     } catch (error) {
       toastError('Could not make the change, so nothing was changed. Check the values you entered and try again.', {
         id: 'change-failed',
@@ -793,10 +816,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       return false;
     }
     const seen = clearings.current;
-    const merged = await mergeCurrentTurtle(before, variable, {
-      syncVariableLabels: Boolean(result && result.syncVariableLabels),
-      syncVariableDefinition: Boolean(result && result.syncVariableDefinition),
-    });
+    const merged = await mergeCurrentTurtle(before, variable, edited || undefined);
     if (seen !== clearings.current) return false;
     if (!parsesAsTurtle(merged)) {
       toastError('Your change was not saved, because the Turtle it produced did not parse. Try again, or make the change in the Turtle tab.', { id: 'change-not-saved' });
@@ -844,7 +864,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       const output = await applyPreNanopubSettingsToTurtle(input, settings);
       if (seen !== clearings.current) return false;
       setTurtle(output);
-      logEvent('apply_pre_nanopub_settings', { input_turtle: input, output_turtle: output, settings });
+      logEvent('apply_pre_nanopub_settings', { settings });
       // Redraw for a new IRI; the previous page logged only the apply event here.
       const drawn = await visualize(output, { log: false });
       if (drawn && !sameTurtle(beforeTurtle, output)) {
@@ -859,8 +879,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }
       return true;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      logEvent('apply_pre_nanopub_settings_failed', { input_turtle: input, settings }, { error: message });
+      // A parser may quote a long run of the Turtle, and the log takes small events only.
+      const message = clip(error instanceof Error ? error.message : String(error), 1000);
+      logEvent('apply_pre_nanopub_settings_failed', { settings }, { error: message });
       toastError('Could not add the nanopublication metadata. Check that the Turtle parses in the Turtle tab, then try again.', {
         id: 'nanopub-metadata',
         description: message || undefined,
@@ -1016,7 +1037,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   // `version` changes whenever the model or its layout changes, so it is the dependency here.
   const components = React.useMemo(
-    () => (version >= 0 && variableRef.current ? listComponents(variableRef.current) : []),
+    () => (variableRef.current ? listComponents(variableRef.current) : []),
     [version],
   );
   const keyByComp = React.useMemo(() => new Map(components.map((item) => [item.comp, item.key])), [components]);
@@ -1060,8 +1081,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     if (result.ok && generation === generationRef.current) openedMark.current = null;
     return result;
   }, [components, currentStates, recordBest]);
-
-  const publicationRefused = React.useCallback((reason: 'outdated' | 'gone') => recordRefused(reason), [recordRefused]);
 
   /* --------------------------------- drafts -------------------------------- */
 
@@ -1165,7 +1184,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     variable: variableRef.current,
     layout,
     components,
-    renderError,
     turtleError: renderError && sameTurtle(renderError.source, turtle) ? renderError : null,
     rendering,
     order,
@@ -1184,18 +1202,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     stopDecomposition,
     catalogue,
     checkCatalogue,
-    visualize,
     applyTurtle,
     openTurtle,
     mutate,
     applyNanopubMetadata,
-    reset,
     // Another account's record (a draft left in this browser) is not this person's.
     record: ownRecord,
     markStatus: markStatusOf(ownRecord, renderedTurtle, recorder.pendingMetadata),
     markBest,
     preparePublication,
-    publicationRefused,
+    publicationRefused: recordRefused,
     update: activeUpdate,
     contentMark,
     continuePublished,

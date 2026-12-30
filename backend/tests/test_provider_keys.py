@@ -26,6 +26,7 @@ import zipfile
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import product
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 from unittest.mock import patch
@@ -43,7 +44,7 @@ from app.core.config import settings
 from app.core.logging import KeysFilter
 from app.core.provider_keys import REDACTED, without_keys
 from app.core.state import app_state
-from app.services import entity_linking, label_comment, llm, provider_health
+from app.services import answer_vote, entity_linking, label_comment, llm, provider_health
 from app.services.call_log import MAX_ERROR_CHARS
 from app.services.vocabularies import Candidate
 
@@ -197,7 +198,6 @@ class RunTestCase(TempDatabaseTestCase, KeyTestCase):
         TempDatabaseTestCase.setUp(self)
         KeyTestCase.setUp(self)
         self.store.init()
-        self.records.init()
         self.store.create_user(username="bob", password="password-123")
         self.browser, self.admin = self.client(), self.client()
         self.login(self.browser, "bob")
@@ -342,20 +342,23 @@ class UsableKeyTests(KeyTestCase):
 
 class RefusedRunTests(RunTestCase):
     def test_a_decomposition_ends_before_any_request_and_nothing_shows_the_key(self):
+        self.replace(answer_vote, "ANSWERS", 3)  # as in production
         for provider, name, key in CASES:
-            for route in ROUTES:
-                with self.subTest(name, provider=provider, route=route), self.key(provider, key):
+            said = f"The API key for {dict(psnc='PSNC', openrouter='OpenRouter')[provider]} doesn't work: {MESSAGES[provider]}"
+            for route, measured in product(ROUTES, (True, False)):  # the best pipeline, and the older prompt
+                with self.subTest(name, provider=provider, route=route, measured=measured), self.key(provider, key), \
+                        patch.object(settings, "use_measured_configuration", measured):
                     with captured(as_configured=False) as out:
                         response = self.post(provider, route)
                     if route == JSON_ROUTE:
-                        self.assertEqual((response.status_code, response.json()), (500, {"detail": MESSAGES[provider]}))
+                        self.assertEqual((response.status_code, response.json()), (500, {"detail": said}))
                     else:
                         self.assertEqual(response.status_code, 200)
-                        self.assertEqual(json.loads(response.text), {"type": "error", "detail": MESSAGES[provider]})
+                        self.assertEqual(json.loads(response.text), {"type": "error", "detail": said})
                     self.assert_nowhere(response.text, str(response.headers), out.getvalue())
                     run, audit = self.last("record_runs"), self.last("audit_events")
-                    self.assertEqual((run["status"], run["error"], run["provider"]), ("error", MESSAGES[provider], provider))
-                    self.assertEqual((audit["status_code"], audit["error"]), (500, MESSAGES[provider]))
+                    self.assertEqual((run["status"], run["error"], run["provider"]), ("error", said, provider))
+                    self.assertEqual((audit["status_code"], audit["error"]), (500, said))
         self.assertEqual((self.provider.keys, self.calls()), ([], []))
         self.assert_nowhere(self.stored())
 
@@ -370,8 +373,7 @@ class RefusedRunTests(RunTestCase):
                     result = self.final(response)
                     self.assertFalse([field for field in result["enriched_json"] if "URI" in field])
                     self.assertIn(f"Entity linking failed: {MESSAGES[provider]}", out.getvalue())
-                    if provider == "psnc":  # on OpenRouter the decomposition brings its own label
-                        self.assertEqual(result["parsed_json"]["label"], "air temperature")
+                    self.assertEqual(result["parsed_json"]["label"], "air temperature")
                     self.assertEqual({call["purpose"] for call in self.calls()[before:]}, {"decomposition"} if route == STREAM_ROUTE else set())
                     self.assert_nowhere(response.text, out.getvalue())
         self.assertEqual(self.provider.keys, [])

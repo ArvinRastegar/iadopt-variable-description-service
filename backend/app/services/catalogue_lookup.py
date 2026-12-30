@@ -20,8 +20,9 @@ nanopublication never changes. A variable's text is its ``skos:definition``, els
   on another scale, so it has its own cutoff and its own vectors, and the two are never compared.
 - When no provider gives vectors, the same-definition check still answers and the answer says why nothing similar is
   listed. When the network cannot list the catalogue, the last list is used and the answer says so; with no list
-  yet, the lookup raises the network's problem. An empty list, or one that leaves out most of the last one, counts
-  as such a problem, as it does for the catalogue's export; variables listed but not read are named as missing.
+  yet, the lookup raises the network's problem. An empty list, or one that leaves out much of the last one, counts
+  as such a problem and is logged; the shorter one is believed when the network gives it a second time. Variables
+  listed but not read are named as missing.
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 import requests
 from rdflib import Literal, URIRef
@@ -89,8 +90,9 @@ missing: the list before it (or the incomplete one) is used meanwhile, or, with 
 MAX_SHRINK = 0.2
 MAX_REMOVE_ANYWAY = 5
 """An answer that leaves out more than :data:`MAX_SHRINK` of the variables listed before, and more than
-:data:`MAX_REMOVE_ANYWAY` of them, is not believed, nor is an empty one: a query instance that is still loading can
-answer with part of the list. The catalogue's export refuses the same answers (``scripts/export_nanopubs.py``)."""
+:data:`MAX_REMOVE_ANYWAY` of them, is not believed the first time, nor is an empty one ever: a query instance that is
+still loading can answer with part of the list. The same shorter list a second time is believed: that many variables
+were retracted or replaced. The catalogue's export refuses the same answers (``scripts/export_nanopubs.py``)."""
 
 EMPTY = "The nanopublication network listed no variables for the I-ADOPT catalogue; it may still be loading."
 SHRUNK = (
@@ -126,7 +128,8 @@ def match_key(text: str) -> str:
 
     Kept are letters and digits; ``<``, ``>``, ``≤``, ``≥``, ``±`` and ``%`` wherever they are; and ``.``, ``,``,
     ``:``, ``/``, ``+``, ``-``, a minus sign or an en dash next to a digit (spaces aside), the last two as ``-``. So
-    "kg m-2" and "kg m2", "> 20 °C" and "< 20 °C", or "1.5 m" and "15 m" stay apart. It is the lab's
+    "kg m-2" and "kg m2", "> 20 °C" and "< 20 °C", or "1.5 m" and "15 m" stay apart. A full stop at the very end only
+    ends the sentence, after a digit too ("mass of PM10."). But for that it is the lab's
     ``digit_safe_key`` (``iadopt-lab/few-shot-selection/guided/existing_variable_test.py``).
 
     Args:
@@ -136,6 +139,8 @@ def match_key(text: str) -> str:
         The key; two definitions are the same when their keys are equal and not empty.
     """
     chars = [ch for ch in unicodedata.normalize("NFKC", text).casefold() if not ch.isspace()]
+    if chars and chars[-1] == ".":
+        chars.pop()
     kept = []
     for i, ch in enumerate(chars):
         near = (i > 0 and chars[i - 1].isdigit()) or (i + 1 < len(chars) and chars[i + 1].isdigit())
@@ -236,6 +241,8 @@ _problem: Optional[NetworkProblem] = None
 _failed: Optional[NetworkProblem] = None
 _failed_until = 0.0
 """With no list yet: the network's last problem, raised again until then without asking."""
+_doubted: Optional[Set[str]] = None
+"""What the network listed last when that left out too much to be believed (:data:`MAX_SHRINK`)."""
 _read: Dict[str, Optional[CatalogueVariable]] = {}
 """Every nanopublication read, by URI; ``None`` for one without a variable that has a text."""
 _vectors: Dict[Tuple[str, str], Tuple[float, ...]] = {}
@@ -246,9 +253,9 @@ _api_urls: Dict[str, str] = {}
 
 def clear_cache() -> None:
     """Forget the list, the variables read and their vectors (for tests)."""
-    global _listing, _fresh_until, _problem, _failed, _failed_until
+    global _listing, _fresh_until, _problem, _failed, _failed_until, _doubted
     with _list_lock, _embed_lock:
-        _listing, _fresh_until, _problem, _failed, _failed_until = None, 0.0, None, None, 0.0
+        _listing, _fresh_until, _problem, _failed, _failed_until, _doubted = None, 0.0, None, None, 0.0, None
         _read.clear()
         _vectors.clear()
         _api_urls.clear()
@@ -299,9 +306,10 @@ def _list_now(before: Optional[Listing]) -> Tuple[Listing, Optional[NetworkProbl
 
     Raises:
         NetworkProblem: When the query service or the registry cannot answer, also when no listed variable can be
-            read; and, as a ``bad_answer`` of the query service's, when the answer lists no variable or leaves out
-            most of those of the list ``before``, which the catalogue's export does not believe either.
+            read; and, as a ``bad_answer`` of the query service's, when the answer lists no variable, or leaves out
+            much of the list ``before`` (:data:`MAX_SHRINK`) and is not the same as the last such answer.
     """
+    global _doubted
     state = nanopub_network.chain_states([CATALOGUE_QUERY])[CATALOGUE_QUERY]
     query = state.head or CATALOGUE_QUERY  # retracted or forked: the one named, as the catalogue's export does
     url = _api_urls.get(query)
@@ -311,11 +319,16 @@ def _list_now(before: Optional[Listing]) -> Tuple[Listing, Optional[NetworkProbl
     rows = nanopub_network.api_rows(url, what=WHAT)
     uris = [uri for uri in dict.fromkeys(row.get("np", "").strip() for row in rows) if nanopub_network.NANOPUB_URI.match(uri)]
     if not uris:
+        logger.warning("Catalogue lookup: the new list isn't used: %s", EMPTY)
         raise NetworkProblem("query", "bad_answer", EMPTY)
     if before is not None:
         gone = len(set(before.listed) - set(uris))
-        if gone > max(MAX_REMOVE_ANYWAY, MAX_SHRINK * len(before.listed)):
-            raise NetworkProblem("query", "bad_answer", SHRUNK.format(gone=gone, before=len(before.listed)))
+        if gone > max(MAX_REMOVE_ANYWAY, MAX_SHRINK * len(before.listed)) and set(uris) != _doubted:
+            _doubted = set(uris)
+            shrunk = SHRUNK.format(gone=gone, before=len(before.listed))
+            logger.warning("Catalogue lookup: the new list isn't used: %s", shrunk)
+            raise NetworkProblem("query", "bad_answer", shrunk)
+    _doubted = None
     missing = [uri for uri in uris if uri not in _read]
     problems: List[NetworkProblem] = []
     if missing:
@@ -393,7 +406,9 @@ def _headers(embedder: Embedder) -> Dict[str, str]:
         return psnc_chat_headers() if embedder is PSNC else openrouter_chat_headers()
     except RuntimeError as error:
         logger.warning("Catalogue lookup: embedding request to %s not sent: %s", embedder.name, without_keys(error))
-        raise NoVectors("not_configured", f"{embedder.name} isn't set up on this service.", embedder.source) from None
+        key = settings.psnc_api_key if embedder is PSNC else settings.openrouter_api_key
+        why = f"The API key for {embedder.name} doesn't work." if key else f"{embedder.name} isn't set up on this service."
+        raise NoVectors("not_configured", why, embedder.source) from None
 
 
 def _post(embedder: Embedder, texts: Sequence[str], timeout: float) -> requests.Response:

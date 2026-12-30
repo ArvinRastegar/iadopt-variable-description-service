@@ -18,6 +18,8 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+from rdflib import Graph, URIRef
+
 from ..core.config import settings
 from ..core.text import lookup_key, normalize_text, ttl_quote
 from .vocabularies import quantity_vocabulary_iri
@@ -59,6 +61,22 @@ def variable_part_fragment(iri: str) -> Optional[str]:
     if not iri.startswith(IADOPT_VARIABLE_BASE) or "#" not in iri:
         return None
     return iri.split("#", 1)[1]
+
+
+def shown_label(graph: Graph, subject: URIRef, *predicates: URIRef) -> Optional[str]:
+    """Return the label the page shows for a resource, whatever the order of its labels in the Turtle.
+
+    English comes first, then a label without a language, another English such as en-GB, and the first language by
+    name. Of two labels in one language, the one under the predicate named first counts.
+    """
+    labels: List[Tuple[int, str, int, str]] = []
+    for place, predicate in enumerate(predicates):
+        for label in graph.objects(subject, predicate):
+            if text := str(label).strip():
+                language = (getattr(label, "language", None) or "").lower()
+                rank = 0 if language == "en" else 1 if not language else 2 if language.startswith("en-") else 3
+                labels.append((rank, language, place, text))
+    return min(labels)[-1] if labels else None
 
 
 def linked_entity_iri(uri: Optional[str]) -> Optional[str]:
@@ -122,6 +140,8 @@ def make_created_literal() -> str:
 def format_main_label(pref_label: str) -> str:
     """Capitalize the preferred label into a human-readable main label.
 
+    A first word with a capital letter further on, such as pH, eDNA or mRNA, keeps its own spelling.
+
     Args:
         pref_label: The LLM-proposed preferred label.
 
@@ -131,6 +151,9 @@ def format_main_label(pref_label: str) -> str:
     pref_label = normalize_text(pref_label)
     if not pref_label:
         return "Generated variable"
+    first_word = re.split(r"\W", pref_label, maxsplit=1)[0]
+    if any(letter.isupper() for letter in first_word[1:]):
+        return pref_label
     return pref_label[:1].upper() + pref_label[1:]
 
 

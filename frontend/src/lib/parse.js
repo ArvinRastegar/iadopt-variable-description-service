@@ -1,31 +1,4 @@
 import N3 from 'n3';
-import {RdfXmlParser} from 'rdfxml-streaming-parser';
-
-/**
- * parse a given RDF-string into a graph store
- * @param   {String}              content  RDF-compliant data
- * @returns {Promise.<N3.Store>}           N3-store with parsed data
- */
-export async function parseRDF( content ) {
-
-  try {
-
-    // first attempt: N3 (Turtle, TriG, N-Triples, N-Quads, RDF* and Notation3 (N3))
-    return parseRDFN3( content );
-
-  } catch (e) {
-    try {
-
-      // second attempt: RDF/XML
-      return parseRDFXML( content );
-
-    } catch {
-      throw Exception( 'Unable to parse file content' );
-    }
-  }
-
-}
-
 
 /**
  * @typedef  {Object} ParseResponse
@@ -36,10 +9,11 @@ export async function parseRDF( content ) {
 
 /**
  * parse a given RDF-string into a graph store using N3 parser
+ * (Turtle, TriG, N-Triples, N-Quads, RDF* and Notation3)
  * @param   {String}              content  RDF-compliant data
  * @returns {Promise.<ParseResponse>}      parsed data
  */
-function parseRDFN3( content ) {
+export function parseRDF( content ) {
   return new Promise( (resolve, reject) => {
     const parser = new N3.Parser();
     const store = new N3.Store();
@@ -65,33 +39,5 @@ function parseRDFN3( content ) {
                     }
 
                   });
-  });
-}
-
-
-
-/**
- * parse a given RDF-string into a graph store using RDF/XML parser
- * @param   {String}              content  RDF-compliant data
- * @returns {Promise.<ParseResponse>}           N3-store with parsed data
- */
-function parseRDFXML( content ) {
-  return new Promise( (resolve, reject) => {
-
-    // store for result
-    const store = new N3.Store();
-
-    // setup parser
-    const parser = new RdfXmlParser();
-    parser
-      .on( 'error', reject )
-      .on( 'data', (quad) => store.add( quad ) )
-      // TODO integrate prefixes
-      .on( 'end', () => resolve({ store, prefixes: {} }) );
-
-    // pipe content
-    parser.write( content );
-    parser.end();
-
   });
 }

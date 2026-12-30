@@ -69,7 +69,7 @@ endpoints:
       - "[STATUS] < 500"
     alerts:
       - type: mattermost
-        description: "Watches PSNC's model API from the cluster, without a key. Failing means no connection, a TLS hang or a 5xx: measured-setup runs then fall back to OpenRouter, and only PSNC can fix it."
+        description: "Watches PSNC's model API from the cluster, without a key. Failing means no connection, a TLS hang or a 5xx: runs on the default model then go to OpenRouter, runs on PSNC's other models fail, and only PSNC can fix it."
 
   - name: OpenRouter fallback model
     group: Outside services
@@ -83,6 +83,33 @@ endpoints:
       - type: mattermost
         failure-threshold: 2
         description: "Watches OpenRouter's providers for the fallback model qwen/qwen3.8-27b. Failing means OpenRouter did not answer or lists none."
+
+  - name: OpenRouter fallback embedder
+    group: Outside services
+    # The backend's FALLBACK_EMBEDDING_MODEL (backend/app/services/catalogue_lookup.py): change both together.
+    url: "https://openrouter.ai/api/v1/models/qwen/qwen3-embedding-8b/endpoints"
+    interval: 5m
+    conditions:
+      - "[STATUS] == 200"
+      - "len([BODY].data.endpoints) > 0"
+    alerts:
+      - type: mattermost
+        failure-threshold: 2
+        description: "Watches OpenRouter's providers for the fallback embedding model qwen/qwen3-embedding-8b. Failing means OpenRouter did not answer or lists none: Similar variables then finds no similar ones while PSNC is out."
+
+  - name: ORCID
+    group: Outside services
+    # Asked as the backend asks for a creator's public name, with the iD of ORCID's own example person.
+    url: "https://orcid.org/0000-0002-1825-0097"
+    interval: 5m
+    headers:
+      Accept: "application/ld+json, application/json;q=0.9, text/html;q=0.8"
+    conditions:
+      - "[STATUS] == 200"
+    alerts:
+      - type: mattermost
+        failure-threshold: 2
+        description: "Watches ORCID's registry, where publishing and retracting look up the creator's name. Failing means both can be refused until ORCID answers again."
 
   - name: Nanopub registry
     group: Outside services
@@ -120,7 +147,7 @@ external-endpoints:
       - type: mattermost
         failure-threshold: 1
         success-threshold: 1
-        description: "Watches the runs PSNC answers. Failing means PSNC could be reached but gave a run nothing usable, so the run went on with the OpenRouter fallback, which costs credit and is not measured; the admin page's Monitoring card says more."
+        description: "Watches the runs PSNC answers. Failing means PSNC could be reached but gave a run nothing usable, or the API key for PSNC doesn't work, so the run went on with the OpenRouter fallback, which costs credit and is not measured; the admin page's Monitoring card says more."
 
   - name: Runs finish
     group: Runs

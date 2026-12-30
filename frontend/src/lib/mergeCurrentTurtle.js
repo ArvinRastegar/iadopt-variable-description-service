@@ -4,7 +4,7 @@ import { parseRDF } from './parse';
 import { NS } from './extract';
 
 const { DataFactory, Writer, Store } = N3;
-const { namedNode, quad } = DataFactory;
+const { literal, namedNode, quad } = DataFactory;
 
 const RDF_TYPE = namedNode( NS.rdf + 'type' );
 const RDFS_LABEL = namedNode( NS.rdfs + 'label' );
@@ -12,6 +12,7 @@ const RDFS_COMMENT = namedNode( NS.rdfs + 'comment' );
 const SKOS_PREF_LABEL = namedNode( NS.skos + 'prefLabel' );
 const SKOS_ALT_LABEL = namedNode( NS.skos + 'altLabel' );
 const SKOS_DEFINITION = namedNode( NS.skos + 'definition' );
+const RDFS_DESCRIPTION = namedNode( NS.rdfs + 'description' );
 const VARIABLE_CLASS = NS.iop + 'Variable';
 
 const MANAGED_TYPE_IRIS = new Set([
@@ -105,36 +106,46 @@ function serializeStore( store, prefixes ) {
   } );
 }
 
-function synchronizeVariableSkosLabels( store, updatedStore, variableTerm ) {
-  for( const predicate of [ SKOS_PREF_LABEL, SKOS_ALT_LABEL ] ) {
-    store.removeQuads( store.getQuads( variableTerm, predicate, null, null ) );
-  }
+/** The language of a label or description, '' for none, as the model keeps it: an IRI in its place has none either. */
+const languageOf = (entry) => entry.object.language ?? '';
 
-  const updatedLabel = updatedStore.getQuads( variableTerm, RDFS_LABEL, null, null )[0]?.object;
-  if( !updatedLabel ) {
-    return;
+/**
+ * Keep the labels and descriptions of the components that stay as the file has them, in all their languages.
+ * Only the text that was edited is taken from the updated graph, in the language it was edited in.
+ */
+function keepUneditedTexts( store, updatedStore, subjects, edited ) {
+  for( const iri of subjects ) {
+    for( const [ field, predicate ] of [ [ 'label', RDFS_LABEL ], [ 'comment', RDFS_COMMENT ] ] ) {
+      const texts = store.getQuads( iri, predicate, null, null );
+      if( texts.length === 0 ) {
+        continue;
+      }
+      const language = edited.comp?.getIri() === iri ? edited[ field ] : null;
+      const unedited = (entry) => languageOf( entry ) !== language;
+      updatedStore.removeQuads( updatedStore.getQuads( iri, predicate, null, null ).filter( unedited ) );
+      updatedStore.addQuads( texts.filter( unedited ) );
+    }
   }
-
-  store.addQuad( quad( variableTerm, SKOS_PREF_LABEL, updatedLabel ) );
-  store.addQuad( quad( variableTerm, SKOS_ALT_LABEL, updatedLabel ) );
 }
 
-function synchronizeVariableDefinition( store, updatedStore, variableTerm ) {
-  store.removeQuads( store.getQuads( variableTerm, SKOS_DEFINITION, null, null ) );
-
-  const updatedComment = updatedStore.getQuads( variableTerm, RDFS_COMMENT, null, null )[0]?.object;
-  if( !updatedComment ) {
-    return;
+/** Replace what a subject has under a predicate in one language ('' for none); an empty text only removes it. */
+function replaceText( store, subject, predicate, language, text ) {
+  store.removeQuads(
+    store.getQuads( subject, predicate, null, null ).filter( (entry) => languageOf( entry ) === language )
+  );
+  if( text ) {
+    store.addQuad( quad( subject, predicate, literal( text, language || undefined ) ) );
   }
-
-  store.addQuad( quad( variableTerm, SKOS_DEFINITION, updatedComment ) );
 }
 
-export default async function mergeCurrentTurtle(
-  currentTurtle,
-  variable,
-  { syncVariableLabels = false, syncVariableDefinition = false } = {}
-) {
+/**
+ * Write the edited model back into the Turtle it was read from
+ * @param   {string}                                  currentTurtle
+ * @param   {import('../model/models').Variable}      variable
+ * @param   {import('./iadopt/editing').EditedTexts}  [edited]  the label or description that was edited, if any
+ * @returns {Promise.<string>}
+ */
+export default async function mergeCurrentTurtle( currentTurtle, variable, edited = {} ) {
   const currentContent = currentTurtle?.trim();
   if( !currentContent ) {
     return toTurtle( variable );
@@ -152,6 +163,14 @@ export default async function mergeCurrentTurtle(
     const currentManagedSubjects = collectManagedSubjects( currentStore, getFirstVariableTerm( currentStore ) );
     const updatedManagedSubjects = collectManagedSubjects( updatedStore, getFirstVariableTerm( updatedStore ) );
 
+    // Blank nodes are new in every parse, so only components with an IRI are in both.
+    keepUneditedTexts(
+      currentParsed.store,
+      updatedStore,
+      [ ... updatedManagedSubjects ].filter( (subject) => currentManagedSubjects.has( subject ) ),
+      edited
+    );
+
     // Remove only the triples the visualizer is authoritative for, so backend-added metadata stays untouched.
     for( const quad of currentStore.getQuads( null, null, null, null ) ) {
       if( isManagedQuad( quad, currentManagedSubjects ) ) {
@@ -166,25 +185,47 @@ export default async function mergeCurrentTurtle(
       }
     }
 
-    // A manual edit of the Variable label is an explicit user override. Keep all three public
-    // label predicates aligned, while leaving formula-generated SKOS labels untouched for edits
-    // to components, constraints, descriptions, or IRIs.
-    if( syncVariableLabels ) {
-      synchronizeVariableSkosLabels(
-        currentStore,
-        updatedStore,
-        getFirstVariableTerm( updatedStore )
-      );
+    if( edited.comp === variable ) {
+      const variableTerm = getFirstVariableTerm( updatedStore );
+
+      // A manual edit of the Variable label is an explicit user override. Keep all three public
+      // label predicates aligned, while leaving formula-generated SKOS labels untouched for edits
+      // to components, constraints, descriptions, or IRIs.
+      if( edited.label != null ) {
+        for( const predicate of [ SKOS_PREF_LABEL, SKOS_ALT_LABEL ] ) {
+          replaceText( currentStore, variableTerm, predicate, edited.label, variable._label[ edited.label ] );
+        }
+      }
+
+      // The Variable's description is published as both rdfs:comment and skos:definition, and the editor
+      // has one field for the two. A manual edit of it replaces both, so neither keeps the old text.
+      if( edited.comment != null ) {
+        replaceText( currentStore, variableTerm, SKOS_DEFINITION, edited.comment, variable._comment[ edited.comment ] );
+      }
     }
 
-    // The Variable's description is published as both rdfs:comment and skos:definition, and the editor
-    // has one field for the two. A manual edit of it replaces both, so neither keeps the old text.
-    if( syncVariableDefinition ) {
-      synchronizeVariableDefinition(
-        currentStore,
-        updatedStore,
-        getFirstVariableTerm( updatedStore )
-      );
+    // The edited component, where it is written with its IRI: a constraint never is.
+    if( updatedManagedSubjects.has( edited.comp?.getIri() ) ) {
+      const { comp, label, comment } = edited;
+      const term = namedNode( comp.getIri() );
+
+      // Another place that uses the same component may have written its old text instead.
+      replaceText( currentStore, term, RDFS_LABEL, label, comp._label[ label ] );
+      replaceText( currentStore, term, RDFS_COMMENT, comment, comp._comment[ comment ] );
+
+      // The page reads these too, so an edited text also replaces the old one there. A link is no text, and stays.
+      for( const [ predicate, language, texts ] of [
+        [ SKOS_PREF_LABEL, label, comp._label ],
+        [ SKOS_DEFINITION, comment, comp._comment ],
+        [ RDFS_DESCRIPTION, comment, comp._comment ],
+      ] ) {
+        const old = currentStore.getQuads( term, predicate, null, null )
+          .filter( ({ object }) => object.termType === 'Literal' && object.language === language );
+        currentStore.removeQuads( old );
+        if( old.length > 0 && texts[ language ] ) {
+          currentStore.addQuad( quad( term, predicate, literal( texts[ language ], language || undefined ) ) );
+        }
+      }
     }
 
     return await serializeStore( currentStore, {

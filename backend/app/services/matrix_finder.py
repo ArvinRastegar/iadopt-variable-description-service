@@ -13,9 +13,8 @@ answers named the right matrix in 82% of the variables.
   the most similar last, as the lab's ``knowledge.nearest_last`` orders them.
 - :func:`read_answer` reads an answer as strictly as the lab's ``knowledge.requested`` and
   ``walk.facts_from_direct``: anything else states nothing.
-- :func:`find_matrix` sends the request (temperature 0, at most 700 answer tokens, 20 seconds, no retry) to PSNC, or to
-  OpenRouter on the fallback (``pipeline``), and records it as a call of the purpose ``matrix``, each failure named for
-  what it is.
+- :func:`find_matrix` sends the request (temperature 0, at most 700 answer tokens, 20 seconds, no retry) to the run's
+  provider, PSNC or OpenRouter, and records it as a call of the purpose ``matrix``, each failure named for what it is.
 """
 
 from __future__ import annotations
@@ -58,9 +57,6 @@ _WORDS = re.compile(r"[a-z0-9]+")
 def not_a_completion(provider: str) -> str:
     """The failure of a body that is no chat completion with a choice, from the provider so named."""
     return f"matrix finder answer is not a chat completion. {provider}'s answer is not in the expected form."
-
-
-NOT_A_COMPLETION = not_a_completion("PSNC")
 
 
 @dataclass(frozen=True)
@@ -277,8 +273,8 @@ def find_matrix(
 ) -> MatrixFinding:
     """Ask the finder once and read the matrix decision of its answer.
 
-    The request goes to the chat completions of the run's provider, PSNC or OpenRouter on the fallback
-    (``pipeline``), with the finder's settings (temperature 0, top_p 1, at most 700 answer tokens, reasoning off), 5
+    The request goes to the chat completions of the run's provider, PSNC or OpenRouter, with the finder's settings
+    (temperature 0, top_p 1, at most 700 answer tokens, reasoning off), 5
     seconds to connect, 20 to answer, and no retry. It is recorded as a call of the purpose ``matrix``: ``ok`` when its
     answer states a decision, ``unusable`` when the model answered but not with the requested JSON, ``error`` when no
     answer came: also when the provider's body is not a chat completion with a choice, or no usable key or a paused

@@ -63,6 +63,8 @@ let answers: Array<() => Response | Promise<Response>> = [];
 let decompositions = 0;
 /** The nanopublications the page read, in order. */
 let resolved: string[] = [];
+/** The listed variables that cannot be read, each with the answer to reading it. */
+let unread = new Map<string, () => Response>();
 /** The listed variable that is the account's own, and the answer for its latest version. */
 let yours: string | null = null;
 let latest: (() => Promise<Response>) | null = null;
@@ -94,6 +96,7 @@ beforeEach(async () => {
   answers = [];
   decompositions = 0;
   resolved = [];
+  unread = new Map();
   yours = null;
   latest = null;
   decomposition = null;
@@ -119,6 +122,8 @@ beforeEach(async () => {
     if (path === '/api/publications/resolve') {
       const reference = JSON.parse(String(options.body)).reference as string;
       resolved.push(reference);
+      const failure = unread.get(reference);
+      if (failure) return failure();
       const { n, label } = published.get(reference) ?? { n: 0, label: 'unknown' };
       return json({
         nanopub_uri: reference, status: 'current', head: reference,
@@ -231,6 +236,26 @@ test('each listed variable has its diagram, folded until it is opened, as the ne
   expect(diagram.element().querySelectorAll('a')).toHaveLength(0);
   // Read once each (strict mode reads them twice in development).
   expect([...new Set(resolved)]).toEqual(listedNow.map((listed) => listed.nanopub_uri));
+});
+
+test('a listed variable that cannot be read says why it does not open', async () => {
+  const listedNow = ['Sea water temperature', 'Sea surface temperature', 'Deep sea temperature', 'Sea ice temperature'].map((label, index) => entry(index + 1, label));
+  unread.set(listedNow[0].nanopub_uri, () => json({ detail: 'The network does not have this variable.' }, 502));
+  // The page a proxy answers with while the service restarts, and a dropped connection.
+  unread.set(listedNow[1].nanopub_uri, () => new Response('<html>\r\n<head><title>502 Bad Gateway</title></head>\r\n</html>', { status: 502 }));
+  unread.set(listedNow[2].nanopub_uri, () => { throw new TypeError('Failed to fetch'); });
+  answers.push(found({ nearest: listedNow, similar: true }));
+  await decompose('Temperature of the sea');
+  await openSimilar();
+  const row = (index: number) => tab().getByRole('listitem').nth(index);
+  await expect.element(row(3).getByRole('button', { name: 'Open in workspace' })).toBeEnabled();
+  // Beside the button, not only in the folded diagram.
+  const reasons = ['The network does not have this variable.', 'Could not open the link.', 'Could not reach the service. Check the connection and try again.'];
+  for (const [index, reason] of reasons.entries()) {
+    await expect.element(row(index).getByText(reason).last()).toBeVisible();
+    await expect.element(row(index).getByRole('button', { name: 'Open in workspace' })).toBeDisabled();
+    expect(row(3).getByText(reason).query()).toBeNull();
+  }
 });
 
 /** The drafts kept on this device, as Publications lists them. */

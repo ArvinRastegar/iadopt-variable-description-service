@@ -291,31 +291,21 @@ def openrouter_embedding() -> Outcome:
 
 
 def openrouter_chat(model: str) -> Outcome:
-    """Ask an OpenRouter chat model, with reasoning off the way the decomposition switches it off there."""
-    body = {
-        "model": model,
-        "messages": [{"role": "user", "content": PROMPT}],
-        "stream": False,
-        "temperature": 0,
-        "max_tokens": ANSWER_TOKENS,
-        "reasoning": {"effort": "none"},
-    }
-    return ask(OPENROUTER, "Chat request", openrouter_chat_completions_url(), openrouter_chat_headers, body, has_reply)
+    """Ask an OpenRouter chat model, with reasoning off the way the decomposition switches it off there.
 
-
-def openrouter_fallback(model: str) -> Outcome:
-    """Ask the fallback's model, with the limits of the fallback's own requests.
-
-    The ``top_p`` and ``max_tokens`` are those of ``llm.build_measured_openrouter_kwargs``, so that OpenRouter
-    refusing them shows here too. The reply asked for is still one word; ``max_tokens`` is a limit, not a charge.
+    While the measured configuration is on, the ``top_p`` and ``max_tokens`` are those of a run's own requests
+    (``llm.build_measured_openrouter_kwargs``), so that OpenRouter refusing them shows here too. The reply asked for
+    is still one word; ``max_tokens`` is a limit, not a charge.
     """
+    limits: Dict[str, Any] = {"max_tokens": ANSWER_TOKENS}
+    if settings.use_measured_configuration:
+        limits = {"top_p": settings.top_p, "max_tokens": settings.max_tokens}
     body = {
         "model": model,
         "messages": [{"role": "user", "content": PROMPT}],
         "stream": False,
         "temperature": 0,
-        "top_p": settings.top_p,
-        "max_tokens": settings.max_tokens,
+        **limits,
         "reasoning": {"effort": "none"},
     }
     return ask(OPENROUTER, "Chat request", openrouter_chat_completions_url(), openrouter_chat_headers, body, has_reply)
@@ -348,7 +338,7 @@ def probes() -> List[Probe]:
     if OPENROUTER_MODEL_PROVIDER in enabled:
         found.append(Probe("openrouter:chat", settings.model_name, "chat model", partial(openrouter_chat, settings.model_name)))
     if fallback:
-        found.append(Probe("openrouter:fallback", fallback, "chat model", partial(openrouter_fallback, fallback)))
+        found.append(Probe("openrouter:fallback", fallback, "chat model", partial(openrouter_chat, fallback)))
     if lookup_fallback:
         found.append(Probe("openrouter:embedding", FALLBACK_EMBEDDING_MODEL, "embedding model", openrouter_embedding))
     return found

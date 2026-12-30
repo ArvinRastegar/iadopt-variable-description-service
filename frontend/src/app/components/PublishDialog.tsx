@@ -21,7 +21,7 @@ import {
   type ResolvedPublication,
 } from '@/shared/api';
 import { useAuth } from '@/shared/auth';
-import { navigate } from '../router';
+import { holdRoute, navigate } from '../router';
 import { usePublications } from '../state/publications';
 import { useWorkspace, variableTitle } from '../state/workspace';
 import { sameTurtle } from '../state/recording';
@@ -198,6 +198,9 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     };
   }, [named, ownAttempt]);
 
+  // Back would take this dialog away while the publication is sent, and its answer would find other work or edits.
+  React.useEffect(() => (busy ? holdRoute('workspace') : undefined), [busy]);
+
   // What the service says of the version a new one replaces, to say when nothing would change. Asked again as the
   // record moves on.
   const recordId = open && step === 'check' ? update?.recordId : undefined;
@@ -250,7 +253,7 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
       );
       if (!published.nanopub_url) throw new Error('Backend did not return the nanopub URL.');
       // The account's list is the service's: it shows the publication on every device.
-      if (recordId) workspace.publicationDone(published, recordId);
+      if (recordId) void workspace.publicationDone(published, recordId);
       void publications.refresh();
       void orcid.remember(prepared.creatorOrcidUri ?? creatorOrcid);
       setResult(published);
@@ -477,7 +480,7 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
             <>
               <OrcidPicker choice={orcid} idPrefix="publish" describedBy="publish-orcid-help" autoFocus />
               <Callout tone="neutral" id="publish-orcid-help">
-                Your iD is written as <code className="font-mono text-xs">dct:creator</code> and <code className="font-mono text-xs">prov:wasAttributedTo</code>. The service’s key only signs the nanopublication; it is never recorded as the creator.
+                Your iD is written into the variable as <code className="font-mono text-xs">dct:creator</code> and <code className="font-mono text-xs">prov:wasAttributedTo</code>. The service signs the nanopublication with its own key, and the nanopublication itself may name the service as its creator.
               </Callout>
             </>
           )}

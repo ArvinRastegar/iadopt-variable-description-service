@@ -364,7 +364,7 @@ function RetractByLink() {
           <Input id="admin-retract-reference" className="font-mono text-[13px]" placeholder="https://w3id.org/np/RA…" value={reference} onChange={(event) => setReference(event.target.value)} />
         </div>
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="admin-retract-orcid">Your ORCID iD, as the retraction’s creator</Label>
+          <Label htmlFor="admin-retract-orcid">Your ORCID iD, as the person who retracts it</Label>
           <Input id="admin-retract-orcid" className="font-mono text-[13px]" placeholder="0000-0000-0000-0000" value={creator} onChange={(event) => setCreator(event.target.value)} />
         </div>
       </div>

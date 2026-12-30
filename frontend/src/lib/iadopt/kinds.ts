@@ -15,21 +15,6 @@ export const KIND_NAMES: Record<Kind, string> = {
   con: 'Constraint',
 };
 
-/** Roles set by src/model/models.js, mapped to their kind. System components use their parent's kind. */
-const ROLE_KINDS: Record<string, Kind> = {
-  Variable: 'var',
-  Property: 'prop',
-  OoI: 'ooi',
-  Matrix: 'mat',
-  ContextObject: 'ctx',
-  StatisticalModifier: 'stat',
-  Constraint: 'con',
-};
-
-export function kindOfRole(role: string | undefined): Kind | null {
-  return (role && ROLE_KINDS[role]) || null;
-}
-
 /**
  * The kind of a layout box. The layout engine names boxes "<type> <role>" in lower case, where a
  * system component carries its parent's role, e.g. "entity ooi" or "system matrix".

@@ -12,47 +12,12 @@ Depends on ``services.entity_linking``, ``services.entity_choice``, ``services.v
 from __future__ import annotations
 
 import json
-import re
 from typing import Any, Dict, List, Optional
 
 from .entity_choice import normalise_term
 from .entity_linking import MEASURED_LINKER, Linker, choose_candidate
 from .prompts import strip_all_uri_fields
 from .vocabularies import WIKIDATA, Candidate
-
-
-def qid_from_uri_or_text(s: Optional[str]) -> Optional[str]:
-    """Extract a ``Q...`` Wikidata id from a URI or arbitrary text.
-
-    Args:
-        s: A URI/text possibly containing a QID, or ``None``.
-
-    Returns:
-        The QID (e.g. ``Q42``), or ``None`` if absent.
-    """
-    if not s:
-        return None
-    m = re.search(r"(Q\d+)", s)
-    return m.group(1) if m else None
-
-
-def to_wiki_url(uri: Optional[str]) -> Optional[str]:
-    """Normalize a Wikidata reference into a ``.../wiki/Q...`` URL.
-
-    Only for Wikidata. Any other reference has ``http`` upgraded to ``https``, which would
-    turn a QUDT or OM IRI into one that names nothing; those never pass through here.
-
-    Args:
-        uri: A Wikidata URI/identifier or ``None``.
-
-    Returns:
-        The canonical wiki URL when a QID is present; otherwise the input with
-        ``http`` upgraded to ``https``. ``None`` for falsy input.
-    """
-    if not uri:
-        return None
-    q = qid_from_uri_or_text(uri)
-    return f"https://www.wikidata.org/wiki/{q}" if q else uri.strip().replace("http://", "https://")
 
 
 def candidate_link(candidate: Candidate) -> str:
@@ -68,7 +33,7 @@ def candidate_link(candidate: Candidate) -> str:
         The value for the ``*URI`` field.
     """
     if candidate.source == WIKIDATA:
-        return to_wiki_url(candidate.local_id) or candidate.iri
+        return f"https://www.wikidata.org/wiki/{candidate.local_id}"
     return candidate.iri
 
 

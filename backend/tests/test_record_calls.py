@@ -143,11 +143,11 @@ def psnc_session(monkeypatch):
 
 
 def test_each_psnc_try_is_recorded_without_the_response_body(psnc_session):
-    psnc_session(FakeResponse(status_code=401), FakeResponse(answer("{}", {"prompt_tokens": 900, "completion_tokens": 40})))
+    psnc_session(FakeResponse(status_code=503), FakeResponse(answer("{}", {"prompt_tokens": 900, "completion_tokens": 40})))
     log = CallLog()
     assert llm.call_psnc_model("Qwen3.8-27B", "prompt", 0.5, calls=log) == "{}"
     assert by_fields(log.calls(), "purpose", "attempt", "provider", "status", "error", "input_tokens", "output_tokens") == [
-        ("decomposition", 1, "psnc", "error", "HTTP 401", None, None),
+        ("decomposition", 1, "psnc", "error", "HTTP 503", None, None),
         ("decomposition", 2, "psnc", "ok", None, 900, 40)]
 
 

@@ -90,18 +90,16 @@ class AccessKeysFilter(logging.Filter):
         return cleaned
 
 
-def configure_logging(level: str | None = None) -> None:
+def configure_logging() -> None:
     """Configure root logging once with a consistent format.
 
-    Args:
-        level: Optional level name override (e.g. ``"DEBUG"``); defaults to the
-            ``IADOPT_LOG_LEVEL`` env var, then ``"INFO"``.
+    The level is ``IADOPT_LOG_LEVEL``, or ``INFO`` when that is unset.
     """
     global _configured
     if _configured:
         return
 
-    resolved = (level or os.getenv("IADOPT_LOG_LEVEL") or "INFO").upper()
+    resolved = (os.getenv("IADOPT_LOG_LEVEL") or "INFO").upper()
     logging.basicConfig(
         level=getattr(logging, resolved, logging.INFO),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",

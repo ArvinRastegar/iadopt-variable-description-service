@@ -138,3 +138,24 @@ def test_generated_turtle_carries_no_creator_orcid():
     variable = the_variable(graph)
     assert not list(graph.objects(variable, URIRef("http://purl.org/dc/terms/creator")))
     assert not list(graph.objects(variable, URIRef("http://www.w3.org/ns/prov#wasAttributedTo")))
+
+
+@pytest.mark.parametrize(
+    "proposed, written",
+    [("pH of sea water", "pH of sea water"), ("eDNA concentration in water", "eDNA concentration in water"),
+     ("air temperature", "Air temperature"), ("non-CO2 greenhouse gas flux", "Non-CO2 greenhouse gas flux")],
+)
+def test_a_label_starts_with_a_capital_unless_its_first_word_has_its_own(proposed, written):
+    _, graph = graph_of(prediction(label=proposed))
+    assert str(graph.value(the_variable(graph), RDFS.label)) == written
+
+
+@pytest.mark.parametrize(
+    "languages, shown",
+    [(["de", None, "en-GB", "en"], "en"), (["de", "en-GB", None], None), (["de", "en-GB"], "en-GB"), (["fr", "de"], "de")],
+)
+def test_of_labels_in_several_languages_the_one_the_page_shows_is_chosen(languages, shown):
+    graph = Graph()
+    for language in languages:
+        graph.add((IOP.Variable, RDFS.label, Literal(f"in {language}", lang=language)))
+    assert rdf_ttl.shown_label(graph, IOP.Variable, RDFS.label) == f"in {shown}"

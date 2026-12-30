@@ -1,0 +1,37 @@
+{
+  "@context": "https://w3id.org/iadopt/Variable.context.jsonld",
+  "@type": "https://w3id.org/iadopt/ont/Variable",
+  "@id": "http://example.org/iadopt/challenge/issue008",
+  "label": "Issue 008",
+  "comment": "Keep information about blank note entities through a cycle of toJSONLD-parseJSONLD",
+  "property": {
+    "@type": [
+      "https://w3id.org/iadopt/ont/Property"
+    ],
+    "@id": "http://example.org/iadopt/challenge/Prop",
+    "label": "Prop"
+  },
+  "ooi": {
+    "@type": [
+      "https://w3id.org/iadopt/ont/Entity",
+      "https://w3id.org/iadopt/ont/System",
+      "https://w3id.org/iadopt/ont/AsymetricSystem"
+    ],
+    "@id": "_:b0",
+    "hasNumerator": {
+      "@type": [
+        "https://w3id.org/iadopt/ont/Entity"
+      ],
+      "@id": "http://example.org/iadopt/challenge/PartA",
+      "label": "Part A"
+    },
+    "hasDenominator": {
+      "@type": [
+        "https://w3id.org/iadopt/ont/Entity"
+      ],
+      "@id": "http://example.org/iadopt/challenge/partB"
+    }
+  },
+  "context": [],
+  "constraint": []
+}

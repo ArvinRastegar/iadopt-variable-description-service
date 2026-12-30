@@ -35,10 +35,8 @@ export default async function extract( content ) {
   // parse into graph
   const {store: graph, prefixes } = await parseRDF( content );
 
-  // add prefixes to namespace list
-  for( const [ prefix, iri ] of Object.entries( prefixes ) ) {
-    NS[ prefix ] = iri;
-  }
+  // this file's own prefixes shorten its IRIs too
+  const namespaces = { ... prefixes, ... NS };
 
   // initialize engine
   const engine = new QueryEngine();
@@ -73,8 +71,9 @@ export default async function extract( content ) {
     if( !(variable in result) ) {
       result[ variable ] = new Variable({
         iri:      variable,
-        shortIri: getPrefixed( variable ),
+        shortIri: getPrefixed( variable, namespaces ),
       });
+      result[ variable ].prefixes = prefixes;
     }
     /** @type {Variable} */
     const entry = result[ variable ];
@@ -130,7 +129,7 @@ export default async function extract( content ) {
         // create entity object
         entities[ entity ] = new Type({
           iri:      entity,
-          shortIri: getPrefixed( entity ),
+          shortIri: getPrefixed( entity, namespaces ),
           isBlank:  binding.get( 'value' ).termType == 'BlankNode'
         });
 
@@ -211,11 +210,10 @@ export default async function extract( content ) {
       const component = binding.get( 'sysComp' );
       const entity = new Entity({
         iri:      component?.value,
-        shortIri: getPrefixed( component?.value ),
+        shortIri: getPrefixed( component?.value, namespaces ),
         isBlank:  component.termType == 'BlankNode',
       });
 
-      // skip, if we already know this system component here
       const parentIri = binding.get( 'system' )?.value;
       /** @type {Entity} */
       const parent = entities[ parentIri ];
@@ -223,22 +221,26 @@ export default async function extract( content ) {
       const siblings = Object
         .values( parent.getComponents() )
         .flatMap( (el) => el );
-      if( siblings.some( (sib) => sib.getId() == entity.getId() ) ) {
+      const known = siblings.find( (sib) => sib.getId() == entity.getId() );
+
+      // add labels & descriptions; a further row of a known component adds the languages it lacks
+      const target = known ?? entity;
+      let value = binding.get( 'label' );
+      if( value && !(value.language in target._label) ) {
+        target.setLabel( value.language, value.value );
+      }
+      value = binding.get( 'comment' );
+      if( value && !(value.language in target._comment) ) {
+        target.setComment( value.language, value.value );
+      }
+
+      // skip, if we already know this system component here
+      if( known ) {
         continue;
       }
 
       // otherwise, register
       entities[ entity.getId() ] = entity;
-
-      // add labels & descriptions
-      let value = binding.get( 'label' );
-      if( value ) {
-        entity.setLabel( value.language, value.value );
-      }
-      value = binding.get( 'comment' );
-      if( value ) {
-        entity.setComment( value.language, value.value );
-      }
 
       // link to parent component
       if( !parent ) {
@@ -285,7 +287,7 @@ export default async function extract( content ) {
       if( !(entity in entities) ) {
         entities[ entity ] = new Constraint({
           iri:      entity,
-          shortIri: getPrefixed( entity ),
+          shortIri: getPrefixed( entity, namespaces ),
           isBlank:  binding.get( 'constraint' ).termType == 'BlankNode'
         });
         entry.addConstraint( entities[ entity ] );
@@ -331,10 +333,11 @@ export default async function extract( content ) {
 /**
  * shorten a given IRI by trying to apply prefixes
  * @param   {string} iri          the IRI to shorten
+ * @param   {Object.<string, string>} namespaces  the namespace of each prefix
  * @returns {string|null}         shortened IRI or null if no prefix was found
  */
-export function getPrefixed( iri ) {
-  for( const [key, value] of Object.entries( NS ) ) {
+export function getPrefixed( iri, namespaces ) {
+  for( const [key, value] of Object.entries( namespaces ) ) {
     if( iri.startsWith( value ) ) {
       return iri.replace( value, `${key}:` );
     }

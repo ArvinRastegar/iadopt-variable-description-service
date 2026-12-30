@@ -417,7 +417,7 @@ function RetractSheet({
               {latest && <span className="text-xs text-muted-foreground">Published {formatDate(latest.published_at)}</span>}
             </div>
           )}
-          <OrcidPicker choice={orcid} idPrefix="retract" hint="Recorded as the creator of the retraction." disabled={busy} />
+          <OrcidPicker choice={orcid} idPrefix="retract" hint="Recorded as the person who retracts it." disabled={busy} />
           <Callout tone="danger" title="A retraction cannot be undone">
             It is a new, public nanopublication that withdraws the variable. Tools that respect retractions stop showing it; every version stays readable, and it gets no new version.
           </Callout>

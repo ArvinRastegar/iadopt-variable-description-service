@@ -2,7 +2,7 @@
 
 Every failure of the embedding request and of the matrix finder is recorded in the run's call log as
 ``<cause>. <hint>.``: what happened, then what it most likely means. A provider's response body and the keys are never
-part of it. The requests go to PSNC, and the matrix finder's also to OpenRouter on the fallback (``pipeline``): each
+part of it. The requests go to PSNC, and the matrix finder's to OpenRouter when the run's model is there (``pipeline``): each
 text names the provider asked, PSNC unless ``provider`` says otherwise.
 
 Depends only on ``requests``.
@@ -22,7 +22,7 @@ def named(cause: str, hint: str) -> str:
 
 def status_hint(status: Optional[int], provider: str = "PSNC") -> str:
     """What an HTTP status from a provider most likely means, in a few words."""
-    if status in (401, 403):
+    if status == 401 or (status == 403 and provider == "PSNC"):  # OpenRouter's 403 also stands for a blocked text
         return f"The {provider} key was refused."
     if status == 429:
         return f"{provider}'s limit or budget was reached."

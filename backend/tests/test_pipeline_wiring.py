@@ -18,15 +18,6 @@ SIX_FIELD = {
 DEFN = "number of persons receiving welfare in a statistical unit"
 
 
-def test_only_psnc_takes_the_measured_path_and_only_while_it_is_switched_on(monkeypatch):
-    monkeypatch.setattr(settings, "use_measured_configuration", True)
-    assert pipeline.use_measured_path("psnc") is True
-    # The study is PSNC-only; the measured prompt must not reach OpenRouter.
-    assert pipeline.use_measured_path("openrouter") is False
-    monkeypatch.setattr(settings, "use_measured_configuration", False)
-    assert pipeline.use_measured_path("psnc") is False
-
-
 def test_the_merge_adds_the_label_the_comment_and_the_callers_definition():
     polluted = dict(SIX_FIELD, definition="something the model invented")
     merged = pipeline.merge_measured_prediction(polluted, label="L", comment="C", definition=DEFN)

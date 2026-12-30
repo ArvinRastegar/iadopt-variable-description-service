@@ -1,7 +1,7 @@
 import { assert, beforeAll, describe, inject, test } from 'vitest';
 
 import extract from '../src/lib/extract.js';
-import { Constraint, Entity, Property, Variable } from '../src/model/models.js';
+import { Constraint, Entity, Property, shownLanguage, Variable } from '../src/model/models.js';
 
 
 
@@ -33,6 +33,33 @@ describe( 'extract', () => {
     assert.equal( variable.getObjectOfInterest().getLabel(),  'a biological tree',  'should contain the correct label for the ObjectOfInterest' );
 
   }, 10_000 );
+
+
+
+  test( 'a component linked to another IRI loses the short form of the one before', async function(){
+    const [ variable ] = await extract( `
+      @prefix iop: <https://w3id.org/iadopt/ont/> .
+      @prefix wd:  <https://www.wikidata.org/entity/> .
+      <https://example.org/variable> a iop:Variable ; iop:hasProperty wd:Q11466 .
+      wd:Q11466 a iop:Property .
+    ` );
+    const property = variable.getProperty();
+    assert.equal( property.getShortIri(), 'wd:Q11466' );
+
+    property.setIri( 'https://example.org/other' );
+
+    assert.isNull( property.getShortIri() );
+  }, 10_000 );
+
+
+
+  test( 'shows the English text, else one without a language, another English one, or the first language by name', () => {
+    const shown = (...languages) => shownLanguage( Object.fromEntries( languages.map( (language) => [ language, 'a text' ] ) ) );
+    assert.deepEqual(
+      [ shown( 'de', '', 'en-GB', 'en' ), shown( 'de', 'en-GB', '' ), shown( 'de', 'en-GB' ), shown( 'fr', 'de' ), shown() ],
+      [ 'en', '', 'en-GB', 'de', undefined ]
+    );
+  } );
 
 
 

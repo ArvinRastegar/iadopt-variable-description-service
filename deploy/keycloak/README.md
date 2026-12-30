@@ -79,7 +79,7 @@ secret and roll the backend's deployment out again.
    account's sessions: sign in again, and the **Admin** entry appears.
 5. What the account may do: as the owner it needs no approval, so it may do everything, with the admin
    page. Any other ROHub account can use the public tools and see its account until an admin approves it
-   on the admin page; until then the page says "An admin must approve your account first." and the account
+   on the admin page; until then the page says that an admin must approve the account first, and the account
    menu says "Waiting for approval".
 6. Back to passwords only: set `IADOPT_AUTH_MODE=local` (or remove the line) and run
    `docker compose up -d`. Sessions that ROHub started count nowhere then; nothing else changes.

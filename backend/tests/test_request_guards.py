@@ -150,6 +150,7 @@ class LimiterTests(TempDatabaseTestCase):
     def test_over_http(self):
         ran: List[int] = []
         probe = FastAPI()
+        probe.add_exception_handler(guards.RequestRefused, guards.request_refused_response)
         probe.add_api_route("/probe", lambda: ran.append(1) or {"ok": True}, dependencies=[Depends(guards.limit(guards.SIGN_IN))])
         with patch.object(guards, "limiter", RateLimiter(lambda scope: Limit(2, 60), clock=Clock())):
             client = TestClient(probe)
@@ -227,27 +228,27 @@ class BoundTests(OidcTestCase):
         for who, cookie in cookies.items():
             for declared in (True, 10, "x", None):
                 with self.subTest(who=who, declared=declared):
-                    status, body = self.ask("/api/events", MiB + 1, declared=declared, cookie=cookie)
+                    status, body = self.ask("/api/records", MiB + 1, declared=declared, cookie=cookie)
                     self.assertEqual((status, json.loads(body)), (413, TOO_LARGE))
         self.assertEqual(self.stored_text(), before)
         for who, status in (("anonymous", 401), ("signed in", 422)):
             for declared in (True, None):
                 with self.subTest(who=who, declared=declared, size="exactly the bound"):
-                    self.assertEqual(self.ask("/api/events", MiB, declared=declared, cookie=cookies[who])[0], status)
+                    self.assertEqual(self.ask("/api/records", MiB, declared=declared, cookie=cookies[who])[0], status)
 
     def test_the_bound_of_every_route(self):
         from app.access.dependencies import ROUTE_CAPABILITIES
         from test_access_policy import fill
 
         for method, path in ROUTE_CAPABILITIES:
-            bound = 64 * 1024 if path == "/api/auth/backchannel-logout" else MiB
+            bound = {"/api/auth/backchannel-logout": 64 * 1024, "/api/events": 16 * 1024}.get(path, MiB)
             with self.subTest(route=f"{method} {path}"):
                 self.assertEqual(self.ask(fill(path), bound + 1, declared=True, method=method)[0], 413)
                 self.assertEqual(self.ask(fill(path), bound + 1, declared=None, method=method)[0], 413)
                 if method != "GET":
                     self.assertNotEqual(self.ask(fill(path), bound, declared=True, method=method)[0], 413)
         self.assertNotEqual(self.ask("/not-the-api", MiB + 1, declared=True)[0], 413)
-        for path, bound in (("/x/api/events", MiB), ("/x/api/auth/backchannel-logout", 64 * 1024)):
+        for path, bound in (("/x/api/records", MiB), ("/x/api/auth/backchannel-logout", 64 * 1024)):
             with self.subTest(path=path, root_path="/x"):
                 self.assertEqual(self.ask(path, bound + 1, root_path="/x")[0], 413)
                 self.assertNotEqual(self.ask(path, bound, root_path="/x")[0], 413)

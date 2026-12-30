@@ -12,6 +12,7 @@ from app.core import config as core_config
 from app.core import dependencies as core_deps
 from app.routers import decompose as decompose_router
 from app.routers import nanopub as nanopub_router
+from app.routers.system import readiness_checks
 
 
 class ProviderConfigurationTests(unittest.TestCase):
@@ -29,6 +30,17 @@ class ProviderConfigurationTests(unittest.TestCase):
     def test_invalid_provider_is_rejected(self):
         with self.assertRaises(RuntimeError):
             core_config._parse_enabled_model_providers("psnc,unknown")
+
+
+class ReadinessTests(unittest.TestCase):
+    def test_linking_asks_for_the_keys_the_runs_use_and_no_other(self):
+        """A site that offers only OpenRouter's models is ready without PSNC's key; one that offers PSNC's is not."""
+        for provider, ready in (("openrouter", True), ("psnc", False)):
+            with self.subTest(provider), patch.multiple(
+                core_config.settings, enabled_model_providers_raw=provider, enable_wikidata_linking=True,
+                openrouter_api_key="sk-made-up", psnc_api_key=None,
+            ):
+                self.assertEqual(all(readiness_checks().values()), ready)
 
 
 class AuthApiTests(unittest.TestCase):
@@ -276,7 +288,7 @@ class CreatorOrcidRequiredTests(unittest.TestCase):
     def test_orcid_resolution_has_no_server_default(self):
         from app.services import orcid as orcid_service
 
-        with patch.object(orcid_service.settings, "nanopub_orcid_id", "0009-0006-1978-4302", create=True):
+        with patch.object(core_config.settings, "nanopub_orcid_id", "0009-0006-1978-4302"):
             for missing in (None, ""):
                 with self.subTest(value=missing), self.assertRaisesRegex(RuntimeError, "ORCID is required"):
                     orcid_service.resolve_creator_metadata(missing)

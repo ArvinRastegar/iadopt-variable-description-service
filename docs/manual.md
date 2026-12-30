@@ -68,7 +68,9 @@ It performs the following steps:
 ### The measured configuration
 
 By default the decomposition step (2–4) runs the best pipeline found in the experiments of the sibling `iadopt-lab`
-project, with model `Qwen3.8-27B` on PSNC, reasoning disabled, `T=0.5`, `top_p=1.0`, `max_tokens=16000`:
+project, with model `Qwen3.8-27B` on PSNC, reasoning disabled, `T=0.5`, `top_p=1.0`, `max_tokens=16000`. Any other
+model, picked by hand or as the fallback, gets the same prompt and the same steps, but only `Qwen3.8-27B` on PSNC was
+measured with them:
 
 * **Examples by similarity.** PSNC's embedding model `Qwen3-Embedding-0.6B` turns the definition into a vector, and the
   prompt shows the 25 of the lab's 102 corpus variables whose definitions are most similar, the most similar last
@@ -103,7 +105,7 @@ and the lab's Python; neither sends a request.
 ### When PSNC cannot answer
 
 PSNC can be out of reach while the service runs: from 2026-12-04 the cluster's requests to it stopped at the TLS
-handshake. Two things keep a run from waiting on it:
+handshake. Three things keep a run from waiting on it:
 
 * **Fail fast.** Every request to PSNC must connect, TLS handshake included, within 5 seconds; the answer may then take
   as long as before. After two requests in a row that could not reach PSNC, the backend sends PSNC nothing for 2
@@ -117,18 +119,21 @@ handshake. Two things keep a run from waiting on it:
   says when the hold begins and ends.
 * **The fallback.** A run of the measured configuration on `PSNC_MODEL_NAME` that ends without a result, or starts
   while PSNC is paused, goes on with the same model on OpenRouter (`FALLBACK_MODEL_NAME`, by default
-  `qwen/qwen3.8-27b`) and the same pipeline, but for the examples: PSNC's embedding chooses those, so the prompt shows
-  the 25 fixed ones. The label and the linking questions go to that model too. On the stream page a note says so
-  before the answer, and the result (`model_provider`, `model_name`), the run's record and the admin page's model
-  usage name the model that answered. When none of the three side-by-side answers comes, the run does not ask again
+  `qwen/qwen3.8-27b`), with the same prompt and the same steps. PSNC's embedding still chooses the examples when it
+  answers; while it does not, the prompt shows the 25 fixed ones. The label and the linking questions go to the
+  fallback model too. When PSNC refuses its API key, or the key cannot be sent (a line break in it, say), the run goes
+  to the fallback at once; with no key at all the backend does not report ready, so the shipped setups do not start. On
+  the stream page a note says why before the answer, for example that the API key for PSNC doesn't work, and the
+  result (`model_provider`, `model_name`), the run's record and the admin page's model usage name the model that
+  answered. When none of the three side-by-side answers comes, the run does not ask again
   one by one: on PSNC it goes to the fallback at once, and on the fallback it fails. A run on one of the other PSNC
   models has no fallback.
 
 The fallback needs `OPENROUTER_API_KEY`, not OpenRouter among `ENABLED_MODEL_PROVIDERS`; `FALLBACK_MODEL_NAME=` (empty)
 switches it off. It was not measured: its answers may differ from PSNC's, and each run costs OpenRouter credit (by
 estimate, a cent at most). The release quality gate never uses it and never pauses PSNC. The team's chat is told when
-PSNC can't be reached and when it answers again, and when runs go to the fallback although PSNC answered or fail on it
-("Monitoring" below).
+PSNC can't be reached and when it answers again, when runs go to the fallback although PSNC answered or because its key
+doesn't work, and when they fail on it ("Monitoring" below).
 
 ### Entity linking
 
@@ -156,10 +161,10 @@ searched by the words of the label, so a paraphrase can miss an entry the curate
 would have found.
 
 Linking is switched off with `ENABLE_WIKIDATA_LINKING=false` (the name is historical; it
-switches all linking). It uses the key of the provider that made the decomposition; while it is on,
-the readiness check (`/api/readyz`) also asks for `PSNC_API_KEY`. The backend must be able to reach
-`www.wikidata.org`, `www.qudt.org` and `www.ebi.ac.uk`; a vocabulary that cannot be reached
-is skipped and logged. Every outbound request carries a User-Agent that names this project and
+switches all linking). It uses the key of the provider that made the decomposition, so the readiness
+check (`/api/readyz`) asks for the keys of the providers in `ENABLED_MODEL_PROVIDERS` and for no other.
+The backend must be able to reach `www.wikidata.org`, `www.qudt.org` and `www.ebi.ac.uk`; a vocabulary
+that cannot be reached is skipped and logged. Every outbound request carries a User-Agent that names this project and
 its public URL, as Wikimedia asks; Wikidata rate-limited the earlier generic one after about ten
 requests in five seconds. The earlier reranker and its `RERANK_THRESHOLD` and `PSNC_RERANK_MODEL`
 settings are gone.
@@ -171,6 +176,7 @@ settings are gone.
 text (its `skos:definition`, else its `rdfs:comment`) is the same definition, case, spaces and
 punctuation aside, already exists. Signs that carry a value stay: a minus, decimal point, comma,
 slash, colon or plus next to a digit, and `<`, `>`, `≤`, `≥`, `±`, `%`. So `kg m-2` is not `kg m2`.
+A full stop at the very end carries none, after a digit neither.
 Otherwise the answer lists up to three catalogue variables whose similarity reaches 0.70, the most
 similar first: the cosine of PSNC's `Qwen3-Embedding-0.6B` vectors of the two texts (the definition
 alone, as the examples are chosen). When none reaches it, the closest one is listed alone, as an
@@ -188,9 +194,10 @@ runs may fall back to OpenRouter, OpenRouter's `qwen/qwen3-embedding-8b` gives t
 cutoff (0.75) and vectors of its own: the two models' similarities are never compared. When neither gives
 vectors, the answer still says whether the same definition is there, and `nearest_problem` says
 why nothing similar is listed. When the network cannot list the
-catalogue, or lists no variable or leaves out most of the last list (as a query instance that is
-still loading can; the catalogue's export does not believe such lists either), the last list is used,
-`catalogue_problem` says so, and the network is asked again after a minute. With no list yet, the
+catalogue, or lists no variable or leaves out more than a fifth of the last list and more than five of
+its variables (as a query instance that is still loading can; the catalogue's export does not believe
+such lists either), the last list is used, `catalogue_problem` says so, and the network is asked again
+after a minute. When it then gives the same shorter list again, that list is used. Each list not used is logged. With no list yet, the
 route answers 502 or 504 like the other network routes. Variables the network lists but the registry
 does not give are left out, and `catalogue_problem` says how many. The route is open to the accounts
 that may decompose; neither the definition nor the answer is stored.
@@ -354,8 +361,8 @@ configuration** (see below). `PSNC_MODEL_NAMES` must keep `Qwen3.8-27B` in the
 list: the backend rejects any model not named there, even when a request asks for
 it explicitly.
 
-Set `USE_MEASURED_CONFIGURATION=0` to fall back to the previous prompt templates
-and five-shot examples, which remain in the repository.
+Set `USE_MEASURED_CONFIGURATION=0` to fall back to the previous prompt template and
+its five-shot examples, for every model.
 
 ---
 
@@ -425,6 +432,7 @@ My system is measuring air temperature at a height of 1.7m
    the version the network holds now. **Open in workspace** asks first, then opens it there: one
    of your own published variables as a new version, any other as a copy that becomes a new
    variable when you publish it (see [Publications](#publications-new-versions-and-retraction)).
+   When a variable cannot be read, a line beside the button says why it does not open.
    Your own work is kept on this device meanwhile, as the opening's notice says: **Publications**
    lists each piece of it that an opening replaced under **Drafts on this device**, newest first,
    and every open tab of the site shows the same list. Its **Open in workspace** brings a draft
@@ -438,6 +446,7 @@ My system is measuring air temperature at a height of 1.7m
 
 4. Select each component in the diagram or the review list and check its label and vocabulary
    link in the inspector; fix it there or in the **Turtle** tab, then mark it as checked.
+   Constraints have no vocabulary link, so the inspector shows no **IRI** field for them.
    The link symbol on a box means its IRI opens, whether the model linked it to Wikidata, QUDT or
    OM or you pasted another web address into the **IRI** field; the warning sign means no link
    yet: a local IRI, a blank node, or text that is not a web address (one starts with `https://`
@@ -473,7 +482,8 @@ My system is measuring air temperature at a height of 1.7m
    Nanodash's search and the [I-ADOPT catalogue](https://mabablue.github.io/catalogue/) show the
    variable once, at its newest version; the catalogue picks it up in its nightly run. A record
    published before the artifact-code IRIs keeps the IRI it published then. A variable imported into
-   a new record gets a new IRI. The publish dialog shows the IRI as published.
+   a new record gets a new IRI. The publish dialog shows the IRI as published, and from then on the
+   workspace and its exports write it too, for the variable and its components.
 
 ## Publications, new versions and retraction
 
@@ -575,8 +585,8 @@ usage error.
 ## Monitoring
 
 [Gatus](https://gatus.io) runs beside the backend and is the one monitor: every few minutes it checks the site, the
-backend and the outside services the service needs (PSNC's model API, OpenRouter's fallback model, the nanopub
-registry and its query service), keeps their history, and alone posts to the team's chat: when a check fails, and
+backend and the outside services the service needs (PSNC's model API, OpenRouter's fallback model and fallback
+embedding model, ORCID, the nanopub registry and its query service), keeps their history, and alone posts to the team's chat: when a check fails, and
 again when it passes. Since it runs outside the backend, it also sees the backend itself go down. The backend's log
 still says when the backend pauses PSNC and when PSNC answers again, and the backend reads Gatus's PSNC check to
 send PSNC nothing while it fails ("When PSNC cannot answer").
@@ -585,8 +595,8 @@ Two things only the backend sees reach Gatus as results the backend pushes after
 `http://iadopt-gatus:8080`) with `MONITOR_TOKEN` as bearer token:
 
 * **PSNC answers runs**, for the runs that can go to the fallback (the measured configuration on `PSNC_MODEL_NAME`,
-  with `FALLBACK_MODEL_NAME` set), fails when PSNC answered one with nothing usable, so it went on with the fallback,
-  and passes at the next one PSNC answers. A run while PSNC is paused pushes nothing: Gatus's own check of PSNC sees
+  with `FALLBACK_MODEL_NAME` set), fails when PSNC answered one with nothing usable or its key doesn't work, so the
+  run went on with the fallback, and passes at the next one PSNC answers. A run while PSNC is paused pushes nothing: Gatus's own check of PSNC sees
   that outage.
 * **Runs finish** fails when a run failed on the fallback too, so its user got an error, and passes at the next run
   that finishes.
@@ -697,7 +707,8 @@ signs people in, only this command changes the owner's password, and the purge k
 Once any account exists they change nothing, and the log says so at each start.
 
 **Local accounts.** Until the cutover to the identity provider, admins create local accounts with a
-password on the admin page, always as ordinary users, and edit them. Where only ROHub signs people in,
+password on the admin page, always as ordinary users, and edit them. Nobody registers: the sign-in forms
+with a password say whom to ask for an account. Where only ROHub signs people in,
 the admin page resets no password, and a local account other than the owner's cannot sign in.
 
 **Changing a password.** Where passwords sign people in, a signed-in account changes its own password
@@ -712,6 +723,7 @@ browsers.
 it on the admin page, which lists the waiting accounts first. Until then it can use the public tools and
 keeps its saved ORCID iDs; decomposing, saving work, publishing and retracting are refused with
 `approval_required` (with a [daily limit](#daily-decomposition-limit) set, only publishing and retracting).
+Without a daily limit, the refusal to decompose, save or publish says whom to contact.
 Approved, it may do what a local account may. **Withdraw approval** takes effect at the account's next
 request and deletes nothing. The optional note, for example how the terms were accepted, stays in the
 account's history; the application itself asks nobody for the terms yet. Admins and the owner need no
