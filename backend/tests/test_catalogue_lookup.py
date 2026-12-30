@@ -22,6 +22,7 @@ from rdflib.namespace import DCTERMS, PROV, RDF, RDFS, SKOS, XSD
 from test_records import RecordTestCase
 from test_variable_ids import ORCID_ID, conf
 
+from app.clients import psnc_client
 from app.core.config import settings
 from app.services import catalogue_lookup, nanopub_network, nanopub_service, provider_health
 from app.services.catalogue_lookup import match_key
@@ -165,6 +166,7 @@ class MatchKeyTests(unittest.TestCase):
             "  Mass  fraction of endosulfan-sulfate, in wet flesh of 'Ostrea edulis'  ",
         ]
         self.assertEqual(len({match_key(text) for text in same}), 1)
+        self.assertEqual(match_key("Mass of PM10. "), match_key("mass of PM10"))  # it ends the sentence, not a number
         self.assertEqual(match_key("well-mixed layer"), match_key("well mixed layer"))
 
     def test_the_signs_that_carry_a_value_keep_definitions_apart(self):
@@ -352,12 +354,11 @@ class PsncFailureTests(CatalogueCase):
                 self.psnc.fail = fail
                 self.assert_not_listed(reason, message)
 
-    def test_no_key_sends_nothing(self):
-        def no_key() -> Dict[str, str]:
-            raise RuntimeError("PSNC_API_KEY is not configured.")
-
-        with patch.object(catalogue_lookup, "psnc_chat_headers", no_key):
-            self.assert_not_listed("not_configured", "PSNC isn't set up on this service.")
+    def test_no_key_or_one_that_cannot_be_sent_sends_nothing(self):
+        for key, message in ((None, "PSNC isn't set up on this service."), ("sk-made-up\n", "The API key for PSNC doesn't work.")):
+            with self.subTest(key=key), patch.object(settings, "psnc_api_key", key), \
+                    patch.object(catalogue_lookup, "psnc_chat_headers", psnc_client.psnc_chat_headers):
+                self.assert_not_listed("not_configured", message)
         self.assertEqual(self.psnc.requests, [])
 
     def test_a_catalogue_that_could_not_be_embedded_is_tried_again_later(self):
@@ -540,16 +541,30 @@ class CatalogueListTests(CatalogueCase):
         self.assertEqual(len(catalogue_lookup.lookup("Variable 0")["exact"]), 1)
         self.network.catalogue[:] = uris[6:]  # six of seven left out: more than five, and more than a fifth
         self.clock.now += catalogue_lookup.LIST_SECONDS
-        result = catalogue_lookup.lookup("Variable 0")
+        shrunk = catalogue_lookup.SHRUNK.format(gone=6, before=7)
+        with self.assertLogs(catalogue_lookup.logger, "WARNING") as logged:
+            result = catalogue_lookup.lookup("Variable 0")
+        self.assertIn(shrunk, logged.output[0])
         self.assertEqual(len(result["exact"]), 1)
         self.assertEqual(result["catalogue"]["variables"], 7)
-        self.assertEqual(result["catalogue_problem"]["message"], catalogue_lookup.SHRUNK.format(gone=6, before=7))
+        self.assertEqual(result["catalogue_problem"]["message"], shrunk)
         self.network.catalogue[:] = uris[5:]  # five left out, as retractions and new versions may: believed
         self.clock.now += catalogue_lookup.RETRY_SECONDS
         result = catalogue_lookup.lookup("Variable 0")
         self.assertEqual(result["exact"], [])
         self.assertEqual(result["catalogue"]["variables"], 2)
         self.assertIsNone(result["catalogue_problem"])
+
+    def test_the_same_shorter_list_a_second_time_is_believed(self):
+        uris = [self.add(f"v{number}", definition=f"Variable {number}") for number in range(8)]
+        catalogue_lookup.lookup("Variable 0")
+        self.clock.now += catalogue_lookup.LIST_SECONDS
+        for listed, variables in ((uris[7:], 8), (uris[6:], 8), (uris[6:], 2)):  # still loading, then twice the same
+            self.network.catalogue[:] = listed
+            result = catalogue_lookup.lookup("Variable 0")
+            self.assertEqual(result["catalogue"]["variables"], variables)
+            self.assertEqual(result["catalogue_problem"] is None, variables == 2)
+            self.clock.now += catalogue_lookup.RETRY_SECONDS
 
     def test_an_earlier_list_is_used_when_the_network_cannot_list_it(self):
         self.add("a", definition="Variable a")

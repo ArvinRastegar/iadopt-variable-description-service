@@ -5,6 +5,7 @@ import extract from '../src/lib/extract.js';
 import {
   applyCreatorOrcidToTurtle,
   applyPreNanopubSettingsToTurtle,
+  applyPublishedNames,
   normalizeOrcid,
   readCreatorOrcidFromTurtle,
   validatePreNanopubTurtle,
@@ -116,7 +117,7 @@ describe( 'applyPreNanopubSettingsToTurtle', () => {
     assert.equal( validation.variableUri, mintedUri );
   } );
 
-  test( 'keeps an existing resolvable variable URI and updates metadata without duplicates', async () => {
+  test( 'keeps the URI of the variable a new version is made of, and updates metadata without duplicates', async () => {
     const resolvableUri = 'https://w3id.org/iadopt/variable/20260618T112316-13';
     const enriched = `@prefix iop: <https://w3id.org/iadopt/ont/> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
@@ -139,6 +140,7 @@ describe( 'applyPreNanopubSettingsToTurtle', () => {
 `;
     const updated = await applyPreNanopubSettingsToTurtle( enriched, {
       ... OPTIONS,
+      keepVariableUri: resolvableUri,
       creatorOrcid: 'https://orcid.org/0000-0003-2195-3997',
     } );
 
@@ -157,6 +159,13 @@ describe( 'applyPreNanopubSettingsToTurtle', () => {
     assert.equal( [... updated.matchAll( /dct:creator\b/g )].length, 1 );
     assert.equal( [... updated.matchAll( /prov:wasAttributedTo\b/g )].length, 1 );
     assert.equal( [... updated.matchAll( /@prefix\s+dct:/g )].length, 1 );
+
+    // a copy of it is another variable, made today
+    const copied = await applyPreNanopubSettingsToTurtle( enriched, OPTIONS );
+    assert.include( copied, 'dct:identifier <https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~>' );
+    assert.include( copied, 'dct:created "2026-06-18T09:47:20Z"^^xsd:dateTime' );
+    assert.notInclude( copied, `<${resolvableUri}>` );
+    assert.notInclude( copied, '2025-01-01T00:00:00Z' );
   } );
 
   test( 'mints a resolvable URI and rewrites every reference to a non-resolvable subject', async () => {
@@ -233,6 +242,33 @@ ex:Temperature rdfs:seeAlso ex:Temperature .
     assert.equal( ( await validatePreNanopubTurtle( updated, OPTIONS ) ).variableUri, draftUri );
   } );
 
+  test( 'a published draft and its parts get the published names, and nothing else changes', async () => {
+    const draftUri = 'https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~';
+    const published = 'https://w3id.org/iadopt/variable/RA2_rVPGgTGzlTikdhtRbmQRvppCvXUY5PTNAtJGuVx68';
+    const turtle = NORMAL_TURTLE
+      .replaceAll( '<http://example.org/Salinity>', `<${draftUri}>` )
+      .replaceAll( '_:b0', `<${draftUri}#hasObjectOfInterest>` );
+
+    const renamed = await applyPublishedNames( turtle, published );
+    assert.equal( renamed, turtle.replaceAll( draftUri, published ) );
+    assert.equal( await applyPublishedNames( renamed, published ), renamed );
+
+    // Parts written with a prefix too, also when one name continues another after a dot.
+    const own = `@prefix own: <${draftUri}#> .\n${turtle}\nown:part <http://www.w3.org/2000/01/rdf-schema#seeAlso> own:part.of.it.`;
+    const line = ( await applyPublishedNames( own, published ) ).split( '\n' ).at( -1 );
+    assert.equal( line, `<${published}#part> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <${published}#part.of.it>.` );
+
+    // All in one line, where no # but a comment's own ends it; and a prefix for the variable itself keeps its declaration.
+    const oneLine = (variable, part) => '@prefix iop: <https://w3id.org/iadopt/ont/> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . '
+      + `@prefix ex: <http://example.org/> . @prefix this: <${draftUri}> . ${variable} a iop:Variable ; rdfs:label"see http://example.org/#1" , `
+      + `"v"^^<http://www.w3.org/2001/XMLSchema#string> ; rdfs:seeAlso ex:a\\#b , ${part} .`;
+    assert.equal( await applyPublishedNames( oneLine( 'this:', `<${draftUri}#part>` ), published ), oneLine( `<${published}>`, `<${published}#part>` ) );
+
+    // A name that is not found, as this one relative to a base: then all of them stay.
+    const relative = `@base <https://w3id.org/iadopt/variable/> .\n${turtle}\n<~~~ARTIFACTCODE~~~#part> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <> .`;
+    assert.equal( await applyPublishedNames( relative, published ), relative );
+  } );
+
   test( 'a new version keeps its published IRI; anyone else’s published IRI gets a draft IRI', async () => {
     const published = 'https://w3id.org/iadopt/variable/RA2_rVPGgTGzlTikdhtRbmQRvppCvXUY5PTNAtJGuVx68';
     const turtle = NORMAL_TURTLE.replaceAll( '<http://example.org/Salinity>', `<${published}>` );
@@ -274,6 +310,23 @@ ex:Prop a iop:Property ; rdfs:label "temperature" .
 `;
     const updated = await applyPreNanopubSettingsToTurtle( symmetric, OPTIONS );
     assert.include( updated, 'rdfs:label "air sea"' );
+  } );
+
+  test( 'names a system by the labels of its parts that the page shows', async () => {
+    const translated = `@prefix iop: <https://w3id.org/iadopt/ont/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix ex: <http://example.org/> .
+
+ex:V a iop:Variable ; rdfs:label "Water in topsoil" ; iop:hasObjectOfInterest _:s ; iop:hasProperty ex:Prop .
+_:s a iop:Entity, iop:AsymmetricSystem ; iop:hasNumerator ex:Water ; iop:hasDenominator ex:Soil .
+ex:Water a iop:Entity ; rdfs:label # the solvent
+  "water"@en, "Wasser"@de .
+ex:Soil a iop:Entity ; rdfs:label "Oberboden"@de, # German
+  "topsoil"@en .
+ex:Prop a iop:Property ; rdfs:label "content" .
+`;
+    const updated = await applyPreNanopubSettingsToTurtle( translated, OPTIONS );
+    assert.include( updated, 'rdfs:label "water topsoil"' );
   } );
 
   test( 'does not overwrite an existing system label', async () => {

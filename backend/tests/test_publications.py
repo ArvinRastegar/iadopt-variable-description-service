@@ -409,6 +409,19 @@ class ListTests(PublishingTestCase):
         self.assertEqual([e["label"] for e in listed["publications"]], ["dissolved oxygen in water"] * 2)
         self.assertIsNone(listed["network_problem"])
 
+    def test_a_variable_with_labels_in_several_languages_is_named_by_the_one_the_page_shows(self):
+        self.login()
+        record_id, _ = self.publish_new(PREPARED.replace(
+            'rdfs:label "dissolved oxygen in water" ;',
+            '<http://www.w3.org/2004/02/skos/core#prefLabel> "Sauerstoff im Wasser"@de ;\n'
+            '    rdfs:label "oxygène dans l’eau"@fr , "zuurstof in water"@nl , "oxygen in water"@en ;',
+        ))
+
+        nanopub = self.published[-1]
+        [own] = nanopub.pubinfo.objects(URIRef(nanopub.source_uri), RDFS.label)
+        [entry] = self.listed()["publications"]
+        self.assertEqual([str(own), entry["label"], self.latest(record_id)["label"]], ["oxygen in water"] * 3)
+
     def test_the_list_still_comes_back_when_the_network_cannot_be_asked(self):
         self.login()
         record_id, _ = self.publish_new()

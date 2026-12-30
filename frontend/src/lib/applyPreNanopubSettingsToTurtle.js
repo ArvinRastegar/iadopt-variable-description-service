@@ -1,4 +1,5 @@
 import N3 from 'n3';
+import { shownLanguage } from '../model/models.js';
 import { parseRDF } from './parse.js';
 
 const { DataFactory } = N3;
@@ -300,8 +301,12 @@ function readToken( text, initialIndex = 0 ) {
   }
 
   let end = start;
-  while( end < text.length && !/[\s;,.[\](){}]/.test( text[end] ) ) {
-    end += 1;
+  while( end < text.length && !/[\s;,#<"'[\](){}]/.test( text[end] ) ) {
+    end += text[end] === '\\' ? 2 : 1;
+  }
+  // A name may have dots inside, but a last dot ends the statement.
+  while( text[end - 1] === '.' && end > start ) {
+    end -= 1;
   }
 
   return end > start
@@ -439,15 +444,15 @@ function formatCreatedTimestamp( createdAt ) {
 
 
 /**
- * Whether a variable subject is already a draft IRI that publishing makes resolvable: the draft
- * IRI `https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~`, whose placeholder signing replaces
- * with the nanopublication's code, or a date-and-time draft IRI
- * `https://w3id.org/iadopt/variable/<datetime>-<NN>` that drafts made before carry. Such subjects
- * are kept as-is; anything else (example.org, urn:, blank-derived, etc.) gets the draft IRI.
+ * Whether a variable subject is already the draft IRI that publishing makes resolvable,
+ * `https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~`, whose placeholder signing replaces
+ * with the nanopublication's code. It is kept as-is; anything else (example.org, urn:,
+ * blank-derived, etc.) gets the draft IRI.
  *
  * A published variable's own IRI, made from its first nanopublication's artifact code
- * (`https://w3id.org/iadopt/variable/RA…`), counts too when it is `keepUri`: the IRI of
- * the variable a new version is being made of. Anyone else's published IRI is replaced,
+ * (`https://w3id.org/iadopt/variable/RA…`) or, for older ones, from a date and time
+ * (`https://w3id.org/iadopt/variable/<datetime>-<NN>`), counts too when it is `keepUri`: the
+ * IRI of the variable a new version is being made of. Any other published IRI is replaced,
  * so a copy never claims another variable's identity.
  *
  * @param   {string}  uri
@@ -458,14 +463,10 @@ function isResolvableVariableUri( uri, keepUri = null ) {
   if( uri === DRAFT_VARIABLE_URI ) {
     return true;
   }
-  if( !uri.startsWith( IADOPT_VARIABLE_BASE ) ) {
+  if( !uri.startsWith( IADOPT_VARIABLE_BASE ) || uri !== keepUri ) {
     return false;
   }
-  const suffix = uri.slice( IADOPT_VARIABLE_BASE.length );
-  if( keepUri && uri === keepUri && /^RA[A-Za-z0-9_-]{43}$/.test( suffix ) ) {
-    return true;
-  }
-  return /^\d{8}T\d{6}-\d{2}$/.test( suffix );
+  return /^(RA[A-Za-z0-9_-]{43}|\d{8}T\d{6}-\d{2})$/.test( uri.slice( IADOPT_VARIABLE_BASE.length ) );
 }
 
 
@@ -536,6 +537,11 @@ function rewriteTermOccurrences( text, prefixes, fromUri, replacementText ) {
     // A term begins at an '<' (IRI) or a non-delimiter, non-whitespace character (prefixed name / `a`).
     if( char === '<' || !/[\s;,.[\](){}<>"']/.test( char ) ) {
       const token = readToken( text, index );
+      if( token && /^@?prefix$/i.test( token.value ) ) {
+        // A declaration stays: the name and the IRI after it are no terms.
+        index = readToken( text, readToken( text, token.end ).end ).end - 1;
+        continue;
+      }
       if( token ) {
         if( resolveToken( token.value, prefixes ) === fromUri ) {
           replacements.push({ start: token.start, end: token.end });
@@ -552,6 +558,47 @@ function rewriteTermOccurrences( text, prefixes, fromUri, replacementText ) {
     updated = updated.slice( 0, range.start ) + replacementText + updated.slice( range.end );
   }
   return updated;
+}
+
+
+/**
+ * The name an IRI of a draft gets when its variable is published, as the backend's with_variable_uri gives it: the
+ * variable the published IRI, and each part named after a variable (`https://w3id.org/iadopt/variable/<name>#<part>`)
+ * that IRI with the same `#<part>`. Any other IRI stays.
+ *
+ * @param   {string} iri
+ * @param   {string} draftUri      the IRI the draft gives its variable
+ * @param   {string} variableUri   the IRI the variable was published under
+ * @returns {string}
+ */
+export function publishedName( iri, draftUri, variableUri ) {
+  if( iri === draftUri ) {
+    return variableUri;
+  }
+  return iri.startsWith( IADOPT_VARIABLE_BASE ) && iri.includes( '#' ) ? variableUri + iri.slice( iri.indexOf( '#' ) ) : iri;
+}
+
+
+/**
+ * Give a published draft the names it was published under. Nothing else in the text changes.
+ *
+ * @param   {string} inputTurtle   the Turtle that was published
+ * @param   {string} variableUri   the IRI its variable was published under
+ * @returns {Promise.<string>}
+ */
+export async function applyPublishedNames( inputTurtle, variableUri ) {
+  const { store, prefixes } = await parseRDF( inputTurtle );
+  const draftUri = getUniqueVariableUri( store );
+  const draftNames = (graph) => [ ... graph.getSubjects( null, null, null ), ... graph.getObjects( null, null, null ) ]
+    .filter( ({ termType, value }) => termType === 'NamedNode' && publishedName( value, draftUri, variableUri ) !== value )
+    .map( ({ value }) => value );
+
+  let turtle = inputTurtle;
+  for( const name of new Set( draftNames( store ) ) ) {
+    turtle = rewriteTermOccurrences( turtle, prefixes, name, `<${publishedName( name, draftUri, variableUri )}>` );
+  }
+  // A name spelled in another way, with escapes or relative to a base, was not found: then all of them stay.
+  return draftNames( (await parseRDF( turtle )).store ).length > 0 ? inputTurtle : turtle;
 }
 
 
@@ -664,13 +711,13 @@ export async function readCreatorOrcidFromTurtle( inputTurtle ) {
 
 
 /**
- * Extract the plain string value of a Turtle literal object (e.g. `"salt"`, `"salt"@en`,
+ * Read the plain string value and the language ('' for none) of a Turtle literal object (e.g. `"salt"`, `"salt"@en`,
  * `"""multi"""`, `'x'^^xsd:string`). Returns null when the object is not a literal.
  * @param   {string} objectText
- * @returns {?string}
+ * @returns {?{value:string, language:string}}
  */
-function readLiteralValue( objectText ) {
-  const text = objectText.trim();
+function readLiteral( objectText ) {
+  const text = objectText.slice( skipTrivia( objectText ) ).trim();
   const quote = text[0];
   if( quote !== '"' && quote !== '\'' ) {
     return null;
@@ -700,11 +747,13 @@ function readLiteralValue( objectText ) {
     return null;
   }
 
-  return text
+  const value = text
     .slice( open, end )
     .replace( /\\(["'\\ntr])/g, (match, char) => (
       char === 'n' ? '\n' : char === 't' ? '\t' : char === 'r' ? '\r' : char
     ) );
+  const [ , language = '' ] = /^@([a-z0-9-]+)/i.exec( text.slice( end + open ) ) ?? [];
+  return { value, language: language.toLowerCase() };
 }
 
 
@@ -764,17 +813,22 @@ function applySystemLabels( turtle, prefixes, rdfsAlias ) {
 
   const keyOf = (tokenValue) => resolveToken( tokenValue, prefixes ) || tokenValue;
 
-  // Pass 1: map each subject (resolved IRI, or raw token for blank nodes) to its rdfs:label value.
-  const labelByKey = new Map();
+  // Pass 1: map each subject (resolved IRI, or raw token for blank nodes) to its rdfs:label texts, by language.
+  const labelsByKey = new Map();
   for( const stmt of statements ) {
     const subjectKey = keyOf( stmt.subjectToken.value );
     for( const clause of stmt.clauses ) {
       const predToken = readToken( clause );
       if( resolveToken( predToken?.value, prefixes ) === RDFS_LABEL ) {
-        const value = readLiteralValue( clause.slice( predToken.end ) );
-        if( value != null && !labelByKey.has( subjectKey ) ) {
-          labelByKey.set( subjectKey, value );
+        const objectText = clause.slice( predToken.end );
+        const texts = scanDelimitedRanges( objectText, ',' )
+          .map( (range) => readLiteral( objectText.slice( range.start, range.end ) ) )
+          .filter( Boolean );
+        const labels = labelsByKey.get( subjectKey ) ?? {};
+        for( const { value, language } of texts ) {
+          labels[ language ] ??= value;
         }
+        labelsByKey.set( subjectKey, labels );
       }
     }
   }
@@ -809,7 +863,9 @@ function applySystemLabels( turtle, prefixes, rdfsAlias ) {
     const parts = [];
     for( const predIri of SYSTEM_COMPONENT_PREDICATES ) {
       for( const token of componentsByPredicate.get( predIri ) ?? [] ) {
-        const label = labelByKey.get( keyOf( token ) );
+        // the one that the page shows
+        const labels = labelsByKey.get( keyOf( token ) ) ?? {};
+        const label = labels[ shownLanguage( labels ) ];
         if( label ) {
           parts.push( label );
         }

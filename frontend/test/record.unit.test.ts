@@ -124,6 +124,17 @@ describe('the changes of one applied step', () => {
     expect(diffComponents(snapshotComponents(await parse()), snapshotComponents(await parse(rewritten)))).toEqual([]);
   });
 
+  test('the names that publishing gives are no relinks; another published variable in a component’s link is one', async () => {
+    const changesBetween = async (iri: string, names: string[]) => {
+      const [before, after] = await Promise.all(names.map((name) => parse(TTL.replaceAll(iri, `https://w3id.org/iadopt/variable/${name}`))));
+      return diffComponents(snapshotComponents(before), snapshotComponents(after));
+    };
+    expect(await changesBetween('https://w3id.org/iadopt/variable/20261023T104215-42', ['~~~ARTIFACTCODE~~~', 'RAnew'])).toEqual([]);
+    expect(await changesBetween(OXYGEN, ['RAone', 'RAtwo'])).toEqual([
+      { operation: 'relink', role: 'hasObjectOfInterest', component: 'https://w3id.org/iadopt/variable/RAtwo', before: 'https://w3id.org/iadopt/variable/RAone', after: 'https://w3id.org/iadopt/variable/RAtwo' },
+    ]);
+  });
+
   test('a component without IRI or label is named by where it sits', () => {
     expect(componentName({ iri: null, label: '', group: 'matrix/part' })).toBe('matrix/part');
     expect(componentName({ iri: 'https://example.org/a', label: 'a', group: 'matrix' })).toBe('https://example.org/a');

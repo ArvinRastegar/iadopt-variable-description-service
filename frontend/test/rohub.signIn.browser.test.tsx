@@ -116,6 +116,8 @@ async function remount(hash = '#/workspace') {
 
 const menu = () => page.getByRole('button', { name: /^Account menu for/ });
 const rohubButton = () => page.getByRole('button', { name: 'Sign in with ROHub' });
+/** Whom to ask for an account, which a password form needs. */
+const accountContact = () => page.getByRole('link', { name: 'barbara@gofair.foundation' });
 
 async function openSignIn() {
   await page.getByRole('banner').getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -129,6 +131,7 @@ test.each(METHODS)('the dialog offers what the header %j says', async (header, p
   await expect.poll(() => calls.some((call) => call.path === '/api/auth/me')).toBe(true);
   await openSignIn();
   await expect.poll(() => [page.getByLabelText('Username').query() !== null, rohubButton().query() !== null]).toEqual([password, rohub]);
+  expect(accountContact().query() !== null).toBe(password);
 });
 
 test.each(METHODS)('the sign-in page offers what the header %j says, also after a refusal with a session', async (header, password, rohub) => {
@@ -136,6 +139,7 @@ test.each(METHODS)('the sign-in page offers what the header %j says, also after 
   stubApi({}, header);
   await mountLogin();
   await expect.poll(() => [page.getByLabelText('Username').query() !== null, rohubButton().query() !== null]).toEqual([password, rohub]);
+  expect(accountContact().query() !== null).toBe(password);
   unmount?.();
   stubApi({ 'GET /api/auth/me': () => json(rohubSession(), 200, header === null ? {} : { 'X-IADOPT-Sign-In': header }) });
   await mountLogin('?error=cancelled');

@@ -11,8 +11,8 @@ without forming an import cycle.
 Behavior is preserved exactly. In particular two boolean flags use *different*
 parsing rules in the original code, and that difference is kept:
 
-* ``IADOPT_AUTH_ENABLED`` / ``IADOPT_COOKIE_SECURE`` use ``env_bool`` semantics —
-  truthy values are ``{"1", "true", "yes", "on"}`` (case-insensitive).
+* ``IADOPT_AUTH_ENABLED`` / ``IADOPT_COOKIE_SECURE``: the truthy values are
+  ``{"1", "true", "yes", "on"}`` (case-insensitive).
 * ``ENABLE_WIKIDATA_LINKING`` is truthy only when the value lower-cases to exactly
   ``"true"`` (so ``"1"``/``"yes"`` are *false* for this flag).
 
@@ -258,7 +258,7 @@ class Settings(BaseSettings):
     @field_validator("auth_enabled", "cookie_secure", "use_measured_configuration", mode="before")
     @classmethod
     def _coerce_env_bool(cls, value: object) -> object:
-        """Apply ``env_bool`` truthiness ({1,true,yes,on}); pass through real bools."""
+        """Read 1, true, yes and on (any case) as true; pass through real bools."""
         if isinstance(value, bool) or value is None:
             return value
         return str(value).strip().lower() in _TRUTHY
@@ -305,11 +305,6 @@ class Settings(BaseSettings):
         configured = _split_csv(self.psnc_model_names_raw)
         base_models = configured or DEFAULT_PSNC_MODEL_NAMES
         return _dedupe_preserve_order([self.psnc_model_name, *base_models])
-
-    @property
-    def base_dir(self) -> pathlib.Path:
-        """The backend package directory (``.../backend``)."""
-        return BASE_DIR
 
     @property
     def data_dir(self) -> pathlib.Path:
@@ -363,7 +358,7 @@ class Settings(BaseSettings):
 
     @property
     def auth_state_dir(self) -> pathlib.Path:
-        """Directory for auth state; defaults to ``<base_dir>/state``."""
+        """Directory for auth state; defaults to ``backend/state``."""
         return pathlib.Path(self.state_dir_raw or str(BASE_DIR / "state"))
 
     @property

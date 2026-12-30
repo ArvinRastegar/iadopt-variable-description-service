@@ -41,7 +41,10 @@ Compared on 25 November 2026, commit `96f2c4b` of this repository, with commit `
 
 The other 80 files of `frontend/` do not exist under the same path in the source at that commit.
 
-Since then, `frontend/Changelog.md` has been removed.
+Since then, `frontend/Changelog.md` and unused code have been removed (`src/lib/triggerRedraw.js`, `src/lib/editor/`,
+`src/lib/export.js`, `src/lib/createLayout/proportionalWidth.js`, `src/model/toJSONLD.js`, and their tests and test data),
+and `src/lib/parse.js`, `src/lib/createLayout/splitText.js`, `src/model/models.js` and `test/createLayout/Width.js`
+have changed.
 
 ## I-ADOPT Corpus
 

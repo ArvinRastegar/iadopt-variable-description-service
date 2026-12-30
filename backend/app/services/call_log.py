@@ -184,12 +184,10 @@ class Served:
     Attributes:
         provider: ``psnc`` or ``openrouter``.
         model: The model's name on that provider.
-        measured: Whether the run takes the best pipeline there.
     """
 
     provider: str
     model: str
-    measured: bool
 
 
 class CallLog:
@@ -203,10 +201,10 @@ class CallLog:
         self._choices: Dict[str, Any] = {}
         self._served: Optional[Served] = None
 
-    def serve(self, provider: str, model: str, *, measured: bool) -> None:
+    def serve(self, provider: str, model: str) -> None:
         """Note the route the run's answer is asked from now; the last one noted is the run's (its record's)."""
         with self._lock:
-            self._served = Served(provider, model, measured)
+            self._served = Served(provider, model)
 
     def served(self) -> Optional[Served]:
         """The route the run's answer was asked from last, or ``None`` when the run never got that far."""

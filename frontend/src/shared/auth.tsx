@@ -27,8 +27,6 @@ interface AuthContextValue {
   ready: boolean;
   /** Whether the backend allows anything on the admin page. */
   isAdmin: boolean;
-  /** False when the deployment has authentication switched off; null until the backend said. */
-  authEnabled: boolean | null;
   /**
    * Whether this session's work is recorded: a signed-in account that may save its work, never
    * the auth-disabled development user.
@@ -270,7 +268,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     user,
     ready,
     isAdmin: ADMIN_PAGE_CAPABILITIES.some((name) => allows(capabilities, name)),
-    authEnabled,
     recorded,
     recordRefusal,
     decomposeRefusal: account ? refusalMessage(capabilities, 'decompose') : null,
@@ -287,7 +284,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     signOutAndClear: doSignOutAndClear,
     logEvent,
   }), [
-    account, authEnabled, capabilities, doChangePassword, doSignOut, doSignOutAndClear, logEvent, methods, openSignIn, ready,
+    account, capabilities, doChangePassword, doSignOut, doSignOutAndClear, logEvent, methods, openSignIn, ready,
     recordRefusal, recorded, requireUser, runProtected, runQuietly, startedWith, user, waitingForApproval,
   ]);
 
@@ -366,6 +363,15 @@ export function OwnerSignInLink({ open, onToggle }: { open: boolean; onToggle: (
     >
       Owner sign-in
     </Button>
+  );
+}
+
+/** Whom to ask for an account to sign in with a password: nobody registers here. */
+export function AccountContact() {
+  return (
+    <p className="m-0 text-[13px] leading-5 text-text-2">
+      No account yet? Contact Barbara Magagna at <a href="mailto:barbara@gofair.foundation">barbara@gofair.foundation</a>.
+    </p>
   );
 }
 
@@ -473,6 +479,7 @@ function SignInDialog({
           </DialogHeader>
           <DialogBody className="flex flex-col gap-4">
             {withPassword && fields}
+            {withPassword && <AccountContact />}
             {withPassword && withRohub && <OrDivider />}
             {withRohub && <RohubButton onClick={onRohub} autoFocus={!withPassword} />}
             {ownerLink && <OwnerSignInLink open={ownerOpen} onToggle={() => setOwnerOpen((current) => !current)} />}

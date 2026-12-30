@@ -29,7 +29,7 @@ from ..clients.psnc_client import (
     psnc_chat_headers,
 )
 from ..core.config import OPENROUTER_MODEL_PROVIDER, PSNC_MODEL_PROVIDER, settings
-from ..core.provider_keys import without_keys
+from ..core.provider_keys import UnusableKey, without_keys
 from . import provider_health
 from .call_log import CallLog, PendingCall, mark_unusable, short_reason, start_call
 
@@ -69,6 +69,33 @@ def call_error(error: BaseException) -> str:
         status = getattr(error.response, "status_code", None)
         return f"HTTP {status}" if status else "HTTP error"
     return short_reason(f"{type(error).__name__}: {without_keys(error)}") or type(error).__name__
+
+
+KEY_REFUSED = {PSNC_MODEL_PROVIDER: ("HTTP 401", "HTTP 403"), OPENROUTER_MODEL_PROVIDER: ("HTTP 401",)}
+"""The answers that mean the key; OpenRouter's 403 also stands for a text it blocked, with a key that works."""
+
+
+class KeyDoesNotWork(RuntimeError):
+    """A provider answered nothing because of its API key: it is missing, cannot be sent, or was refused."""
+
+
+def key_trouble(provider: str, error: BaseException) -> Optional[KeyDoesNotWork]:
+    """Say so when a model request failed because of the provider's API key.
+
+    Args:
+        provider: ``psnc`` or ``openrouter``.
+        error: The exception the request raised.
+
+    Returns:
+        What to raise instead: it names the provider and why, without any part of the key. ``None`` when the
+        request failed for another reason.
+    """
+    name = "PSNC" if provider == PSNC_MODEL_PROVIDER else "OpenRouter"
+    if isinstance(error, UnusableKey):
+        return KeyDoesNotWork(f"The API key for {name} doesn't work: {error}")
+    if call_error(error) in KEY_REFUSED[provider]:
+        return KeyDoesNotWork(f"The API key for {name} doesn't work: {name} refused it ({call_error(error)}).")
+    return None
 
 
 def build_chat_completion_request_kwargs(
@@ -116,9 +143,9 @@ def build_chat_completion_request_kwargs(
 
 
 def build_measured_openrouter_kwargs(
-    model: str, prompt: str, temperature: float, *, stream: bool = False
+    model: str, prompt: str, temperature: float, *, disable_thinking: bool = True, stream: bool = False
 ) -> Dict[str, Any]:
-    """Build kwargs for a fill request of the best pipeline on the OpenRouter fallback (``pipeline``).
+    """Build kwargs for a fill request of the best pipeline on OpenRouter (``pipeline``).
 
     PSNC's measured body as OpenRouter takes it: the same message, temperature, ``top_p`` and ``max_tokens``,
     with reasoning switched off as ``reasoning.effort = none``, because ``chat_template_kwargs`` is a PSNC (vLLM)
@@ -126,9 +153,11 @@ def build_measured_openrouter_kwargs(
     answer, as PSNC's requests do.
 
     Args:
-        model: OpenRouter model name, the fallback's.
+        model: OpenRouter model name.
         prompt: The fill prompt.
         temperature: Sampling temperature.
+        disable_thinking: When false, the model keeps its own reasoning, as :func:`build_chat_completion_request_kwargs`
+            leaves it.
         stream: Whether to request streaming; a streamed request also asks for the token counts in its last chunk.
 
     Returns:
@@ -140,9 +169,10 @@ def build_measured_openrouter_kwargs(
         "temperature": temperature,
         "top_p": settings.top_p,
         "max_tokens": settings.max_tokens,
-        "extra_body": {"reasoning": {"effort": "none"}},
         "timeout": httpx.Timeout(ANSWER_TIMEOUT_S, connect=provider_health.CONNECT_TIMEOUT_S),
     }
+    if disable_thinking:
+        request_kwargs["extra_body"] = {"reasoning": {"effort": "none"}}
     if stream:
         request_kwargs["stream"] = True
         request_kwargs["stream_options"] = {"include_usage": True}
@@ -161,13 +191,14 @@ def call_model(
 ) -> str:
     """Call the OpenRouter model with up to 3 attempts; return raw text or "".
 
+    A key that doesn't work ends them: :class:`KeyDoesNotWork` comes through, and names it (:func:`key_trouble`).
+
     Args:
         model: Model name.
         prompt: User prompt.
         temperature: Sampling temperature.
         disable_thinking: Forwarded to the request builder.
-        measured: When true, send the best pipeline's fill body (:func:`build_measured_openrouter_kwargs`): the
-            OpenRouter fallback's tries.
+        measured: When true, send the best pipeline's fill body (:func:`build_measured_openrouter_kwargs`).
         calls: The run's call log; each attempt is recorded there with this purpose.
         purpose: What the call is for, as the call log names it.
 
@@ -177,14 +208,17 @@ def call_model(
     Side effects:
         Performs OpenRouter HTTP calls.
     """
-    client = get_openai_client()
+    try:
+        client = get_openai_client()
+    except UnusableKey as e:
+        raise key_trouble(OPENROUTER_MODEL_PROVIDER, e) or e
 
     for attempt in range(1, 4):
         pending = start_call(calls, purpose, OPENROUTER_MODEL_PROVIDER, model)
         try:
             resp = client.chat.completions.create(
                 **(
-                    build_measured_openrouter_kwargs(model, prompt, temperature)
+                    build_measured_openrouter_kwargs(model, prompt, temperature, disable_thinking=disable_thinking)
                     if measured
                     else build_chat_completion_request_kwargs(
                         model,
@@ -211,6 +245,8 @@ def call_model(
         except APIStatusError as e:
             pending.finish("error", error=call_error(e))
             print(f"APIStatusError attempt {attempt}: {without_keys(e)}")
+            if trouble := key_trouble(OPENROUTER_MODEL_PROVIDER, e):
+                raise trouble from e
         except (OpenAIError, httpx.HTTPError) as e:
             pending.finish("error", error=call_error(e))
             print(f"Transport error attempt {attempt}: {without_keys(e)}")
@@ -296,19 +332,21 @@ def send_openrouter_fill(
     *,
     calls: Optional[CallLog],
     start: Optional[Callable[[], Optional[PendingCall]]] = None,
+    disable_thinking: bool = True,
 ) -> FillAnswer:
-    """Send the fill prompt once to OpenRouter, the fallback's :func:`send_psnc_fill`; its call is finished by the caller.
+    """Send the fill prompt once to OpenRouter, as :func:`send_psnc_fill` does to PSNC; its call is finished by the caller.
 
     The body is :func:`build_measured_openrouter_kwargs`'s. The OpenRouter client retries a lost connection, HTTP
     408, 409, 429 and 5xx itself, twice; nothing here does.
 
     Args:
-        model: OpenRouter model name, the fallback's.
+        model: OpenRouter model name.
         prompt: The fill prompt.
         temperature: Sampling temperature.
         calls: The run's call log; the call is started here and finished once the answers are compared.
         start: Starts the call in place of :func:`start_call` (the stream's background answers); when it gives
             ``None`` the stream has ended and nothing is sent.
+        disable_thinking: Forwarded to the request builder.
 
     Returns:
         The answer, or why none came. A key that cannot be sent gives no call, nor does a ``start`` that gives
@@ -325,7 +363,9 @@ def send_openrouter_fill(
     if pending is None:
         return FillAnswer(None, None, None, None)
     try:
-        response = client.chat.completions.create(**build_measured_openrouter_kwargs(model, prompt, temperature))
+        response = client.chat.completions.create(
+            **build_measured_openrouter_kwargs(model, prompt, temperature, disable_thinking=disable_thinking)
+        )
         text = response.choices[0].message.content or ""
     except Exception as e:  # the vote decides; no answer counts as unusable there
         pending.answered()
@@ -408,7 +448,7 @@ def call_psnc_model(
 
     While PSNC is paused (``provider_health``) no attempt is sent and nothing is recorded:
     ``provider_health.PsncPaused`` comes through, also when an earlier attempt paused it, so that the run stops
-    asking PSNC and can say why.
+    asking PSNC and can say why. So does :class:`KeyDoesNotWork` when its key doesn't work (:func:`key_trouble`).
 
     Args:
         model: PSNC model name.
@@ -426,7 +466,10 @@ def call_psnc_model(
         Performs PSNC HTTP calls.
     """
     url = psnc_chat_completions_url()
-    headers = psnc_chat_headers()
+    try:
+        headers = psnc_chat_headers()
+    except UnusableKey as e:
+        raise key_trouble(PSNC_MODEL_PROVIDER, e) or e
 
     for attempt in range(1, 4):
         provider_health.PSNC.before_request()  # paused: nothing is sent, so there is no call to record
@@ -465,6 +508,8 @@ def call_psnc_model(
             pending.finish("error", error=call_error(e))
             response_text = without_keys(getattr(e.response, "text", ""))
             print(f"PSNC HTTP error attempt {attempt}: {without_keys(e)} {response_text[:500]}")
+            if trouble := key_trouble(PSNC_MODEL_PROVIDER, e):
+                raise trouble from e
         except requests.RequestException as e:
             pending.finish("error", error=call_error(e))
             print(f"PSNC transport error attempt {attempt}: {without_keys(e)}")
@@ -790,8 +835,7 @@ def call_llm_loose(
         definition: Original definition (written into the parsed result).
         temperature: Sampling temperature.
         disable_thinking: Forwarded to the provider call.
-        measured: When true, send the best pipeline's body: PSNC's measured body, or its OpenRouter form on the
-            fallback.
+        measured: When true, send the best pipeline's body: PSNC's measured body, or its OpenRouter form.
         calls: The run's call log; every attempt is recorded as a decomposition call.
 
     Returns:

@@ -8,6 +8,10 @@ const PADDING = '    ';
 /** @type {Map<Concept, string>} */
 const blankNodes = new Map();
 
+// the prefixes the current Variable is written with
+/** @type {Object.<string, string>} */
+let namespaces = NS;
+
 /**
  * a Turtle string literal; quotes, backslashes and line breaks in the value are escaped
  * @param   {string}  value
@@ -27,6 +31,18 @@ function longLiteral( value ) {
 }
 
 /**
+ * the literals of a text in every language it has, each with its language tag
+ * @param   {Object.<string, string>}   texts   the text for each language, '' for none
+ * @param   {function(string): string}  quote   literal or longLiteral
+ * @returns {Array.<string>}
+ */
+function literals( texts, quote ) {
+  return Object.entries( texts )
+    .filter( ([ _, text ]) => text )
+    .map( ([ language, text ]) => quote( text ) + (language && `@${language}`) );
+}
+
+/**
  * convert a given Variable into its Turtle representation
  *
  * @param   {import('./models').Variable}   variable      variable to serialize
@@ -34,8 +50,11 @@ function longLiteral( value ) {
  */
 export default function toTurtle( variable ) {
 
+  // the prefixes of its own file, but the names written below keep our meaning
+  namespaces = { ... variable.prefixes, ... NS };
+
   // collect result; start with namespaces
-  const result = Object.entries( NS )
+  const result = Object.entries( namespaces )
     .map( ([ prefix, iri]) => `@prefix ${prefix}: <${iri }> .`);
 
   // collect triples
@@ -162,15 +181,15 @@ export default function toTurtle( variable ) {
 function addCommonProperties( result, concept ) {
 
   // label
-  let value = concept.getLabel();
-  if( value ) {
-    result[ 'rdfs:label' ] = [ literal( value ) ];
+  const labels = literals( concept._label, literal );
+  if( labels.length > 0 ) {
+    result[ 'rdfs:label' ] = labels;
   }
 
   // description
-  value = concept.getComment();
-  if( value ) {
-    result[ 'rdfs:comment' ] =[ longLiteral( value ) ];
+  const comments = literals( concept._comment, longLiteral );
+  if( comments.length > 0 ) {
+    result[ 'rdfs:comment' ] = comments;
   }
 
 }
@@ -193,12 +212,12 @@ function getId( c ) {
 
   if( !c.isBlank() && iri ) {
 
-    // try to prefix IRI
-    const prefix = Object.entries( NS )
-      .find( ([_, namespace]) => iri.startsWith( namespace ) );
+    // try to prefix IRI, where the rest is a plain name: anything else may not read back
+    const prefix = Object.entries( namespaces )
+      .find( ([_, namespace]) => iri.startsWith( namespace ) && /^\w[\w-]*$/.test( iri.slice( namespace.length ) ) );
 
     if( prefix ) {
-      return `${prefix[0]}:${iri.replace( prefix[1], '' )}`;
+      return `${prefix[0]}:${iri.slice( prefix[1].length )}`;
     } else {
       return `<${iri}>`;
     }
@@ -227,12 +246,10 @@ function getId( c ) {
 function serializeConstraint( constraint ) {
   const result = [];
 
-  if( constraint.getLabel() ) {
-    result.push( `${PADDING} rdfs:label ${literal( constraint.getLabel() )} ;` );
-  }
-
-  if( constraint.getComment() ) {
-    result.push( `${PADDING} rdfs:comment ${longLiteral( constraint.getComment() )} ;` );
+  const common = {};
+  addCommonProperties( common, constraint );
+  for( const prop in common ) {
+    result.push( `${PADDING} ${prop} ${common[prop].join( ' , ' )} ;` );
   }
 
   result.push( `${PADDING} iop:constrains ${constraint.getEntities().map( (e) => getId( e ))} ;` );

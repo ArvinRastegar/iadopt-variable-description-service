@@ -32,6 +32,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException, Request, Response, status
+from pydantic import JsonValue, TypeAdapter
 
 from . import storage
 from .account_model import ACCOUNT_COLUMNS, account_from_row, add_history, find_account, owner_id
@@ -64,6 +65,9 @@ LATENCY_HALF_LIFE_ACTIONS = 20
 The last 20 actions carry half the weight, so the figure follows a change in latency within a few
 dozen actions instead of averaging thousands equally."""
 
+_METADATA = TypeAdapter(Dict[str, JsonValue])
+"""Reads an audit event's metadata, and refuses what is nested too deep to be written into an answer again."""
+
 
 @dataclass(frozen=True)
 class AppSession:
@@ -79,24 +83,6 @@ class AppSession:
     kind: str
     user: Dict[str, Any]
     csrf_token: Optional[str] = None
-
-
-def env_bool(name: str, default: bool = False) -> bool:
-    """Parse a boolean environment variable using the IADOPT truthiness rule.
-
-    Truthy values are ``{"1", "true", "yes", "on"}`` (case-insensitive).
-
-    Args:
-        name: The environment variable name.
-        default: Value to return when the variable is unset.
-
-    Returns:
-        The parsed boolean.
-    """
-    raw = os.getenv(name)
-    if raw is None:
-        return default
-    return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
 def utc_now() -> datetime:
@@ -1032,58 +1018,54 @@ class AuthStore:
         """Return aggregate usage/audit statistics over the most recent ~5000 events.
 
         Returns:
-            A dict with user counts, recent action/failure/latency aggregates, model
-            usage, and the 25 most-recent events. (The ``readiness`` block is added
-            by the admin route, not here.)
+            A dict with user counts, recent action/failure/latency aggregates and model
+            usage. (The ``readiness`` block is added by the admin route, not here.)
         """
-        with self._lock, self._connect() as conn:
-            total_users = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-            active_users = conn.execute("SELECT COUNT(*) FROM users WHERE is_active = 1").fetchone()[0]
-            recent_rows = conn.execute(
-                """
-                SELECT * FROM audit_events
-                 ORDER BY created_at DESC, id DESC
-                 LIMIT 5000
-                """
-            ).fetchall()
-
-        events = [self._event_from_row(row) for row in recent_rows]
         by_action: Dict[str, int] = {}
         failures = 0
         latencies: List[int] = []
         model_usage: Dict[str, int] = {}
         active_usernames = set()
 
-        for event in events:
-            by_action[event["action"]] = by_action.get(event["action"], 0) + 1
-            if event.get("username"):
-                active_usernames.add(event["username"])
-            if event.get("status_code") and event["status_code"] >= 400:
-                failures += 1
-            if event.get("error"):
-                failures += 1
-            if isinstance(event.get("latency_ms"), int):
-                latencies.append(event["latency_ms"])
-            metadata = event.get("metadata_json") or {}
-            # The model that answered, the fallback's when a run on PSNC went there; else the one asked for.
-            model_provider = metadata.get("served_provider") or metadata.get("model_provider")
-            model_name = metadata.get("served_model") or metadata.get("model_name")
-            if model_provider or model_name:
-                key = " / ".join(value for value in [model_provider, model_name] if value)
-                model_usage[key] = model_usage.get(key, 0) + 1
+        with self._lock, self._connect() as conn:
+            total_users = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+            active_users = conn.execute("SELECT COUNT(*) FROM users WHERE is_active = 1").fetchone()[0]
+            # One event at a time and without its payloads, which can be large.
+            for event in conn.execute(
+                """
+                SELECT action, username, status_code, latency_ms, metadata, error
+                  FROM audit_events
+                 ORDER BY created_at DESC, id DESC
+                 LIMIT 5000
+                """
+            ):
+                by_action[event["action"]] = by_action.get(event["action"], 0) + 1
+                if event["username"]:
+                    active_usernames.add(event["username"])
+                if (event["status_code"] or 0) >= 400 or event["error"]:
+                    failures += 1
+                if isinstance(event["latency_ms"], int):
+                    latencies.append(event["latency_ms"])
+                metadata = self._metadata(event)
+                # The model that answered, the fallback's when a run on PSNC went there; else the one asked for.
+                model_provider = metadata.get("served_provider") or metadata.get("model_provider")
+                model_name = metadata.get("served_model") or metadata.get("model_name")
+                if model_provider or model_name:
+                    # A page's event may hold anything there, and the figures must not fail on it.
+                    key = " / ".join(str(value) for value in [model_provider, model_name] if value)
+                    model_usage[key] = model_usage.get(key, 0) + 1
 
         return {
             "auth_enabled": self.enabled,
             "total_users": total_users,
             "active_users": active_users,
             "active_usernames_30d": sorted(active_usernames),
-            "event_count_30d": len(events),
+            "event_count_30d": sum(by_action.values()),
             "failures_30d": failures,
             # Recent actions count more (``latencies`` is newest first), so the figure updates quickly.
             "average_latency_ms_30d": recency_weighted_average(latencies),
             "events_by_action_30d": by_action,
             "model_usage_30d": model_usage,
-            "recent_events": events[:25],
         }
 
     def cleanup_old_audit(self, *, force: bool = False) -> None:
@@ -1167,14 +1149,15 @@ class AuthStore:
             raise ValueError("Username must be 120 characters or fewer.")
         return normalized
 
+    def _metadata(self, row: sqlite3.Row) -> Dict[str, Any]:
+        """Parse the metadata of an ``audit_events`` row; ``{}`` when it has none, was truncated or is nested too deep."""
+        try:
+            return _METADATA.validate_json(row["metadata"] or "{}")
+        except Exception:
+            return {}
+
     def _event_from_row(self, row: sqlite3.Row) -> Dict[str, Any]:
         """Convert an ``audit_events`` row into the audit-event dict (metadata parsed)."""
-        metadata_json: Dict[str, Any] = {}
-        if row["metadata"]:
-            try:
-                metadata_json = json.loads(row["metadata"])
-            except Exception:
-                metadata_json = {}
         return {
             "id": row["id"],
             "created_at": row["created_at"],
@@ -1190,7 +1173,7 @@ class AuthStore:
             "request_payload": row["request_payload"],
             "response_payload": row["response_payload"],
             "metadata": row["metadata"],
-            "metadata_json": metadata_json,
+            "metadata_json": self._metadata(row),
             "error": row["error"],
         }
 

@@ -106,34 +106,24 @@ def load_schema(schema_path: pathlib.Path) -> Dict[str, Any]:
 def get_schema_validation_errors(
     instance: Dict[str, Any],
     *,
-    schema_path: Optional[pathlib.Path] = None,
-    schema: Optional[Dict[str, Any]] = None,
     label_for_logs: Optional[str] = None,
 ) -> List[str]:
     """Validate a prediction against the schema and return formatted error lines.
 
     Uses the warmup-cached validator when available; otherwise builds one from the
-    provided ``schema`` or by loading ``schema_path`` (defaulting to the configured
-    schema path).
+    configured schema.
 
     Args:
         instance: The prediction dict to validate.
-        schema_path: Optional override schema path; defaults to ``settings.schema_path``.
-        schema: Optional explicit schema dict (takes precedence over the cache/path).
         label_for_logs: Optional variable label for the error header.
 
     Returns:
         A list of human-readable error lines; empty when valid.
     """
-    if schema_path is None:
-        schema_path = settings.schema_path
-
-    if schema is not None:
-        validator = Draft202012Validator(patch_schema_for_pipeline(schema))
-    elif app_state.validator_cache is not None:
+    if app_state.validator_cache is not None:
         validator = app_state.validator_cache
     else:
-        schema = patch_schema_for_pipeline(load_schema(schema_path))
+        schema = patch_schema_for_pipeline(load_schema(settings.schema_path))
         validator = Draft202012Validator(schema)
 
     errors = sorted(validator.iter_errors(instance), key=lambda e: list(e.path))

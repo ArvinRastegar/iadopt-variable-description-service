@@ -340,7 +340,8 @@ async function readBody(response: Response): Promise<unknown> {
   try {
     return JSON.parse(text);
   } catch {
-    return { detail: text };
+    // A proxy's own error page is HTML, which tells the person nothing.
+    return text.trimStart().startsWith('<') ? {} : { detail: text };
   }
 }
 
@@ -530,18 +531,14 @@ const FALLBACK_PROVIDERS: Record<string, ProviderOptions> = {
   },
 };
 
-/** Normalise `/api/model-options` the way the previous frontend did, with a safe fallback. */
+/** Normalise `/api/model-options`, with a safe fallback. */
 export function normalizeModelOptions(data: unknown): ModelOptions {
   const raw = (data && typeof data === 'object' ? data : {}) as {
     providers?: Record<string, Partial<ProviderOptions>>;
     default_model_provider?: string;
-    default_model_name?: string;
-    model_names?: string[];
   };
-  const rawProviders =
-    raw.providers && typeof raw.providers === 'object'
-      ? raw.providers
-      : { psnc: { label: 'PSNC', default_model_name: raw.default_model_name, model_names: raw.model_names } };
+  const rawProviders: Record<string, Partial<ProviderOptions>> =
+    raw.providers && typeof raw.providers === 'object' ? raw.providers : {};
 
   const providers: Record<string, ProviderOptions> = {};
   for (const [id, provider] of Object.entries(rawProviders)) {
@@ -847,6 +844,7 @@ export function retractOwnPublication(recordId: string, creatorOrcidUri: string)
 
 /* --------------------------------- Events --------------------------------- */
 
+/** Tell the activity log what was done. The server takes small events only (16 KiB): name details, never send the Turtle. */
 export async function postEvent(action: string, payload: Record<string, unknown> = {}, metadata: Record<string, unknown> = {}): Promise<Response> {
   const response = await apiFetch('/events', {
     method: 'POST',

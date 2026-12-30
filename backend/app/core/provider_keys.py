@@ -49,6 +49,10 @@ _BEARER = re.compile(
 """A ``Bearer`` value: up to the closing quote when the header is quoted, otherwise up to the next white space."""
 
 
+class UnusableKey(RuntimeError):
+    """A provider's key is missing, or no request can carry it; the message names its setting and holds none of it."""
+
+
 def usable_key(setting: str, key: Optional[str], sendable: re.Pattern[str] = SENDABLE) -> str:
     """Return a provider's key, or refuse one that is missing or that no request can carry.
 
@@ -64,13 +68,13 @@ def usable_key(setting: str, key: Optional[str], sendable: re.Pattern[str] = SEN
         The key, unchanged.
 
     Raises:
-        RuntimeError: If the key is missing, or holds a character that cannot be sent. The message names the
+        UnusableKey: If the key is missing, or holds a character that cannot be sent. The message names the
             setting and holds no part of the key.
     """
     if not key:
-        raise RuntimeError(f"{setting} is not set.")
+        raise UnusableKey(f"{setting} is not set.")
     if sendable.fullmatch(key) is None:
-        raise RuntimeError(
+        raise UnusableKey(
             f"{setting} holds a character that cannot be sent in a request header, such as a line break at its end."
         )
     return key

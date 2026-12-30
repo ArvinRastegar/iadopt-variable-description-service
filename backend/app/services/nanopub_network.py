@@ -33,6 +33,7 @@ from rdflib.term import Node
 
 from ..clients.http import get_http_session
 from ..core.config import settings
+from .rdf_ttl import shown_label
 
 NANOPUB_URI = re.compile(r"^https://w3id\.org/np/(RA[A-Za-z0-9_-]{43})$")
 """A nanopublication's canonical URI, with its artifact code."""
@@ -243,7 +244,7 @@ def classify(
         waiting = False
         if published_at:
             try:
-                published = datetime.fromisoformat(published_at.replace("Z", "+00:00"))
+                published = datetime.fromisoformat(published_at)
                 if published.tzinfo is None:
                     published = published.replace(tzinfo=timezone.utc)
                 waiting = ((now or datetime.now(timezone.utc)) - published).total_seconds() < WAITING_SECONDS
@@ -623,13 +624,6 @@ def read_variable(nanopub_uri: str) -> PublishedVariable:
     introduced = [str(o) for o in nanopub.pubinfo.objects(None, NPX_INTRODUCES) if isinstance(o, URIRef)]
     variables = [str(s) for s in assertion.subjects(RDF.type, IADOPT_VARIABLE) if isinstance(s, URIRef)]
     variable = next((uri for uri in introduced if uri in variables), None) or (variables[0] if len(variables) == 1 else None)
-    label: Optional[str] = None
-    if variable:
-        for predicate in (SKOS.prefLabel, RDFS.label):
-            value = assertion.value(URIRef(variable), predicate)
-            if value is not None and str(value).strip():
-                label = str(value).strip()
-                break
     created = next((str(o) for o in nanopub.pubinfo.objects(None, DCTERMS.created) if isinstance(o, Literal)), None)
     attributed = [str(o) for o in nanopub.provenance.objects(None, PROV.wasAttributedTo) if isinstance(o, URIRef)]
     creator = next((uri for uri in attributed if uri.startswith("https://orcid.org/")), None)
@@ -638,7 +632,7 @@ def read_variable(nanopub_uri: str) -> PublishedVariable:
         public_key=(nanopub.metadata.public_key or "").strip(),
         assertion=assertion,
         variable_uri=variable,
-        label=label,
+        label=shown_label(assertion, URIRef(variable), SKOS.prefLabel, RDFS.label) if variable else None,
         created=created,
         creator_orcid=creator,
     )

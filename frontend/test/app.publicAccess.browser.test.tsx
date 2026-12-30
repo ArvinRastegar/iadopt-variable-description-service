@@ -284,8 +284,13 @@ test('public tools keep local work while sign-in gates protected actions', async
     'https://orcid.org/0000-0002-1825-0097', 'https://orcid.org/0000-0002-1825-0097',
   ]);
   const draft = JSON.parse(localStorage.getItem('iadopt-workspace-draft') ?? '{}');
-  await expect.poll(() => JSON.parse(localStorage.getItem('iadopt-workspace-draft') ?? '{}').turtle?.trim()).toBe(publishBody.ttl);
+  // The kept draft is what was published, under the published variable's IRI.
+  await expect.poll(() => JSON.parse(localStorage.getItem('iadopt-workspace-draft') ?? '{}').turtle?.trim())
+    .toBe(publishBody.ttl.replaceAll('https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~', 'https://w3id.org/iadopt/variable/guest'));
   expect(draft).toBeTruthy();
+  // Activity events say what was done, never with the Turtle.
+  expect(events().length).toBeGreaterThan(0);
+  expect(events().filter((call) => call.body?.includes('Guest edited variable'))).toEqual([]);
   // The list is the account's, from the service: nothing of it is kept in this browser.
   expect(localStorage.getItem(publishedStorageKey)).toBeNull();
   expect(popup).not.toHaveBeenCalled();

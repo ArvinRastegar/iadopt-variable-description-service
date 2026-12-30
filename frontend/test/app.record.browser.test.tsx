@@ -18,6 +18,7 @@ import { toast } from 'sonner';
 const RECORD_ID = /^[0-9a-f]{16}$/;
 const ORCID = 'https://orcid.org/0000-0002-1825-0097';
 const PUBLISHED = `https://w3id.org/np/RA${'d'.repeat(43)}`;
+const PUBLISHED_VARIABLE = `https://w3id.org/iadopt/variable/RA${'d'.repeat(43)}`;
 const DECOMPOSED_RECORD = 'aaaaaaaaaaaaaaaa';
 
 const PASTED = `@prefix iop: <https://w3id.org/iadopt/ont/> .
@@ -118,6 +119,10 @@ function fakeBackend({ signedIn = true, user = { id: 7, username: 'reader', disp
   const state = {
     signedIn,
     refuseNextPublish: false,
+    /** A publication is answered only once this resolves. */
+    sending: null as null | Promise<void>,
+    /** The next question who is signed in is answered only once this resolves. */
+    signingIn: null as null | Promise<void>,
     /** Answer the next record step with this status instead of taking it. */
     failNextStep: null as null | { status: number; detail: string },
     /** Refuse the next metadata step, as the backend does when it changes more than metadata. */
@@ -135,7 +140,12 @@ function fakeBackend({ signedIn = true, user = { id: 7, username: 'reader', disp
     const body = typeof options.body === 'string' ? JSON.parse(options.body) as Record<string, unknown> : {};
     calls.push({ method, path, body });
     const session = state.signedIn || !authEnabled;
-    if (path === '/api/auth/me') return session ? json({ user, auth_enabled: authEnabled }) : json({ detail: 'Authentication required.' }, 401);
+    if (path === '/api/auth/me') {
+      const held = state.signingIn;
+      state.signingIn = null;
+      await held;
+      return session ? json({ user, auth_enabled: authEnabled }) : json({ detail: 'Authentication required.' }, 401);
+    }
     if (path === '/api/auth/me/orcids') return json({ orcids: [] });
     if (path === '/api/model-options') {
       return json({ default_model_provider: 'psnc', providers: { psnc: { label: 'PSNC', default_model_name: 'test-model', model_names: ['test-model'] } } });
@@ -214,7 +224,8 @@ function fakeBackend({ signedIn = true, user = { id: 7, username: 'reader', disp
         return json({ detail: 'This is not the version you marked as best. Mark this version as best before publishing.' }, 409);
       }
       record.events.push('publish');
-      return json({ nanopub_url: PUBLISHED, published_to: 'test', variable_identifier: 'variable', variable_uri: 'https://w3id.org/iadopt/variable/x' });
+      await state.sending;
+      return json({ nanopub_url: PUBLISHED, published_to: 'test', variable_identifier: 'variable', variable_uri: PUBLISHED_VARIABLE });
     }
     // The account's list, which the publish dialog asks for again after publishing.
     if (path === '/api/publications' && method === 'GET') return json({ publications: [], network_problem: null, checked_at: '2026-11-29T00:00:00Z' });
@@ -364,8 +375,9 @@ test('a signed-in account records pasted Turtle, each edit and check, the best m
   await publishWithOrcid(publishDialog);
   await expect.element(page.getByRole('dialog', { name: 'Published' }).getByRole('link', { name: PUBLISHED })).toBeVisible();
 
-  expect(api.steps()).toEqual(['start', 'edit', 'check', 'uncheck', 'check', 'metadata', 'mark_best', 'metadata', 'publish']);
-  const creator = api.bodies('metadata')[1];
+  // Afterwards the work carries the published variable's IRI, as one more metadata step.
+  await expect.poll(api.steps).toEqual(['start', 'edit', 'check', 'uncheck', 'check', 'metadata', 'mark_best', 'metadata', 'publish', 'metadata']);
+  const [, creator, named] = api.bodies('metadata');
   expect(creator.version).toBe(2);
   expect(creatorsOf(String(creator.turtle))).toEqual([ORCID, ORCID]);
   expect(creator.changes).toEqual([]);
@@ -373,7 +385,9 @@ test('a signed-in account records pasted Turtle, each edit and check, the best m
   expect(Object.keys(published).sort()).toEqual(['client', 'creator_orcid_id', 'record_id', 'ttl']);
   expect(published.record_id).toBe(recordId);
   expect(published.ttl).toBe(String(creator.turtle).trim());
-  expect(api.records.get(recordId)?.events).toEqual(['import', 'edit', 'check', 'uncheck', 'check', 'metadata', 'mark_best', 'metadata', 'publish']);
+  expect(named).toMatchObject({ version: 3, changes: [], turtle: String(published.ttl).replaceAll('https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~', PUBLISHED_VARIABLE) });
+  expect(named.turtle).toContain(`<${PUBLISHED_VARIABLE}>`);
+  expect(api.records.get(recordId)?.events).toEqual(['import', 'edit', 'check', 'uncheck', 'check', 'metadata', 'mark_best', 'metadata', 'publish', 'metadata']);
   // Every step went to the record this paste started, and every step was one the backend accepts.
   expect(new Set(api.calls.filter((call) => call.path.startsWith('/api/records/')).map((call) => call.path))).toEqual(new Set([`/api/records/${recordId}/events`]));
   expect(api.refused).toEqual([]);
@@ -431,14 +445,162 @@ test('a decomposition keeps its record; publishing explains a refusal and asks f
   await publishWithOrcid(publishDialog);
   await expect.element(page.getByRole('dialog', { name: 'Published' })).toBeVisible();
 
-  expect(api.steps()).toEqual(['edit', 'metadata', 'mark_best', 'metadata', 'publish', 'mark_best', 'publish']);
+  await expect.poll(api.steps).toEqual(['edit', 'metadata', 'mark_best', 'metadata', 'publish', 'mark_best', 'publish', 'metadata']);
   expect(api.bodies('mark_best').map((body) => [body.version, body.unchecked_components, body.note])).toEqual([[2, 5, undefined], [3, 5, undefined]]);
   const publications = api.calls.filter((call) => call.path === '/api/nanopub/publish').map((call) => call.body);
   expect(publications.map((body) => body.record_id)).toEqual([DECOMPOSED_RECORD, DECOMPOSED_RECORD]);
   // The second attempt publishes the version that already carries the creator: no new step.
   expect(publications[1].ttl).toBe(publications[0].ttl);
-  expect(api.records.get(DECOMPOSED_RECORD)?.events).toEqual(['draft', 'edit', 'metadata', 'mark_best', 'metadata', 'mark_best', 'publish']);
+  expect(api.records.get(DECOMPOSED_RECORD)?.events).toEqual(['draft', 'edit', 'metadata', 'mark_best', 'metadata', 'mark_best', 'publish', 'metadata']);
   expect(api.refused).toEqual([]);
+}, 60_000);
+
+async function markInDialog(publishDialog: ReturnType<typeof page.getByRole>) {
+  await publishDialog.getByRole('button', { name: 'Mark as best' }).click();
+  await page.getByRole('dialog', { name: 'Mark this as the best decomposition?' }).getByRole('button', { name: 'Mark as best' }).click();
+  await expect.element(publishDialog.getByText(/You marked this version as best/)).toBeVisible();
+}
+
+/** Paste Turtle, add the metadata and mark it as best in the publish dialog, which stays open. */
+async function pasteForPublishing(turtle: string) {
+  await expect.element(page.getByRole('button', { name: /Account menu for Local reader/ })).toBeVisible();
+  await paste(turtle);
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  const publishDialog = page.getByRole('dialog', { name: 'Publish as a nanopublication' });
+  await publishDialog.getByRole('button', { name: 'Add the metadata' }).click();
+  await expect.element(publishDialog.getByText('Nanopublication metadata is in place')).toBeVisible();
+  await markInDialog(publishDialog);
+  return publishDialog;
+}
+
+/** Close the dialog that is open, and the notices, which may lie over a button of this narrow page. */
+async function closeDialog() {
+  await userEvent.keyboard('{Escape}');
+  toast.dismiss();
+}
+
+/** Hold back the answer to the next publication; returns what sends it. */
+function holdPublication(api: ReturnType<typeof fakeBackend>): () => void {
+  let answer = () => {};
+  api.state.sending = new Promise<void>((resolve) => { answer = resolve; });
+  return answer;
+}
+
+const savedTurtle = () => String(JSON.parse(localStorage.getItem('iadopt-workspace-draft') ?? '{}').turtle);
+
+test('the page stays while a publication is sent, although the address changes as with the browser’s Back', async () => {
+  const api = fakeBackend();
+  await mount();
+  const publishDialog = await pasteForPublishing(PASTED);
+  const answer = holdPublication(api);
+  await publishWithOrcid(publishDialog);
+  await expect.poll(() => api.steps().at(-1)).toBe('publish');
+
+  const changed = new Promise((resolve) => { window.addEventListener('hashchange', resolve, { once: true }); });
+  window.location.hash = '#/publications';
+  await changed;
+  await expect.element(publishDialog.getByText('Signing and publishing', { exact: true })).toBeVisible();
+  answer();
+
+  await expect.element(page.getByRole('dialog', { name: 'Published' })).toBeVisible();
+  expect(window.location.hash).toBe('#/workspace');
+  await closeDialog();
+  window.location.hash = '#/publications';
+  await expect.element(page.getByRole('heading', { name: 'Publications', level: 1 })).toBeVisible();
+}, 60_000);
+
+test('published work gets the published names in every part, and keeps its checks and the selection', async () => {
+  const api = fakeBackend();
+  await mount();
+  // Two systems with parts: the list shows the object's, one of them without a label, but not the property's.
+  const draft = 'https://w3id.org/iadopt/variable/~~~ARTIFACTCODE~~~';
+  const publishDialog = await pasteForPublishing(`${PASTED
+    .replaceAll('https://www.wikidata.org/entity/Q629', `${draft}#object`)
+    .replace(' ; rdfs:label "oxygen"', `, iop:AsymmetricSystem ; rdfs:label "gas exchange" ; iop:hasSource <${draft}#from> ; iop:hasTarget <${draft}#to>`)
+    .replace('a iop:Property ;', `a iop:Property, iop:AsymmetricSystem ; iop:hasNumerator <${draft}#mass> ; iop:hasDenominator <${draft}#volume> ;`)}
+<${draft}#from> a iop:Entity ; rdfs:label "oxygen" .
+<${draft}#to> a iop:Entity .
+<${draft}#mass> a iop:Entity ; rdfs:label "mass" .
+<${draft}#volume> a iop:Entity ; rdfs:label "volume" .
+`);
+  await closeDialog();
+  await review().getByRole('button', { name: /#to/ }).click();
+  await inspector().getByRole('button', { name: 'Looks right' }).click();
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await publishWithOrcid(publishDialog);
+  await expect.element(page.getByRole('dialog', { name: 'Published' })).toBeVisible();
+  await closeDialog();
+
+  await expect.element(inspector().getByRole('heading', { name: `${PUBLISHED_VARIABLE.split('/').pop()}#to` })).toBeVisible();
+  await expect.element(inspector().getByRole('button', { name: 'Checked' })).toBeVisible();
+  // A later edit writes the names that the page has, so they are the published ones too.
+  await relabelMatrix('sea water');
+  await expect.poll(() => api.steps().at(-1)).toBe('edit');
+  const edited = String(api.bodies('edit').at(-1)?.turtle);
+  for (const part of ['object', 'from', 'to', 'mass', 'volume']) expect(edited).toContain(`<${PUBLISHED_VARIABLE}#${part}>`);
+  expect(edited).not.toContain('ARTIFACTCODE');
+  expect(api.refused).toEqual([]);
+}, 60_000);
+
+test('a label typed and not saved yet stays when its variable is published', async () => {
+  const api = fakeBackend();
+  await mount();
+  const publishDialog = await pasteForPublishing(PASTED);
+  // A refused try has written the creator, so the next one changes nothing in the Turtle before it is sent.
+  api.state.refuseNextPublish = true;
+  await publishWithOrcid(publishDialog);
+  await markInDialog(publishDialog);
+  await closeDialog();
+  await review().getByRole('button', { name: /^water/ }).click();
+  const label = inspector().getByLabelText('Label', { exact: true });
+  await userEvent.fill(label, 'sea water');
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await publishWithOrcid(publishDialog);
+  await expect.element(page.getByRole('dialog', { name: 'Published' })).toBeVisible();
+  await closeDialog();
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  await expect.element(label).toHaveValue('sea water');
+}, 60_000);
+
+test('a decomposition that takes the place of a variable being published keeps its own names', async () => {
+  const api = fakeBackend();
+  api.state.draft = DRAFT.replaceAll('water', 'snow');
+  await mount();
+  const publishDialog = await pasteForPublishing(PASTED);
+  await closeDialog();
+
+  // Publish can still be pressed until the service has said who is signed in and the run begins.
+  let begin = () => {};
+  api.state.signingIn = new Promise<void>((resolve) => { begin = resolve; });
+  await userEvent.fill(review().getByRole('textbox', { name: 'Text for the next decomposition' }), 'Dissolved oxygen in snow');
+  await page.getByRole('button', { name: /^Decompose/ }).click();
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  const answer = holdPublication(api);
+  await publishWithOrcid(publishDialog);
+  await expect.poll(() => api.steps().at(-1)).toBe('publish');
+  begin();
+  await expect.poll(savedTurtle).toContain('snow');
+  answer();
+
+  await expect.element(page.getByRole('dialog', { name: 'Published' })).toBeVisible();
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(savedTurtle()).toContain('<https://example.org/variable/2>');
+  expect(api.records.get(DECOMPOSED_RECORD)?.events).toEqual(['draft']);
+}, 60_000);
+
+test('a preparation that fails is logged in a small event, however much Turtle the parser quotes', async () => {
+  const api = fakeBackend();
+  await mount();
+  await expect.element(page.getByRole('button', { name: /Account menu for Local reader/ })).toBeVisible();
+  await paste(PASTED);
+  await page.getByRole('tab', { name: /Turtle/ }).click();
+  const editor = EditorView.findFromDOM(document.querySelector('.cm-editor') as HTMLElement);
+  editor?.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: 'x'.repeat(20_000) } });
+  await page.getByRole('button', { name: 'Add nanopub metadata' }).click();
+  const failures = () => api.calls.filter(({ path, body }) => path === '/api/events' && body.action === 'apply_pre_nanopub_settings_failed');
+  await expect.poll(() => failures().length).toBe(1);
+  // The backend takes 16 KiB.
+  expect(JSON.stringify(failures()[0].body).length).toBeLessThan(2_000);
 }, 60_000);
 
 test('an edit that the backend finds changes only publication metadata keeps the best mark', async () => {

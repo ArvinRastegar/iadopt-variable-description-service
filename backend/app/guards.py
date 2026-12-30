@@ -326,9 +326,6 @@ def refuse_if_limited(scope: str, request: Request, key: Optional[Key] = None) -
     wait = limiter.check(scope, key) if key else is_limited(scope, request)
     if wait is None:
         return
-    if RequestRefused not in request.app.exception_handlers:
-        # The application registers the handler; any other app gets it here.
-        request.scope["starlette.exception_handlers"][0][RequestRefused] = request_refused_response
     detail = f"Too many requests. Try again in {wait} seconds."
     raise RequestRefused(429, {"detail": detail, "reason": "rate_limited"}, {"Retry-After": str(wait)})
 
@@ -354,8 +351,12 @@ API_PATHS = "/api"
 MAX_BODY_BYTES = 1024 * 1024
 """The bound of every request under ``/api`` without one of its own; nginx passes as much today."""
 
-BODY_BOUNDS: Dict[Tuple[str, str], int] = {("POST", "/api/auth/backchannel-logout"): 64 * 1024}
-"""Bounds of their own, keyed by method and path."""
+BODY_BOUNDS: Dict[Tuple[str, str], int] = {
+    ("POST", "/api/auth/backchannel-logout"): 64 * 1024,
+    ("POST", "/api/events"): 16 * 1024,
+}
+"""Bounds of their own, keyed by method and path. An event names an action and its small details, never a Turtle file,
+and every one is stored."""
 
 
 class _BodyTooLarge(Exception):

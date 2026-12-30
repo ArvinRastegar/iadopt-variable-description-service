@@ -39,7 +39,7 @@ from app.services.llm import stream_event
 
 C = Capability
 APPROVE, WITHDRAW = "approve", "withdraw-approval"
-FIRST = "An admin must approve your account first."
+FIRST = "An admin must approve your account first. Contact Barbara Magagna at barbara@gofair.foundation."
 NOTE = "accepted the terms by email on 25 November"
 ASK = "Ask an admin to retract this publication."
 ENDED = "Password sign-in has ended for this account. Ask an admin how to continue."

@@ -50,7 +50,7 @@ from rdflib.namespace import DCTERMS, PROV, RDF, RDFS, SKOS
 from . import storage
 from .auth import AuthStore, utc_iso, utc_now
 from .services.call_log import ModelCall
-from .services.rdf_ttl import DRAFT_VARIABLE_URI, variable_part_fragment
+from .services.rdf_ttl import DRAFT_VARIABLE_URI, shown_label, variable_part_fragment
 
 MAX_BLANK_NODES = 10
 """Most blank nodes a recorded graph may have. Canonical fingerprinting grows steeply with
@@ -197,7 +197,7 @@ def _published_variable(publication: sqlite3.Row) -> Optional[str]:
 
 
 def variable_label(turtle: str) -> Optional[str]:
-    """The label of the one variable a Turtle describes (``skos:prefLabel``, else ``rdfs:label``), if any."""
+    """The label the page shows for the one variable a Turtle describes, if any."""
     try:
         graph = Graph().parse(data=turtle, format="turtle")
     except Exception:  # a version's Turtle parsed when it was recorded; this is only a safeguard
@@ -205,11 +205,7 @@ def variable_label(turtle: str) -> Optional[str]:
     variables = [subject for subject in graph.subjects(RDF.type, IADOPT_VARIABLE) if isinstance(subject, URIRef)]
     if len(variables) != 1:
         return None
-    for predicate in (SKOS.prefLabel, RDFS.label):
-        value = graph.value(variables[0], predicate)
-        if value is not None and str(value).strip():
-            return str(value).strip()
-    return None
+    return shown_label(graph, variables[0], SKOS.prefLabel, RDFS.label)
 
 
 def fingerprints(graph: Graph) -> Tuple[str, str]:
@@ -281,21 +277,6 @@ def parse_turtle(turtle: str) -> Graph:
     return graph
 
 
-def turtle_sha256(turtle: str) -> str:
-    """Parse Turtle and fingerprint its graph (see :func:`graph_sha256`).
-
-    Text that does not parse, or a graph that cannot be fingerprinted, is refused with
-    ``ValueError``.
-
-    Args:
-        turtle: The Turtle text.
-
-    Returns:
-        The hex SHA-256 digest.
-    """
-    return graph_sha256(parse_turtle(turtle))
-
-
 def _compact_json(value: Optional[Dict[str, Any]]) -> str:
     """Serialize a small dict deterministically, so equal values compare equal in SQL."""
     if not value:
@@ -338,10 +319,6 @@ class RecordStore:
     # ------------------------------------------------------------------ #
     # Database access
     # ------------------------------------------------------------------ #
-
-    def init(self) -> None:
-        """Migrate the auth database, which creates the record tables where they are missing."""
-        storage.migrate(self.auth.db_path)
 
     def applies_to(self, user: Optional[Dict[str, Any]]) -> bool:
         """Return whether this user's work is recorded: a signed-in account with an id.
@@ -516,7 +493,7 @@ class RecordStore:
             target: What :meth:`publish_target` returned for this publication.
             turtle: The Turtle that was published.
             nanopub_uri: The new nanopublication's URI.
-            orcid: The ORCID iD the nanopublication names as its creator.
+            orcid: The ORCID iD of the person who published it.
             client: Device and screen sent by the browser, if any.
             variable_uri: The variable IRI the nanopublication introduced, which can differ from the one in
                 ``turtle``: the first publication mints it at signing, later ones keep it.
@@ -1015,7 +992,7 @@ class RecordStore:
         when: Optional[datetime] = None
         if published_at:
             try:
-                when = datetime.fromisoformat(published_at.replace("Z", "+00:00"))
+                when = datetime.fromisoformat(published_at)
             except ValueError:
                 when = None
         occurred_at = _client_time(when)

@@ -1,0 +1,40 @@
+{
+  "@context": "https://w3id.org/iadopt/Variable.context.jsonld",
+  "@type": "https://w3id.org/iadopt/ont/Variable",
+  "@id": "http://example.org/iadopt/challenge/issue010",
+  "label": "Issue 010",
+  "comment": "Using blank nodes as Entities, Constraints should still be properly attributed",
+  "property": {
+    "@type": [
+      "https://w3id.org/iadopt/ont/Property"
+    ],
+    "@id": "http://example.org/iadopt/challenge/Prop",
+    "label": "Prop"
+  },
+  "ooi": {
+    "@type": [
+      "https://w3id.org/iadopt/ont/Entity"
+    ],
+    "@id": "_:b0",
+    "label": "OoI"
+  },
+  "matrix": {
+    "@type": [
+      "https://w3id.org/iadopt/ont/Entity"
+    ],
+    "@id": "_:b1",
+    "label": "Matrix"
+  },
+  "context": [],
+  "constraint": [
+    {
+      "@type": [
+        "https://w3id.org/iadopt/ont/Constraint"
+      ],
+      "label": "Constraint on OoI",
+      "constrains": [
+        "_:b0"
+      ]
+    }
+  ]
+}

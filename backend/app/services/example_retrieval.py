@@ -2,8 +2,8 @@
 
 The measured prompt shows, for each definition, the 25 of the lab's 102 corpus variables whose definitions PSNC's
 ``Qwen3-Embedding-0.6B`` finds most similar to it, the most similar last, instead of a fixed 25: the lab
-measured +0.08 Close F1 for these examples on PSNC. When the embedding request brings no vector to use, the prompt
-shows the fixed 25, as before.
+measured +0.08 Close F1 for these examples on PSNC. A run on an OpenRouter model asks PSNC for them too, so every
+model gets the same prompt. When the embedding request brings no vector to use, the prompt shows the fixed 25.
 
 - The pool, ``backend/data/measured/example-pool.json`` (built by ``backend/tools/build_example_pool.py``), holds the
   102 variables with their definitions, answers, folds and vectors. A pool that is missing, is no JSON or breaks a

@@ -60,7 +60,7 @@ _APPROVAL_REQUIRED: Dict[Capability, str] = {
     Capability.RETRACT_OWN: "Ask an admin to retract this publication.",
 }
 
-_APPROVAL_FIRST = "An admin must approve your account first."
+_APPROVAL_FIRST = "An admin must approve your account first. Contact Barbara Magagna at barbara@gofair.foundation."
 """What an account reads whose whole own use waits for an approval; only an admin can retract for it meanwhile."""
 
 _RECORDS_DISABLED = "Records need accounts, and authentication is disabled."

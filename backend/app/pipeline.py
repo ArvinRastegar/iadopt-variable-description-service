@@ -5,20 +5,18 @@ parse + validate, link entities to vocabulary IRIs, and serialize to Turtle. Exp
 two entry points the routers use (``run_pipeline``, ``stream_pipeline_events``) and
 the startup warmup (``warmup_assets``).
 
-On the measured path it runs the lab's best pipeline: the 25 most similar corpus variables as
-examples (``example_retrieval``) and the matrix finder's statement (``matrix_finder``), asked side
-by side; then the fill prompt three times side by side, keeping the most typical answer
-(``answer_vote``). The lab measured 0.694 Close F1 on PSNC for it, against 0.590 for the fixed
-25 examples.
+Every run, whichever model answers it, takes the lab's best pipeline (``USE_MEASURED_CONFIGURATION``): the
+25 most similar corpus variables as examples (``example_retrieval``) and the matrix finder's statement
+(``matrix_finder``), asked side by side; then the fill prompt three times side by side, keeping the most
+typical answer (``answer_vote``). The lab measured 0.694 Close F1 for it with PSNC's Qwen3.8-27B, against 0.590
+for the fixed 25 examples; no other model was measured with it.
 
 A run on PSNC that ends without a result is run again on the fallback (:func:`fallback_route`): the
-same model on OpenRouter (``FALLBACK_MODEL_NAME``), with the same pipeline but today's 25 examples,
-since PSNC's embedding chooses no examples there. A run that starts while PSNC is paused
-(``services.provider_health``) goes to the fallback at once. The fallback was not measured; the
-result names the model that answered. Gatus, the one monitoring system, is told when a run goes to
-the fallback although PSNC answered, when one fails on the fallback, and when runs finish
-(``services.monitor``); it posts to the team's chat. An outage of PSNC is logged here, and Gatus's own
-PSNC check posts it.
+same model on OpenRouter (``FALLBACK_MODEL_NAME``), with the same prompt and pipeline. A run that starts while
+PSNC is paused (``services.provider_health``) goes to the fallback at once. The result names the model that
+answered. Gatus, the one monitoring system, is told when a run goes to the fallback although PSNC answered or
+because its key doesn't work, when one fails on the fallback, and when runs finish (``services.monitor``); it
+posts to the team's chat. An outage of PSNC is logged here, and Gatus's own PSNC check posts it.
 
 This is the fan-out hub of the service layer: it imports llm, validation, the three services
 above, enrichment, rdf_ttl, prompts, clients, and core. Nothing imports it except the
@@ -33,6 +31,7 @@ import logging
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Dict, Generator, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 import httpx
@@ -59,6 +58,8 @@ from .services.llm import (
     call_model,
     call_psnc_model,
     extract_stream_text_deltas,
+    KeyDoesNotWork,
+    key_trouble,
     parse_llm_json,
     resolve_model_name,
     resolve_model_provider,
@@ -201,18 +202,12 @@ class Route:
     Attributes:
         provider: ``psnc`` or ``openrouter``.
         model: The model's name on that provider.
-        fallback: Whether this is the fallback of a run on PSNC (:func:`fallback_route`): the best pipeline on
-            OpenRouter, with today's 25 examples.
+        fallback: Whether this is the fallback of a run on PSNC (:func:`fallback_route`).
     """
 
     provider: str
     model: str
     fallback: bool = False
-
-    @property
-    def measured(self) -> bool:
-        """Whether the run takes the best pipeline: on PSNC as measured, or on the fallback."""
-        return self.fallback or use_measured_path(self.provider)
 
 
 def fallback_route(route: Route) -> Optional[Route]:
@@ -220,9 +215,8 @@ def fallback_route(route: Route) -> Optional[Route]:
 
     There is one for a run of the best pipeline on PSNC's own model (``PSNC_MODEL_NAME``) when ``FALLBACK_MODEL_NAME``
     names a model and ``OPENROUTER_API_KEY`` is set (whether that key can be sent is found out when it is sent): that
-    model on OpenRouter: the same model on another provider, with the same pipeline but for the
-    examples, which PSNC's embedding chooses; it was not measured. The other PSNC models a user may choose have none:
-    no other model stands in for the one chosen.
+    model on OpenRouter: the same model on another provider, with the same prompt and pipeline; it was not measured.
+    The other models a user may choose have none: no other model stands in for the one chosen.
 
     Args:
         route: The route the run took.
@@ -231,8 +225,8 @@ def fallback_route(route: Route) -> Optional[Route]:
         The fallback, or ``None``.
     """
     model = settings.fallback_model_name.strip()
-    if (route.fallback or not use_measured_path(route.provider) or route.model != settings.psnc_model_name
-            or not model or not settings.openrouter_api_key):
+    if (route.fallback or not settings.use_measured_configuration or route.provider != PSNC_MODEL_PROVIDER
+            or route.model != settings.psnc_model_name or not model or not settings.openrouter_api_key):
         return None
     return Route(OPENROUTER_MODEL_PROVIDER, model, fallback=True)
 
@@ -274,16 +268,18 @@ def _paused_start(
 def _serve(calls: Optional[CallLog], route: Route) -> None:
     """Note in the run's log the route its answer is asked from now, for the record (``routers.decompose``)."""
     if calls is not None:
-        calls.serve(route.provider, route.model, measured=route.measured)
+        calls.serve(route.provider, route.model)
 
 
 FALLBACK_NOTE = "[{why}, so {model} on OpenRouter answers instead.]\n\n"
 """Shown on the stream when the run goes to the fallback."""
 
+UNREACHABLE = "PSNC can't be reached for now"
+"""Why, while PSNC is paused."""
 
-def _fallback_note(shown: List[str], *, paused: bool, model: str) -> str:
+
+def _fallback_note(shown: List[str], *, why: str, model: str) -> str:
     """The note that the run goes to the fallback, kept with the text shown so far."""
-    why = "PSNC can't be reached for now" if paused else "PSNC gave no usable answer"
     note = ("\n\n" if shown else "") + FALLBACK_NOTE.format(why=why, model=model)
     shown.append(note)
     return note
@@ -304,24 +300,30 @@ def _psnc_changed(change: provider_health.Change) -> None:
 provider_health.PSNC.on_change = _psnc_changed
 
 
-def _fell_back(ran: Sequence[Route], backup: Route) -> bool:
-    """Note that the run goes to the fallback, and say whether PSNC is paused, as the stream's note does.
+def _fell_back(ran: Sequence[Route], backup: Route, error: Exception) -> str:
+    """Note that the run goes to the fallback, and say why, for the stream's note.
 
-    A run that PSNC answered without a usable answer fails Gatus's check that PSNC answers runs (``services.monitor``);
-    one while PSNC is paused pushes nothing, since Gatus's own PSNC check sees that outage.
+    A run that PSNC answered without a usable answer, or whose key for PSNC doesn't work, fails Gatus's check that PSNC
+    answers runs (``services.monitor``), which says which of the two it was; one while PSNC is paused pushes nothing,
+    since Gatus's own PSNC check sees that outage, and not a key.
     """
-    paused = provider_health.PSNC.paused()
-    if not paused:
-        monitor.report(monitor.PSNC_ANSWERS, False, f"PSNC gave no usable answer for a run on {ran[-1].model}, so it "
-                                                    f"went on with {backup.model} on OpenRouter.")
-    return paused
+    if isinstance(error, KeyDoesNotWork):
+        monitor.report(monitor.PSNC_ANSWERS, False, f"{error} A run on {ran[-1].model} went on with {backup.model} on "
+                                                    "OpenRouter.")
+        return "The API key for PSNC doesn't work"
+    if provider_health.PSNC.paused():
+        return UNREACHABLE
+    monitor.report(monitor.PSNC_ANSWERS, False, f"PSNC gave no usable answer for a run on {ran[-1].model}, so it "
+                                                f"went on with {backup.model} on OpenRouter.")
+    return "PSNC gave no usable answer"
 
 
-def _failed(ran: Sequence[Route]) -> None:
+def _failed(ran: Sequence[Route], error: Exception) -> None:
     """Fail Gatus's check that runs finish when a run that failed failed on the fallback (``services.monitor``)."""
     if ran and ran[-1].fallback:
+        named = f"{error} " if isinstance(error, KeyDoesNotWork) else ""
         monitor.report(monitor.RUNS_FINISH, False,
-                       f"A run failed on {ran[-1].model} on OpenRouter, the fallback, so its user got an error.")
+                       f"{named}A run failed on {ran[-1].model} on OpenRouter, the fallback, so its user got an error.")
 
 
 def _finished(ran: Sequence[Route]) -> None:
@@ -332,22 +334,6 @@ def _finished(ran: Sequence[Route]) -> None:
     if ran[-1].provider == PSNC_MODEL_PROVIDER and fallback_route(ran[-1]) is not None:
         monitor.report(monitor.PSNC_ANSWERS, True)
     monitor.report(monitor.RUNS_FINISH, True)
-
-
-def use_measured_path(provider: str) -> bool:
-    """Report whether the measured configuration applies to this provider.
-
-    The measured study is PSNC-only, so rendering the measured prompt into an
-    OpenRouter request would produce an unmeasured configuration wearing a
-    measured prompt. Both conditions are required.
-
-    Args:
-        provider: The already-resolved provider key.
-
-    Returns:
-        True when the measured configuration is enabled and the provider is PSNC.
-    """
-    return settings.use_measured_configuration and provider == PSNC_MODEL_PROVIDER
 
 
 def merge_measured_prediction(
@@ -386,7 +372,6 @@ def _labelled_prediction(
     model: str,
     definition: str,
     calls: Optional[CallLog] = None,
-    measured: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Add label and comment to a measured prediction, leaving others untouched.
 
@@ -399,8 +384,6 @@ def _labelled_prediction(
         model: The resolved model name.
         definition: The stripped caller definition.
         calls: The run's call log; the label call is recorded there.
-        measured: Whether the run took the best pipeline (:attr:`Route.measured`); ``None`` decides by the
-            provider, as :func:`use_measured_path`.
 
     Returns:
         The eight-field prediction on the measured path, otherwise ``pred``
@@ -409,7 +392,7 @@ def _labelled_prediction(
     Side effects:
         One additional LLM call on the measured path.
     """
-    if not pred or not (use_measured_path(provider) if measured is None else measured):
+    if not pred or not settings.use_measured_configuration:
         return pred
 
     label, comment = generate_label_and_comment(
@@ -427,7 +410,7 @@ def _examples_and_matrix(
 ) -> Tuple[example_retrieval.Examples, matrix_finder.MatrixFinding]:
     """Ask for the examples and for the matrix side by side; both calls go into the run's log, in this order.
 
-    On the fallback the examples are today's fixed 25, without a request: PSNC's embedding chooses them.
+    PSNC's embedding chooses the examples whichever model the run asks, so every model gets the same prompt.
 
     Args:
         definition: The stripped definition.
@@ -441,11 +424,8 @@ def _examples_and_matrix(
     """
     logs = (CallLog(), CallLog()) if calls is not None else (None, None)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        if route.fallback:
-            examples_future = pool.submit(example_retrieval.fallback_examples, leave_out=leave_out)
-        else:
-            examples_future = pool.submit(example_retrieval.retrieve_examples, definition, leave_out=leave_out,
-                                          calls=logs[0])
+        examples_future = pool.submit(example_retrieval.retrieve_examples, definition, leave_out=leave_out,
+                                      calls=logs[0])
         finding_future = pool.submit(matrix_finder.find_matrix, definition, model=route.model, leave_out=leave_out,
                                      calls=logs[1], provider=route.provider)
         try:
@@ -478,7 +458,7 @@ def _prepare_pipeline_inputs(
     """Resolve the prompt, provider, and model for a decomposition request.
 
     On the measured path the prompt shows the 25 corpus variables most similar to the definition
-    (today's fixed 25 when PSNC's embedding gives no vector to use, and on the fallback) and, after the
+    (the fixed 25 when PSNC's embedding gives no vector to use) and, after the
     definition, the matrix finder's statement (nothing when the finder gives no usable answer).
 
     Args:
@@ -507,12 +487,11 @@ def _prepare_pipeline_inputs(
         raise ValueError("Definition must not be empty.")
 
     if route is None:
-        # The provider is resolved first: which prompt to build depends on it.
         selected_model_provider = resolve_model_provider(model_provider)
         route = Route(selected_model_provider, resolve_model_name(model_name, model_provider=selected_model_provider))
     selected_model_provider, selected_model_name = route.provider, route.model
 
-    if route.measured:
+    if settings.use_measured_configuration:
         cached = app_state.measured_assets_cache
         template, schema_text = (cached[0], cached[1]) if cached is not None else (None, None)
         examples, finding = _examples_and_matrix(definition, route=route, leave_out=leave_out, calls=calls)
@@ -557,8 +536,8 @@ STREAM_CLOSED = "The stream closed before the answer was complete."
 CLOSED_BEFORE_VOTE = "The stream closed before the answers were compared."
 
 
-def prompt_setup(model_provider: Optional[str] = None, *, measured: Optional[bool] = None) -> Tuple[str, str]:
-    """Name and fingerprint the prompt setup a run with this provider gets, without its definition or any request.
+def prompt_setup() -> Tuple[str, str]:
+    """Name and fingerprint the prompt setup every run gets, without its definition or any request.
 
     On the measured path the setup is ``measured-best-pipeline``, fingerprinted by the SHA-256 of a canonical JSON
     object of everything that decides its prompts and answers: the fallback prompt rendered for
@@ -567,15 +546,10 @@ def prompt_setup(model_provider: Optional[str] = None, *, measured: Optional[boo
     ``few-shot:<prompt version>``, fingerprinted by the SHA-256 of the prompt rendered for :data:`PROMPT_PLACEHOLDER`.
     Errors are those of :func:`_prepare_pipeline_inputs`.
 
-    Args:
-        model_provider: The requested provider; ``None`` uses the default.
-        measured: Whether the run took the best pipeline (:attr:`Route.measured`), as a run on the fallback did;
-            ``None`` decides by the provider.
-
     Returns:
         ``(setup, sha256)``.
     """
-    if use_measured_path(resolve_model_provider(model_provider)) if measured is None else measured:
+    if settings.use_measured_configuration:
         cached = app_state.measured_assets_cache
         template, schema_text = (cached[0], cached[1]) if cached is not None else (None, None)
         fallback = example_retrieval.fallback_examples()
@@ -596,20 +570,27 @@ def prompt_setup(model_provider: Optional[str] = None, *, measured: Optional[boo
         }
         text = json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         return MEASURED_SETUP, hashlib.sha256(text.encode("utf-8")).hexdigest()
-    prompt, _, _ = _prepare_pipeline_inputs(PROMPT_PLACEHOLDER, model_provider=model_provider)
+    prompt, _, _ = _prepare_pipeline_inputs(PROMPT_PLACEHOLDER)
     versions = list_prompt_versions(settings.prompt_dir)
     setup = f"few-shot:{app_state.prompt_version_cache or (versions[0] if versions else '')}"
     return setup, hashlib.sha256(prompt.encode("utf-8")).hexdigest()
 
 
-def _sender(route: Route) -> Any:
-    """The function that sends one fill answer on the route: :func:`send_psnc_fill` or :func:`send_openrouter_fill`."""
-    return send_psnc_fill if route.provider == PSNC_MODEL_PROVIDER else send_openrouter_fill
+def _sender(route: Route, disable_thinking: bool) -> Any:
+    """The function that sends one fill answer on the route: :func:`send_psnc_fill` or :func:`send_openrouter_fill`.
+
+    PSNC's measured body has no reasoning and takes no switch for it.
+    """
+    if route.provider == PSNC_MODEL_PROVIDER:
+        return send_psnc_fill
+    return partial(send_openrouter_fill, disable_thinking=disable_thinking)
 
 
-def _fill_answers(prompt: str, route: Route, calls: Optional[CallLog], count: int) -> List[FillAnswer]:
+def _fill_answers(
+    prompt: str, route: Route, calls: Optional[CallLog], count: int, disable_thinking: bool
+) -> List[FillAnswer]:
     """Send the fill prompt ``count`` times side by side; the calls stay open for :func:`_keep_most_typical`."""
-    send = _sender(route)
+    send = _sender(route, disable_thinking)
     with ThreadPoolExecutor(max_workers=count) as pool:
         futures = [pool.submit(send, route.model, prompt, settings.temperature, calls=calls) for _ in range(count)]
         return [future.result() for future in futures]
@@ -764,13 +745,13 @@ def _stream_voted(
 
     Args:
         prompt: The fill prompt.
-        route: The run's route: PSNC, or the fallback.
+        route: The run's route.
         definition: The stripped definition.
-        disable_thinking: Forwarded to the streamed request.
+        disable_thinking: Forwarded to every request for an answer.
         calls: The run's call log.
         shown: The displayed text so far, extended in place.
-        give_up: Raise when none of the answers came, instead of letting the caller's tries go on: the run goes to
-            the fallback then, or fails on it (:func:`_gives_up`).
+        give_up: Whether the caller's tries may not go on when none of the answers came, because the run goes to
+            the fallback then, or fails on it (:func:`_gives_up`): see :func:`_stop_without_answers`, which raises.
 
     Returns:
         Through ``StopIteration.value``: True when ``final`` went out, False when no answer could be read and the
@@ -781,12 +762,11 @@ def _stream_voted(
 
     Raises:
         GeneratorExit: When the client closes the stream mid-answer; the streamed call is recorded as an error first.
-        RuntimeError: When ``give_up`` is set and none of the answers came.
     """
     provider, model = route.provider, route.model
     count = answer_vote.ANSWERS
     background = _BackgroundAnswers(calls, route)
-    send = _sender(route)
+    send = _sender(route, disable_thinking)
     pool = ThreadPoolExecutor(max_workers=count - 1)
     try:
         others = [pool.submit(send, model, prompt, settings.temperature, calls=calls, start=background.start)
@@ -805,8 +785,8 @@ def _stream_voted(
             else:
                 client = get_openai_client()
                 pending = start_call(calls, "decomposition", provider, model)
-                stream = _openrouter_deltas(client.chat.completions.create(
-                    **build_measured_openrouter_kwargs(model, prompt, settings.temperature, stream=True)), usage)
+                stream = _openrouter_deltas(client.chat.completions.create(**build_measured_openrouter_kwargs(
+                    model, prompt, settings.temperature, disable_thinking=disable_thinking, stream=True)), usage)
             for reasoning_delta, content_delta in stream:
                 if reasoning_delta:
                     saw_reasoning = True
@@ -838,9 +818,8 @@ def _stream_voted(
     finally:
         pool.shutdown(wait=False)
     kept = _keep_most_typical(answers, definition, calls)
-    if kept is None and give_up and all(answer.text is None for answer in answers):
-        raise RuntimeError(_no_answer(route, answers))
     if kept is None:
+        _stop_without_answers(route, answers, give_up=give_up)
         return False
     position, text, prediction, kept_attempt = kept
     if position != 0:
@@ -848,8 +827,7 @@ def _stream_voted(
         shown.append(note)
         yield stream_event("raw_delta", delta=note)
     try:
-        prediction = _labelled_prediction(prediction, provider=provider, model=model, definition=definition, calls=calls,
-                                          measured=route.measured)
+        prediction = _labelled_prediction(prediction, provider=provider, model=model, definition=definition, calls=calls)
         final_payload = _finalize_pipeline_output("".join(shown), prediction, linker=Linker(provider, model, calls=calls))
     except Exception as e:  # as a streamed try today: the answer is marked and the tries go on
         mark_unusable(calls, "decomposition", f"The answer could not be used: {type(e).__name__}", attempt=kept_attempt)
@@ -868,7 +846,6 @@ def stream_pipeline_events(
     model_provider: Optional[str] = None,
     model_name: Optional[str] = None,
     calls: Optional[CallLog] = None,
-    fallback: bool = True,
 ) -> Iterator[str]:
     """Run the decomposition pipeline, yielding NDJSON event lines.
 
@@ -885,7 +862,6 @@ def stream_pipeline_events(
         model_name: Optional model override.
         calls: The run's call log; every request to a model is recorded there, and the route each answer is asked
             from (``CallLog.serve``).
-        fallback: Whether the run may go to the fallback.
 
     Yields:
         NDJSON event line strings (``raw_delta`` / ``final`` / ``error``).
@@ -897,39 +873,57 @@ def stream_pipeline_events(
     try:
         definition = definition.strip()
         shown: List[str] = []
-        route = _paused_start(definition, model_provider, model_name, fallback)
+        route = _paused_start(definition, model_provider, model_name, allow_fallback=True)
         if route is not None:
             print(f"PSNC is paused; the run goes to {route.model} on OpenRouter.")
-            yield stream_event("raw_delta", delta=_fallback_note(shown, paused=True, model=route.model))
+            yield stream_event("raw_delta", delta=_fallback_note(shown, why=UNREACHABLE, model=route.model))
         try:
             yield from _stream_route(definition, route, model_provider=model_provider, model_name=model_name,
                                      disable_thinking=disable_thinking, calls=calls, shown=shown, ran=ran,
-                                     allow_fallback=fallback)
+                                     allow_fallback=True)
         except Exception as e:  # a run on PSNC without a result goes on on the fallback, a refused request does not
-            backup = fallback_route(ran[-1]) if fallback and ran and not isinstance(e, ValueError) else None
+            backup = fallback_route(ran[-1]) if ran and not isinstance(e, ValueError) else None
             if backup is None:
                 raise
             print(f"The run on PSNC ended without a result ({without_keys(e)}); it goes on on {backup.model} on "
                   "OpenRouter.")
-            paused = _fell_back(ran, backup)
-            yield stream_event("raw_delta", delta=_fallback_note(shown, paused=paused, model=backup.model))
+            why = _fell_back(ran, backup, e)
+            yield stream_event("raw_delta", delta=_fallback_note(shown, why=why, model=backup.model))
             yield from _stream_route(definition, backup, model_provider=model_provider, model_name=model_name,
                                      disable_thinking=disable_thinking, calls=calls, shown=shown, ran=ran,
                                      allow_fallback=False)
     except Exception as e:
-        _failed(ran)
+        _failed(ran, e)
         known = isinstance(e, (ValueError, RuntimeError))
         yield stream_event("error", detail=without_keys(e) if known else f"Unexpected backend error: {without_keys(e)}")
         return
     _finished(ran)
 
 
-def _no_answer(route: Route, answers: Sequence[FillAnswer]) -> str:
-    """Why a route's side-by-side answers brought nothing: none of them came."""
-    last = next((answer.error for answer in reversed(answers) if answer.error is not None), None)
-    why = f"; the last: {call_error(last)}" if last is not None else ""
-    name = "PSNC" if route.provider == PSNC_MODEL_PROVIDER else "OpenRouter"
-    return f"{name} answered none of the {len(answers)} requests{why}"
+def _stop_without_answers(route: Route, answers: Sequence[FillAnswer], *, give_up: bool) -> None:
+    """Raise when none of a route's side-by-side answers came and asking again makes no sense.
+
+    That is so when the caller gives up (:func:`_gives_up`), and always when every one of them failed because of the
+    provider's key. A key refused once, among requests that failed for another reason, is asked again.
+
+    Args:
+        route: The route.
+        answers: Its answers.
+        give_up: Whether to raise whatever the reason.
+
+    Raises:
+        RuntimeError: When the key is the reason (a :class:`KeyDoesNotWork`), or ``give_up`` is set.
+    """
+    if any(answer.text is not None for answer in answers):
+        return
+    errors = [answer.error for answer in answers if answer.error is not None]
+    troubles = [trouble for error in errors if (trouble := key_trouble(route.provider, error)) is not None]
+    if troubles and len(troubles) == len(errors):
+        raise troubles[-1]
+    if give_up:
+        name = "PSNC" if route.provider == PSNC_MODEL_PROVIDER else "OpenRouter"
+        why = f"; the last: {call_error(errors[-1])}" if errors else ""
+        raise RuntimeError(f"{name} answered none of the {len(answers)} requests{why}")
 
 
 def _stream_route(
@@ -947,7 +941,8 @@ def _stream_route(
     """Stream the tries of one route: on the measured path the voted first try (:func:`_stream_voted`), then today's.
 
     On the fallback, and when the run may go to it, the tries stop once none of the voted try's answers came
-    (:func:`_gives_up`).
+    (:func:`_gives_up`); so they do anywhere when that is because the provider's key doesn't work
+    (:func:`_stop_without_answers`, which raises), and when it refuses the key of a plain request in a later try.
 
     Args:
         definition: The stripped definition.
@@ -974,12 +969,13 @@ def _stream_route(
         route=route,
     )
     route = Route(selected_model_provider, selected_model_name, fallback=route is not None and route.fallback)
+    disable_thinking = disable_thinking or route.fallback  # it stands in for PSNC, whose answers have no reasoning
     ran.append(route)
     _serve(calls, route)
     all_display_parts = shown
     last_error_message = "Could not extract valid JSON from the model output."
     first_attempt = 1
-    if route.measured and answer_vote.ANSWERS > 1:
+    if settings.use_measured_configuration and answer_vote.ANSWERS > 1:
         finished = yield from _stream_voted(
             prompt,
             route=route,
@@ -1015,7 +1011,7 @@ def _stream_route(
                     prompt,
                     settings.temperature,
                     disable_thinking=disable_thinking,
-                    measured=route.measured,
+                    measured=settings.use_measured_configuration,
                     usage=usage,
                 )
                 pending = start_call(calls, "decomposition", selected_model_provider, selected_model_name)
@@ -1026,9 +1022,13 @@ def _stream_route(
                     client.chat.completions.create(
                         **(
                             build_measured_openrouter_kwargs(
-                                selected_model_name, prompt, settings.temperature, stream=True
+                                selected_model_name,
+                                prompt,
+                                settings.temperature,
+                                disable_thinking=disable_thinking,
+                                stream=True,
                             )
-                            if route.fallback
+                            if settings.use_measured_configuration
                             else build_chat_completion_request_kwargs(
                                 selected_model_name,
                                 prompt,
@@ -1091,7 +1091,6 @@ def _stream_route(
                     model=selected_model_name,
                     definition=definition,
                     calls=calls,
-                    measured=route.measured,
                 )
                 final_payload = _finalize_pipeline_output(
                     "".join(all_display_parts),
@@ -1132,7 +1131,7 @@ def _stream_route(
                     prompt,
                     settings.temperature,
                     disable_thinking=disable_thinking,
-                    measured=route.measured,
+                    measured=settings.use_measured_configuration,
                     calls=calls,
                 )
                 if selected_model_provider == PSNC_MODEL_PROVIDER
@@ -1141,7 +1140,7 @@ def _stream_route(
                     prompt,
                     settings.temperature,
                     disable_thinking=disable_thinking,
-                    measured=route.fallback,
+                    measured=settings.use_measured_configuration,
                     calls=calls,
                 )
             )
@@ -1163,7 +1162,6 @@ def _stream_route(
                         model=selected_model_name,
                         definition=definition,
                         calls=calls,
-                        measured=route.measured,
                     )
                     final_payload = _finalize_pipeline_output(
                         "".join(all_display_parts),
@@ -1225,16 +1223,18 @@ def run_pipeline(
     except Exception as e:  # a run on PSNC without a result is run again on the fallback, a refused request is not
         backup = fallback_route(ran[-1]) if fallback and ran and not isinstance(e, ValueError) else None
         if backup is None:
-            _failed(ran)
+            if isinstance(e, KeyDoesNotWork):  # the answers asked side by side print nothing
+                print(f"The run ended without a result: {e}")
+            _failed(ran, e)
             raise
         print(f"The run on PSNC ended without a result ({without_keys(e)}); it is run again on {backup.model} on "
               "OpenRouter.")
-        _fell_back(ran, backup)
+        _fell_back(ran, backup, e)
         try:
             result = _run_route(definition, backup, disable_thinking=disable_thinking, model_provider=model_provider,
                                 model_name=model_name, calls=calls, leave_out=leave_out, ran=ran, allow_fallback=False)
-        except Exception:
-            _failed(ran)
+        except Exception as failure:
+            _failed(ran, failure)
             raise
     _finished(ran)
     return result
@@ -1255,7 +1255,8 @@ def _run_route(
     """Run one route: on the measured path the answers side by side, then today's tries; then label and link.
 
     On the fallback, and when the run may go to it, the tries stop once none of the side-by-side answers came
-    (:func:`_gives_up`).
+    (:func:`_gives_up`); so they do anywhere when that is because the provider's key doesn't work
+    (:func:`_stop_without_answers`, which raises), and when it refuses the key in a later try.
 
     Args:
         definition: The stripped definition.
@@ -1270,9 +1271,6 @@ def _run_route(
 
     Returns:
         The ``DecomposeResponse``-shaped dict.
-
-    Raises:
-        RuntimeError: When none of the side-by-side answers came on the fallback, or on a route that has one.
     """
     prompt, selected_model_provider, selected_model_name = _prepare_pipeline_inputs(
         definition,
@@ -1283,15 +1281,16 @@ def _run_route(
         route=route,
     )
     route = Route(selected_model_provider, selected_model_name, fallback=route is not None and route.fallback)
+    disable_thinking = disable_thinking or route.fallback  # it stands in for PSNC, whose answers have no reasoning
     ran.append(route)
     _serve(calls, route)
 
     kept = None
-    if route.measured and answer_vote.ANSWERS > 1:
-        answers = _fill_answers(prompt, route, calls, answer_vote.ANSWERS)
+    if settings.use_measured_configuration and answer_vote.ANSWERS > 1:
+        answers = _fill_answers(prompt, route, calls, answer_vote.ANSWERS, disable_thinking)
         kept = _keep_most_typical(answers, definition, calls)
-        if kept is None and _gives_up(route, allow_fallback) and all(answer.text is None for answer in answers):
-            raise RuntimeError(_no_answer(route, answers))
+        if kept is None:
+            _stop_without_answers(route, answers, give_up=_gives_up(route, allow_fallback))
     if kept is not None:
         _, raw_llm_output, pred, kept_attempt = kept
     else:
@@ -1303,7 +1302,7 @@ def _run_route(
             definition=definition,
             temperature=settings.temperature,
             disable_thinking=disable_thinking,
-            measured=route.measured,
+            measured=settings.use_measured_configuration,
             calls=calls,
         )
     try:
@@ -1313,7 +1312,6 @@ def _run_route(
             model=selected_model_name,
             definition=definition,
             calls=calls,
-            measured=route.measured,
         )
         return _finalize_pipeline_output(
             raw_llm_output,

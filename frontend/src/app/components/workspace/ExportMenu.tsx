@@ -28,7 +28,7 @@ export function useExport() {
         blob = format === 'svg' ? await diagramSvgBlob(workspace.layout, title) : await diagramPngBlob(workspace.layout, title);
       }
       downloadBlob(blob, filename);
-      logEvent('export', { format, filename, ttl });
+      logEvent('export', { format, filename });
     } catch (error) {
       console.error(error);
       const message = error instanceof Error ? error.message : String(error);

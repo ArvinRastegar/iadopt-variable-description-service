@@ -6,7 +6,7 @@ clients → core/schemas).
 
 It defines the reusable ``Annotated`` types and the ORCID/URI normalization
 functions. The normalization helpers mirror the existing
-behavior in ``app.main`` (``_normalize_orcid``, ``_orcid_suffix``) exactly so that
+behavior in ``app.main`` (``_normalize_orcid``) exactly so that
 introducing them changes no output. They are intended for *internal/domain* models;
 they are deliberately NOT attached as mutating validators to request models, because
 that would rewrite caller-supplied values (e.g. ``creator_orcid_id``) before they are
@@ -61,25 +61,6 @@ def normalize_orcid(orcid_id: Optional[str]) -> Optional[str]:
     if orcid_id.startswith("http://") or orcid_id.startswith("https://"):
         return orcid_id
     return f"https://orcid.org/{orcid_id}"
-
-
-def orcid_suffix(orcid_id: Optional[str]) -> Optional[str]:
-    """Extract the bare ORCID identifier from any ORCID form.
-
-    Mirrors ``app.main._orcid_suffix``: normalize first, then take the final
-    path segment so TTL prefix forms stay stable.
-
-    Args:
-        orcid_id: A bare ORCID, a full ORCID URI, or ``None``/empty.
-
-    Returns:
-        The bare identifier (e.g. ``0000-0002-1825-0097``), or ``None`` when the
-        input is falsy.
-    """
-    normalized = normalize_orcid(orcid_id)
-    if not normalized:
-        return None
-    return normalized.rstrip("/").rsplit("/", 1)[-1]
 
 
 # ASCII digits only: ``\d`` would also accept other scripts' digits, which int() reads.

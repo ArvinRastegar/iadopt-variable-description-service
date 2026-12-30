@@ -64,14 +64,14 @@ def openrouter_chat_headers() -> Dict[str, str]:
 def build_finder_openrouter_payload(
     model: str, prompt: str, *, temperature: float, top_p: float, max_tokens: int
 ) -> Dict[str, Any]:
-    """Build the body of the matrix finder's request on the OpenRouter fallback (``pipeline``).
+    """Build the body of the matrix finder's request to OpenRouter (``pipeline``).
 
     PSNC's finder body (``clients.psnc_client.build_finder_psnc_payload``) with reasoning switched off the way
     OpenRouter switches it off (``reasoning.effort = none``), because ``chat_template_kwargs`` is a PSNC (vLLM)
     switch.
 
     Args:
-        model: OpenRouter model name, the fallback's.
+        model: OpenRouter model name.
         prompt: The finder prompt.
         temperature: Its sampling temperature.
         top_p: Its nucleus sampling cutoff.

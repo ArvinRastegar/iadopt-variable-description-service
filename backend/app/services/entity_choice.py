@@ -33,7 +33,6 @@ from ..core.text import normalize_text
 from .vocabularies import Candidate
 
 MODEL = "Qwen3.8-27B"
-PROMPT_VERSION = "psnc-chat-entity-link-v1"
 # One character, one token, no look-alikes (no I or O): 33 options, and a pool holds at most 30.
 LABELS = "123456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 NONE_LABEL = "0"

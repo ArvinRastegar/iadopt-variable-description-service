@@ -100,3 +100,15 @@ test('text that no browser can open is no link, and the box keeps its warning', 
   expect(page.getByRole('link', { name: /entry in a new tab$/ }).query()).toBeNull();
   await expect.poll(symbols).toEqual(['warning']);
 });
+
+test('a constraint has no vocabulary link, so no field asks for its IRI', async () => {
+  await selectMatrix();
+  await page.getByRole('button', { name: 'Add constraint' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add constraint' });
+  await userEvent.fill(dialog.getByLabelText('Label'), 'dissolved');
+  expect(dialog.getByLabelText(/IRI/).query()).toBeNull();
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+  await page.getByRole('button', { name: 'dissolved', exact: true }).click();
+  await expect.element(page.getByLabelText('Label', { exact: true })).toHaveValue('dissolved');
+  expect(page.getByLabelText('IRI', { exact: true }).query()).toBeNull();
+});

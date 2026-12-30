@@ -142,7 +142,7 @@ def run_description() -> Dict[str, Any]:
     from app.services.measured_prompt import load_demonstrations
 
     provider = settings.default_model_provider
-    setup, fingerprint = prompt_setup(provider)
+    setup, fingerprint = prompt_setup()
     model = settings.psnc_model_name if provider == "psnc" else settings.model_name
     examples = [d["definition"] for d in load_demonstrations()] if setup == "measured-best-pipeline" else None
     root = pathlib.Path(str(importlib.import_module("app.pipeline").__file__)).resolve().parents[1]

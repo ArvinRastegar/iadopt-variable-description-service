@@ -246,7 +246,7 @@ export function StartPage() {
             {[
               ['01', 'Describe', 'Write the definition as you would in a paper or a data dictionary. One sentence is enough.'],
               ['02', 'Review', 'Results are drafts. Check each component and vocabulary link, and fix them in the diagram, the component list or the Turtle.'],
-              ['03', 'Export or publish', 'Download SVG, PNG or Turtle, or publish a signed nanopublication with your ORCID iD as creator. You can retract it later.'],
+              ['03', 'Export or publish', 'Download SVG, PNG or Turtle, or publish a signed nanopublication with your ORCID iD as the variable’s creator. You can retract it later.'],
             ].map(([number, title, text]) => (
               <li key={number} className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-[22px]">
                 <span className="font-mono text-xs font-semibold text-muted-foreground">{number}</span>

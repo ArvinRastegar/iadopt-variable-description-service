@@ -15,11 +15,6 @@ const helperText = document.querySelector( '#helper text' ) || (() => { // helpe
   return text;
 })();
 
-const minTextWidth = Math.max(
-  getTextDims( 'Property' ).width,
-  getTextDims( 'Entity' ).width,
-);
-
 /**
  * measure the dimensions of a given text
  * @param     {string}  text      string to be measured
@@ -41,5 +36,3 @@ export default function getTextDims( text, classes ) {
   return dims;
 
 }
-
-export { minTextWidth, getTextDims };

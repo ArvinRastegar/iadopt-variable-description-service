@@ -141,13 +141,9 @@ def require(capability: Capability) -> Callable[..., Decision]:
         capability: The capability the route needs.
     """
 
-    def check(request: Request, state: AccessState = Depends(access_state)) -> Decision:
+    def check(state: AccessState = Depends(access_state)) -> Decision:
         decision = decide(state)[capability]
         if not decision.allowed:
-            if AccessRefused not in request.app.exception_handlers:
-                # The application registers the handler; any other app the dependency is used in
-                # gets it here, or its refusals would end as server errors.
-                request.scope["starlette.exception_handlers"][0][AccessRefused] = access_refused_response
             raise refusal_of(decision)
         return decision
 

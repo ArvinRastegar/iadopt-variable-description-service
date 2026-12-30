@@ -9,7 +9,7 @@ import { toast } from 'sonner';
  * rules allow them. The backend decides everything; no request reaches a real API.
  */
 
-const MESSAGE = 'An admin must approve your account first.';
+const MESSAGE = 'An admin must approve your account first. Contact Barbara Magagna at barbara@gofair.foundation.';
 const ISSUER = 'https://login.rohub.example.org/auth/realms/rohub';
 const OWN = ['public_tools', 'session', 'account_data', 'decompose', 'save_and_review', 'publish', 'retract_own'];
 const ADMIN = ['review_applications', 'manage_users', 'view_activity', 'retract_any', 'export_research'];

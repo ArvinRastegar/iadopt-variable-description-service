@@ -220,7 +220,7 @@ class ModelCheckTests(unittest.TestCase):
         self.assertNotIn("psnc:embedding", model_check.run_model_check()["checks"])
 
     def test_openrouter_in_use_is_checked_with_its_own_key_and_words(self):
-        self.configure(enabled_model_providers_raw="psnc,openrouter")
+        self.configure(enabled_model_providers_raw="psnc,openrouter", max_tokens=16000)
         self.answers[OPENROUTER_CHAT] = FakeResponse(402, {})
         result = model_check.run_model_check()
 
@@ -236,7 +236,8 @@ class ModelCheckTests(unittest.TestCase):
         request = self.request_to(OPENROUTER_CHAT)
         self.assertEqual(request["headers"]["Authorization"], f"Bearer {OPENROUTER_KEY}")
         self.assertEqual(request["json"]["reasoning"], {"effort": "none"})
-        self.assertEqual((request["json"]["model"], request["json"]["max_tokens"]), ("qwen/qwen3.5-flash-02-23", 8))
+        # A run's own limit, so that OpenRouter refusing it shows here; the reply asked for is one word.
+        self.assertEqual((request["json"]["model"], request["json"]["max_tokens"]), ("qwen/qwen3.5-flash-02-23", 16000))
         self.assertNotIn(OPENROUTER_KEY, json.dumps(result))
 
     def test_openrouter_not_in_use_is_not_asked(self):
@@ -256,7 +257,6 @@ class ModelCheckTests(unittest.TestCase):
         entry = self.check(result, "openrouter:fallback")
         self.assertEqual((entry["componentId"], entry["componentType"]), ("qwen/qwen3.8-27b", "chat model"))
         request = self.request_to(OPENROUTER_CHAT)
-        # The fallback's own limits, so that OpenRouter refusing them shows here; the reply asked for is one word.
         self.assertEqual(request["json"], {
             "model": "qwen/qwen3.8-27b",
             "messages": [{"role": "user", "content": model_check.PROMPT}],

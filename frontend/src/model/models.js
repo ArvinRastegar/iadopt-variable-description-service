@@ -19,9 +19,21 @@ export const VALID_SYSTEM_PROPERTIES = [
 ];
 
 
-export class Concept {
+/**
+ * The language of the text to show: English, else none, else another English such as en-GB, else the first by name.
+ * Their order in the file does not count, because a save may change it.
+ * @param   {Localized} texts
+ * @returns {string|undefined}
+ */
+export function shownLanguage( texts ) {
+  const languages = Object.keys( texts ).sort();
+  return [ 'en', '' ].find( (lang) => languages.includes( lang ) )
+    ?? languages.find( (lang) => lang.startsWith( 'en-' ) )
+    ?? languages[ 0 ];
+}
 
-  static #langPref = ['en', '' ];
+
+export class Concept {
 
   /** @type {Variable} */
   #variable;
@@ -36,8 +48,6 @@ export class Concept {
   _comment = {};
   /** @type {boolean} */
   _isBlank;
-  /** @type {Array.<Constraint>} */
-  _constrained = [];
   /** @type {string} */
   #role = '';
 
@@ -77,22 +87,6 @@ export class Concept {
 
 
   /**
-   * clones this Concept but removes constrains if present
-   * @returns {Concept}
-   */
-  clone() {
-    return new Concept({
-      iri:      this._iri,
-      shortiri: this._shortIri,
-      label:    JSON.parse( JSON.stringify( this._label )),
-      comment:  JSON.parse( JSON.stringify( this._comment )),
-      isblank:  this._isBlank,
-    });
-  }
-
-
-
-  /**
    * @param {Variable} variable
    */
   setVariable( variable ){
@@ -114,6 +108,10 @@ export class Concept {
    * @param {string|null} iri
    */
   setIri( iri ){
+    if( iri !== this._iri ) {
+      // the short form belongs to the IRI before
+      this._shortIri = null;
+    }
     if( iri ) {
       this._iri = iri;
       this._isBlank = false;
@@ -164,11 +162,13 @@ export class Concept {
 
   /**
    *
-   * @param {string} lang
+   * @param {string|undefined} lang   undefined for an IRI, which only stands in for a text
    * @param {string} label
    */
   setLabel( lang, label ){
-    this._label[ lang ] = label;
+    if( lang !== undefined || Object.keys( this._label ).length === 0 ) {
+      this._label[ lang ?? '' ] = label;
+    }
   }
 
 
@@ -179,16 +179,8 @@ export class Concept {
    */
   getLabel( realLabel = true ){
 
-    // preferred language
-    for( const lang of Concept.#langPref ) {
-      if ( lang in this._label ) {
-        return this._label[ lang ];
-      }
-    }
-
-    // any language
-    let label = Object.values( this._label )[ 0 ];
-    if( label ) {
+    const label = this._label[ shownLanguage( this._label ) ];
+    if( label !== undefined ) {
       return label;
     }
 
@@ -206,11 +198,13 @@ export class Concept {
 
   /**
    *
-   * @param {string} lang
+   * @param {string|undefined} lang   undefined for an IRI, which only stands in for a text
    * @param {string} comment
    */
   setComment( lang, comment ){
-    this._comment[ lang ] = comment;
+    if( lang !== undefined || Object.keys( this._comment ).length === 0 ) {
+      this._comment[ lang ?? '' ] = comment;
+    }
   }
 
 
@@ -219,12 +213,7 @@ export class Concept {
    * @returns {string}
    */
   getComment(){
-    for( const lang of Concept.#langPref ) {
-      if ( lang in this._comment ) {
-        return this._comment[ lang ];
-      }
-    }
-    return Object.values( this._comment )[ 0 ];
+    return this._comment[ shownLanguage( this._comment ) ];
   }
 
 
@@ -265,6 +254,12 @@ export class Variable extends Concept {
   #context = [];
   /** @type {Array.<Constraint>} */
   #constraints = [];
+
+  /**
+   * the prefixes of the file this Variable was read from
+   * @type {Object.<string, string>}
+   */
+  prefixes = {};
 
 
 
@@ -606,16 +601,6 @@ export class Entity extends Concept {
    */
   _removeConstraint(constraint) {
     this.#constrained = this.#constrained.filter( (c) => c != constraint );
-  }
-
-
-  /**
-   * add a Constraint to this Entity
-   *
-   * @param {Constraint} constraint
-   */
-  addConstraint( constraint ) {
-    this.#constrained.push( constraint );
   }
 
 

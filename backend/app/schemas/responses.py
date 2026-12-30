@@ -7,8 +7,9 @@ corresponding route returns today (field order preserved, nullable fields kept a
 any output.
 
 Two fields are intentionally left as free-form dicts (documented, not closed):
-``DecomposeResponse.parsed_json`` and ``DecomposeResponse.enriched_json`` — see
-``app.schemas.domain`` for why. Audit ``request_payload``/``response_payload``/
+``DecomposeResponse.parsed_json`` and ``DecomposeResponse.enriched_json``: the model
+can answer in several shapes and linking adds ``*URI`` keys only where it finds them,
+so a closed schema could refuse a valid answer. Audit ``request_payload``/``response_payload``/
 ``metadata`` are JSON-serialized **strings** (or null), not nested objects, per the
 storage format in ``AuthStore._payload_to_text``.
 """
@@ -288,7 +289,7 @@ class RecordPublication(BaseModel):
     Attributes:
         version: The published version number.
         nanopub_uri: The nanopublication's URI.
-        orcid: The ORCID iD the nanopublication names as its creator.
+        orcid: The ORCID iD of the person who published it.
         published_at: When it was published (ISO-8601 UTC).
     """
 
@@ -337,7 +338,7 @@ class PublicationVersion(BaseModel):
     Attributes:
         nanopub_uri: The nanopublication's URI.
         published_at: When it was published (ISO-8601 UTC).
-        orcid: The ORCID iD it names as creator, if recorded.
+        orcid: The ORCID iD of the person who published it, if recorded.
         version: The record's version it published.
     """
 
@@ -727,12 +728,11 @@ class AdminStatsResponse(BaseModel):
         active_users: Active user count.
         active_usernames_30d: Sorted usernames seen in recent events.
         event_count_30d: Number of recent events considered.
-        failures_30d: Count of failed/errored events.
+        failures_30d: Events with a status of 400 or more, or an error.
         average_latency_ms_30d: Recency-weighted mean latency (integer ms): each event weighs half as
             much as the one ``LATENCY_HALF_LIFE_ACTIONS`` (20) newer; ``0`` when none.
         events_by_action_30d: Event counts keyed by action.
         model_usage_30d: Usage counts keyed by ``"provider / model"``.
-        recent_events: Up to 25 most-recent audit events.
         readiness: Readiness summary (added by the route).
     """
 
@@ -745,7 +745,6 @@ class AdminStatsResponse(BaseModel):
     average_latency_ms_30d: int
     events_by_action_30d: Dict[str, int]
     model_usage_30d: Dict[str, int]
-    recent_events: List[AuditEvent]
     readiness: ReadinessSummary
 
 

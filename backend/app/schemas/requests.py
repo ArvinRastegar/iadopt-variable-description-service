@@ -36,9 +36,6 @@ MAX_RECORD_TURTLE_CHARS = 500_000
 MAX_RECORD_NOTE_CHARS = 500
 """Longest note on a "Mark as best"."""
 
-RecordId = Annotated[str, Field(pattern=r"^[0-9a-f]{16}$", description="A record id: 16 lowercase hex characters.")]
-"""The public id of a decomposition record."""
-
 RecordEventType = Literal["edit", "metadata", "check", "uncheck", "mark_best"]
 """The steps a browser can add to a record."""
 

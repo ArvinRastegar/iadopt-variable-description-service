@@ -20,8 +20,20 @@ function subscribe(callback: () => void) {
   return () => window.removeEventListener('hashchange', callback);
 }
 
+// The view that stays whatever the address says.
+let held: Route | null = null;
+
+/** Keep a view although the browser's Back changes the address, until the returned function is called. */
+export function holdRoute(route: Route): () => void {
+  held = route;
+  return () => {
+    held = null;
+    if (parse(window.location.hash) !== route) navigate(route);
+  };
+}
+
 export function useRoute(): Route {
-  return parse(React.useSyncExternalStore(subscribe, () => window.location.hash, () => ''));
+  return parse(React.useSyncExternalStore(subscribe, () => (held ? routeHref(held) : window.location.hash), () => ''));
 }
 
 export function routeHref(route: Route): string {

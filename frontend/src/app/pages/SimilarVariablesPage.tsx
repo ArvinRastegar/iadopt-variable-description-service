@@ -38,7 +38,9 @@ async function preview(uri: string): Promise<Preview> {
   try {
     found = await resolvePublication(uri);
   } catch (error) {
-    return { status: 'failed', message: error instanceof Error && error.message ? error.message : 'Could not read this variable.' };
+    // Without a connection, fetch fails with a TypeError in the browser's words.
+    const readable = error instanceof Error && !(error instanceof TypeError) && error.message;
+    return { status: 'failed', message: readable || 'Could not reach the service. Check the connection and try again.' };
   }
   try {
     const [variable] = await extract(found.turtle);
@@ -143,16 +145,18 @@ function Entries({ entries, label }: { entries: CatalogueEntry[]; label: string 
                 <summary className="cursor-pointer font-medium text-text-2 select-none">Diagram</summary>
                 <div className="mt-2"><PreviewDiagram shown={shown} name={name} /></div>
               </details>
-              <Button
-                size="sm"
-                variant="outline"
-                className="self-start"
-                // A decomposition's result would take the place of the variable opened meanwhile.
-                disabled={shown.status !== 'done' || decomposing}
-                onClick={() => shown.status === 'done' && setOpening({ name, found: shown.found })}
-              >
-                Open in workspace
-              </Button>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  // A decomposition's result would take the place of the variable opened meanwhile.
+                  disabled={shown.status !== 'done' || decomposing}
+                  onClick={() => shown.status === 'done' && setOpening({ name, found: shown.found })}
+                >
+                  Open in workspace
+                </Button>
+                {shown.status === 'failed' && <p className="m-0 text-sm text-muted-foreground">{shown.message}</p>}
+              </div>
             </li>
           );
         })}

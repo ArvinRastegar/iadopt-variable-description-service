@@ -192,9 +192,8 @@ def _record_run(
     Returns:
         The new record's id, or ``None`` when nothing was recorded.
     """
-    measured: Optional[bool] = None
     if served is not None:
-        provider, model, measured = served.provider, served.model, served.measured
+        provider, model = served.provider, served.model
     else:
         try:
             provider = resolve_model_provider(req.model_provider)
@@ -202,7 +201,7 @@ def _record_run(
         except ValueError:
             provider, model = req.model_provider or "", req.model_name or ""
     try:
-        setup, prompt_sha256 = prompt_setup(provider, measured=measured)
+        setup, prompt_sha256 = prompt_setup()
     except Exception:
         logger.exception("Could not fingerprint the prompt setup.")
         setup, prompt_sha256 = "", None

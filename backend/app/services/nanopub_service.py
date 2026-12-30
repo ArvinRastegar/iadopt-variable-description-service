@@ -26,7 +26,7 @@ from ..core.config import settings
 from ..core.text import normalize_text
 from . import nanopub_network
 from .orcid import lookup_orcid_display_name, normalize_orcid, resolve_creator_metadata
-from .rdf_ttl import ARTIFACT_CODE_PLACEHOLDER, DRAFT_VARIABLE_URI, variable_part_fragment
+from .rdf_ttl import ARTIFACT_CODE_PLACEHOLDER, DRAFT_VARIABLE_URI, shown_label, variable_part_fragment
 
 IADOPT_VARIABLE_CLASS = URIRef("https://w3id.org/iadopt/ont/Variable")
 
@@ -215,11 +215,7 @@ def extract_variable_uri(assertion_graph: Graph) -> URIRef:
 
 def extract_assertion_label(assertion_graph: Graph, variable_uri: URIRef) -> Optional[str]:
     """Return the variable's ``rdfs:label`` to reuse as the nanopub label, if present."""
-    label = assertion_graph.value(variable_uri, RDFS.label)
-    if label is None:
-        return None
-    label_text = str(label).strip()
-    return label_text or None
+    return shown_label(assertion_graph, variable_uri, RDFS.label)
 
 
 def extract_variable_identifier(assertion_graph: Graph, variable_uri: URIRef) -> str:

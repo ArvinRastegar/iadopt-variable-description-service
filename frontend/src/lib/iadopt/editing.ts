@@ -1,6 +1,7 @@
 import {
   Constraint,
   Entity,
+  shownLanguage,
   Variable,
   VALID_ASYMMETRIC_SYSTEM_PROPERTY_PAIRS,
   VALID_SYMMETRIC_SYSTEM_PROPERTIES,
@@ -28,14 +29,6 @@ export interface ShapeChoice {
 }
 
 export const ASYMMETRIC_PAIRS: string[][] = VALID_ASYMMETRIC_SYSTEM_PROPERTY_PAIRS;
-
-/** Which language a value is stored under: the one getLabel/getComment would show. */
-function preferredLanguage(values: Record<string, string>): string {
-  const languages = Object.keys(values);
-  if (languages.includes('en')) return 'en';
-  if (languages.includes('')) return '';
-  return languages[0] ?? '';
-}
 
 export function fieldsOf(comp: Concept): Fields {
   return {
@@ -106,25 +99,29 @@ function applyShape(entity: Entity, choice: ShapeChoice) {
   }
 }
 
-/**
- * Save label, IRI, description and, for entities, the shape. Returns whether the variable's own
- * label and description changed, which tells mergeCurrentTurtle to keep the SKOS labels and the
- * skos:definition in step.
- */
-export function applyEdit(
-  comp: Concept,
-  fields: Fields,
-  choice?: ShapeChoice,
-): { syncVariableLabels: boolean; syncVariableDefinition: boolean } {
-  const syncVariableLabels = comp instanceof Variable && (comp.getLabel() ?? '') !== fields.label;
-  const syncVariableDefinition = comp instanceof Variable && (comp.getComment() ?? '') !== fields.comment;
+/** What a save changed in a component's texts, for mergeCurrentTurtle: each language is '' for none, null when that text stayed. */
+export interface EditedTexts {
+  comp: Concept;
+  label: string | null;
+  comment: string | null;
+}
 
-  comp.setLabel(preferredLanguage(comp._label), fields.label);
+/** Save label, IRI, description and, for entities, the shape. Returns which of the two texts changed, and in which language. */
+export function applyEdit(comp: Concept, fields: Fields, choice?: ShapeChoice): EditedTexts {
+  const label = shownLanguage(comp._label) ?? '';
+  const comment = shownLanguage(comp._comment) ?? '';
+  const edited = {
+    comp,
+    label: (comp.getLabel() ?? '') !== fields.label ? label : null,
+    comment: (comp.getComment() ?? '') !== fields.comment ? comment : null,
+  };
+
+  comp.setLabel(label, fields.label);
   comp.setIri(fields.iri.trim() || null);
-  comp.setComment(preferredLanguage(comp._comment), fields.comment);
+  comp.setComment(comment, fields.comment);
 
   if (choice && comp instanceof Entity && canChangeShape(comp)) applyShape(comp, choice);
-  return { syncVariableLabels, syncVariableDefinition };
+  return edited;
 }
 
 /** What can still be added to the variable: there is at most one matrix and one statistical modifier. */
@@ -157,7 +154,6 @@ export function canAddConstraint(comp: Concept): boolean {
 export function addConstraint(target: Concept, fields: Fields): Constraint {
   const constraint = new Constraint(init({
     label: fields.label || undefined,
-    iri: fields.iri.trim() || undefined,
     comment: fields.comment || undefined,
   }));
   target.getVariable().addConstraint(constraint, target as Entity);

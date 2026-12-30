@@ -5,8 +5,8 @@ the site, the backend and the outside services itself, keeps their history, and 
 check fails, and again when it passes. Two things only the backend sees reach it as results the backend pushes, each
 to a check of its own (Gatus's external endpoints, with ``MONITOR_TOKEN`` as bearer token):
 
-* :data:`PSNC_ANSWERS` fails when PSNC answered a run with nothing usable, so the run went on with the fallback, and
-  passes when a run that could have gone there got its result from PSNC. A run while PSNC is paused pushes nothing:
+* :data:`PSNC_ANSWERS` fails when PSNC answered a run with nothing usable, or its key doesn't work, so the run went
+  on with the fallback, and passes when a run that could have gone there got its result from PSNC. A run while PSNC is paused pushes nothing:
   Gatus's own PSNC check sees that outage.
 * :data:`RUNS_FINISH` fails when a run failed on the fallback, so its user got an error, and passes when a run finished.
 
@@ -25,7 +25,6 @@ Depends on ``core.config`` and ``clients.http``.
 from __future__ import annotations
 
 import logging
-import re
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -79,11 +78,6 @@ NO_TOKEN = "MONITOR_TOKEN is not set."
 """Why nothing was pushed without a token."""
 
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="monitor")
-
-
-def configured() -> bool:
-    """Whether the monitor is set up: ``MONITOR_URL`` is set."""
-    return bool(_url())
 
 
 def _url() -> str:
@@ -198,14 +192,11 @@ def checks() -> Dict[str, Any]:
     return {"configured": True, "problem": None, "checks": shown}
 
 
-def psnc_verdict(now: Optional[datetime] = None) -> Optional[str]:
+def psnc_verdict() -> Optional[str]:
     """Why Gatus's latest check of PSNC failed, when it failed at most :data:`FRESH_S` seconds ago; else ``None``.
 
     A Gatus that cannot be read raises ``requests.RequestException`` (``JSONDecodeError`` too), one that answers in an
     unknown shape ``AttributeError``, ``KeyError``, ``TypeError`` or ``ValueError``, as in :func:`checks`.
-
-    Args:
-        now: The time to judge the result's age by; ``None`` for now.
     """
     status = _get(f"/api/v1/endpoints/{quote(PSNC_CHECK)}/statuses", page=1, pageSize=1)
     results: List[Dict[str, Any]] = status.get("results") or []
@@ -213,7 +204,7 @@ def psnc_verdict(now: Optional[datetime] = None) -> Optional[str]:
     if latest is None or latest["success"]:
         return None
     checked = _moment(latest["timestamp"])
-    if ((now or datetime.now(timezone.utc)) - datetime.fromisoformat(checked)).total_seconds() > FRESH_S:
+    if (datetime.now(timezone.utc) - datetime.fromisoformat(checked)).total_seconds() > FRESH_S:
         return None
     failed = list(latest.get("errors") or []) or [c["condition"] for c in latest.get("conditionResults") or []
                                                    if not c["success"]]
@@ -312,5 +303,5 @@ def _no_result(key: str, *, group: Optional[str] = None, name: Optional[str] = N
 
 def _moment(timestamp: str) -> str:
     """Gatus's RFC 3339 time, which has nanoseconds, as UTC ISO 8601 to the second."""
-    moment = datetime.fromisoformat(re.sub(r"(\.\d{6})\d+", r"\1", timestamp).replace("Z", "+00:00"))
+    moment = datetime.fromisoformat(timestamp)
     return moment.astimezone(timezone.utc).isoformat(timespec="seconds")
