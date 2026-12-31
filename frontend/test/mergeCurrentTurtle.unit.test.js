@@ -3,8 +3,8 @@ import { assert, describe, test } from 'vitest';
 import mergeCurrentTurtle from '../src/lib/mergeCurrentTurtle.js';
 import { parseRDF } from '../src/lib/parse.js';
 import { Variable } from '../src/model/models.js';
-import extract, { NS } from '../src/lib/extract.js';
-import { applyEdit } from '../src/lib/iadopt/editing';
+import extract, { MEMBER_OF, NS } from '../src/lib/extract.js';
+import { applyEdit, fieldsOf } from '../src/lib/iadopt/editing';
 
 const VARIABLE_IRI = 'https://example.org/variable';
 const DCT_TITLE = 'http://purl.org/dc/terms/title';
@@ -108,6 +108,30 @@ describe( 'mergeCurrentTurtle', () => {
 
     assert.deepEqual( await objectsFor( updated, NS.rdfs + 'label' ), ['"Soil air capacity"'] );
     assert.deepEqual( await objectsFor( updated, NS.skos + 'definition' ), [] );
+  }, 10_000 );
+
+  test( 'writes the sets chosen for the Variable, and keeps what the file says about a set or a component', async () => {
+    const turtle = `@prefix iop: <${NS.iop}> .
+@prefix rdfs: <${NS.rdfs}> .
+
+<${VARIABLE_IRI}> a iop:Variable ;
+    iop:hasMatrix <https://example.org/soil> ;
+    <${MEMBER_OF}> <https://example.org/set/left> , <https://example.org/set/kept> .
+<https://example.org/soil> a iop:Entity ; rdfs:label "soil" ; <${MEMBER_OF}> <https://example.org/set/soils> .
+<https://example.org/set/kept> a iop:VariableSet ; rdfs:label "kept set" .
+`;
+    const [ variable ] = await extract( turtle );
+    const fields = fieldsOf( variable );
+    assert.sameMembers( fields.sets, [ 'https://example.org/set/left', 'https://example.org/set/kept' ] );
+    const sets = [ 'https://example.org/set/kept', 'https://example.org/set/joined' ];
+
+    const updated = await mergeCurrentTurtle( turtle, variable, applyEdit( variable, { ... fields, iri: 'https://example.org/renamed', sets } ) );
+
+    assert.sameMembers( await objectsFor( updated, MEMBER_OF, 'https://example.org/renamed' ), sets );
+    assert.match( updated, /obo:RO_0002350/ );
+    assert.deepEqual( await objectsFor( updated, MEMBER_OF ), [] );
+    assert.deepEqual( await objectsFor( updated, MEMBER_OF, 'https://example.org/soil' ), [ 'https://example.org/set/soils' ] );
+    assert.deepEqual( await objectsFor( updated, NS.rdfs + 'label', 'https://example.org/set/kept' ), [ '"kept set"' ] );
   }, 10_000 );
 
   test( 'preserves formula-generated SKOS labels during other visualizer edits', async () => {

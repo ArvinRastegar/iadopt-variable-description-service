@@ -131,6 +131,56 @@ class RetractNanopubResponse(BaseModel):
     retracted_nanopub_url: str
 
 
+class VariableSet(BaseModel):
+    """A variable set: a named group that variables can belong to.
+
+    Attributes:
+        uri: The set's IRI, which its variables name.
+        label: Its name.
+        description: What belongs in it.
+        nanopub_url: The nanopublication that describes it.
+        declared_by: The IRI of the community that declares it.
+    """
+
+    uri: str
+    label: str
+    description: str
+    nanopub_url: str
+    declared_by: Optional[str] = None
+
+
+class Community(BaseModel):
+    """A published FAIR Implementation Community, which can declare a variable set.
+
+    Attributes:
+        uri: Its IRI.
+        label: Its name; with the date it was published when several communities have this name.
+    """
+
+    uri: str
+    label: str
+
+
+class CommunitiesResponse(BaseModel):
+    """Body of ``GET /api/variable-sets/communities``.
+
+    Attributes:
+        communities: The published FAIR Implementation Communities, by name.
+    """
+
+    communities: List[Community]
+
+
+class VariableSetsResponse(BaseModel):
+    """Body of ``GET /api/variable-sets``: the sets a variable can belong to, by name.
+
+    Attributes:
+        sets: The current sets this service published.
+    """
+
+    sets: List[VariableSet]
+
+
 # --------------------------------------------------------------------------- #
 # Auth / users
 # --------------------------------------------------------------------------- #

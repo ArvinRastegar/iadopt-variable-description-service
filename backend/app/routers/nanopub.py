@@ -14,8 +14,9 @@ from typing import Any, Dict, Iterator, Optional
 import requests
 from fastapi import APIRouter, Depends, HTTPException, Request
 from nanopub import Nanopub, NanopubConf
+from nanopub.namespaces import NPX
 from rdflib import Graph, Literal, URIRef
-from rdflib.namespace import RDFS
+from rdflib.namespace import RDF, RDFS
 
 from ..access.dependencies import require
 from ..access.policy import Capability
@@ -51,6 +52,15 @@ from .publications import UNCONFIRMED, network_head
 
 router = APIRouter()
 logger = get_logger(__name__)
+
+DESCRIBES_A_SET = (
+    "This Turtle describes a variable set (iop:VariableSet), and only an admin publishes sets, on the admin page. "
+    "Take it out in the Turtle tab, then mark the version as best again."
+)
+WITHDRAWS_ANOTHER = (
+    "This Turtle retracts or replaces a publication (npx:retracts, npx:invalidates or npx:supersedes). "
+    "Take that line out in the Turtle tab, then mark the version as best again."
+)
 
 
 def _one_publication_per_record(req: PublishNanopubRequest) -> Iterator[None]:
@@ -102,9 +112,10 @@ def publish_nanopub(
     ``<the variable's IRI>#<part>``. The response names the IRI as published.
 
     Raises:
-        HTTPException: 400 on an empty/unparseable TTL payload, when two of its resources
-            would be published under one IRI, or when ORCID shows no public name for the creator's
-            iD; 409 without an account, when the TTL is not the version marked as best, or when the
+        HTTPException: 400 on an empty/unparseable TTL payload, when it describes a variable set,
+            when it retracts or replaces a nanopublication, when two of its resources would be
+            published under one IRI, or when ORCID shows no public name for the creator's iD; 409
+            without an account, when the TTL is not the version marked as best, or when the
             variable was retracted, is forked or has a newer version than ``replaces``; 502 when
             ORCID gives no answer; 500 on a record failure or missing signing configuration.
         NetworkProblem: When the network cannot be asked or does not take the nanopublication;
@@ -148,6 +159,11 @@ def publish_nanopub(
             )
         if not req.record_id:
             raise HTTPException(status_code=409, detail="Mark this version as best before publishing.")
+        if (None, RDF.type, nanopub_network.IADOPT_VARIABLE_SET) in assertion_graph:
+            raise HTTPException(status_code=400, detail=DESCRIBES_A_SET)
+        # One key signs everyone's publications, so the network would let this one retract another person's.
+        if any((None, word, None) in assertion_graph for word in (NPX.retracts, NPX.invalidates, NPX.supersedes)):
+            raise HTTPException(status_code=400, detail=WITHDRAWS_ANOTHER)
         record_target = record_store.publish_target(user=user, record_id=req.record_id, graph=assertion_graph)
         # A new version replaces the one the network holds as current; a first publication asks nothing.
         supersedes: Optional[str] = None
@@ -237,11 +253,12 @@ def publish_nanopub(
         try:
             add_nanopub_metadata(
                 nanopub,
-                variable_uri=variable_uri,
+                introduces=variable_uri,
                 created_at=created_at,
                 agent_uri=agent_uri,
                 creator_orcid_id=req.creator_orcid_id,
                 supersedes=supersedes,
+                template_uri=settings.nanopub_template_uri,
             )
         except RuntimeError as e:  # the creator's ORCID, which the person can fix
             auth_store.audit_event(
@@ -389,7 +406,7 @@ def retract_nanopub(
             chain = nanopub_network.chain_states([target_nanopub_uri], fresh=True)[target_nanopub_uri]
             if chain.status == "retracted":
                 raise HTTPException(
-                    status_code=409, detail={"message": "This variable was already retracted.", "reason": "retracted"}
+                    status_code=409, detail={"message": "This nanopublication was already retracted.", "reason": "retracted"}
                 )
             if chain.status == "current" and chain.head:
                 target_nanopub_uri = chain.head
@@ -412,6 +429,7 @@ def retract_nanopub(
                     reason, message = nanopub_network.failure(error, what="publish the retraction")
                     if reason != "rejected":
                         reason, message = "unconfirmed", UNCONFIRMED.format(what="retraction", link=retraction.source_uri)
+                        nanopub_network.forget([target_nanopub_uri])  # it may have arrived: the network decides
                     raise NetworkProblem("registry", reason, message) from error
                 publish_result = (str(retraction.source_uri), settings.nanopub_publish_server)
         nanopub_network.forget([target_nanopub_uri])

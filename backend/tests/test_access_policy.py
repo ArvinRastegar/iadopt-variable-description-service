@@ -39,10 +39,11 @@ from app.routers import publications as publications_router
 
 C = Capability
 OWN_USE = (C.DECOMPOSE, C.SAVE_AND_REVIEW, C.PUBLISH, C.RETRACT_OWN)
-ADMIN = (C.REVIEW_APPLICATIONS, C.MANAGE_USERS, C.VIEW_ACTIVITY, C.RETRACT_ANY, C.EXPORT_RESEARCH)
+ADMIN = (C.REVIEW_APPLICATIONS, C.MANAGE_USERS, C.VIEW_ACTIVITY, C.RETRACT_ANY, C.EXPORT_RESEARCH, C.CREATE_SETS)
 KEYS = {
     "public_tools", "session", "account_data", "decompose", "save_and_review", "publish", "retract_own",
-    "review_applications", "manage_users", "view_activity", "retract_any", "export_research", "manage_admins",
+    "review_applications", "manage_users", "view_activity", "retract_any", "export_research", "create_sets",
+    "manage_admins",
 }
 MESSAGE = {
     "sign_in_required": "Authentication required.",
@@ -64,6 +65,7 @@ DISABLED_MESSAGE = {
     C.ACCOUNT_DATA: "Saved ORCID iDs need accounts, and authentication is disabled.",
     C.SAVE_AND_REVIEW: RECORDS_DISABLED,
     C.EXPORT_RESEARCH: RECORDS_DISABLED,
+    C.CREATE_SETS: "Variable sets need accounts, and authentication is disabled.",
     C.MANAGE_ADMINS: "The owner needs accounts, and authentication is disabled.",
 }
 RESETS = datetime(2026, 11, 23, 23, 0, tzinfo=timezone.utc)
@@ -118,6 +120,10 @@ EXPECTED_ROUTES: Dict[Tuple[str, str], Optional[Capability]] = {
     ("POST", "/api/publications/{record_id}/retract"): C.RETRACT_OWN,
     # Issue 7: the catalogue lookup asks PSNC, as a decomposition does.
     ("POST", "/api/catalogue/lookup"): C.DECOMPOSE,
+    # Issue 42: everyone chooses a variable's sets from one list, and only an admin adds to it.
+    ("GET", "/api/variable-sets"): C.SAVE_AND_REVIEW,
+    ("GET", "/api/variable-sets/communities"): C.CREATE_SETS,
+    ("POST", "/api/variable-sets"): C.CREATE_SETS,
     ("GET", "/api/admin/records/export"): C.EXPORT_RESEARCH,
     ("GET", "/api/admin/users"): C.MANAGE_USERS,
     ("POST", "/api/admin/users"): C.MANAGE_USERS,
@@ -632,6 +638,7 @@ class MeTests(AccessHttpTestCase):
             ("POST", "/api/records", {"turtle": DRAFT}, C.SAVE_AND_REVIEW),
             ("GET", "/api/records/0123456789abcdef", None, C.SAVE_AND_REVIEW),
             ("GET", "/api/admin/records/export", None, C.EXPORT_RESEARCH),
+            ("POST", "/api/variable-sets", {}, C.CREATE_SETS),
             ("POST", f"/api/admin/users/{self.bob['id']}/grant-admin", {}, C.MANAGE_ADMINS),
         ):
             with self.subTest(path=path):

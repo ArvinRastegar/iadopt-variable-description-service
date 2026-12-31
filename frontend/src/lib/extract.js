@@ -8,6 +8,10 @@ export const NS = {
   rdfs: 'http://www.w3.org/2000/01/rdf-schema#',
   skos: 'http://www.w3.org/2004/02/skos/core#',
 };
+/** the namespace of the Relation Ontology, which a file gets only for a Variable that is in a set */
+export const OBO = 'http://purl.obolibrary.org/obo/';
+/** "member of": a Variable names the variable sets it belongs to with it */
+export const MEMBER_OF = OBO + 'RO_0002350';
 const PROP_MAP = {
   label:      [ NS.rdfs + 'label', NS.skos + 'prefLabel' ],
   comment:    [ NS.rdfs + 'comment', NS.rdfs + 'description', NS.skos + 'definition' ],
@@ -74,6 +78,9 @@ export default async function extract( content ) {
         shortIri: getPrefixed( variable, namespaces ),
       });
       result[ variable ].prefixes = prefixes;
+      result[ variable ].sets = graph.getObjects( variable, MEMBER_OF, null )
+        .filter( (set) => set.termType === 'NamedNode' )
+        .map( (set) => set.value );
     }
     /** @type {Variable} */
     const entry = result[ variable ];

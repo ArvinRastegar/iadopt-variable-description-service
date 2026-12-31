@@ -37,12 +37,14 @@ export function markBlockedReason(
 
 export function useMarkBestDialog() {
   const auth = useAuth();
+  const { afterEdits } = useWorkspace();
   const [open, setOpen] = React.useState(false);
   return {
     open,
     setOpen,
     request: async () => {
-      if (await auth.requireUser('mark a version as best')) setOpen(true);
+      // Asked again after the answer: something may have been typed meanwhile.
+      if (await auth.requireUser('mark a version as best')) afterEdits(() => setOpen(true));
     },
   };
 }

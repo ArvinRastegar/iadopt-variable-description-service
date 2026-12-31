@@ -12,6 +12,7 @@ import { SiteFooter } from '@/shared/SiteFooter';
 import { OpenTurtleButtons, useOpenTurtle } from '../components/OpenTurtle';
 import { RunSettingsPopover } from '../components/RunSettingsPopover';
 import { OpeningWaits, StopDecompositionButton } from '../components/StopDecomposition';
+import { SetsForRun } from '../components/VariableSets';
 import { navigate } from '../router';
 import { useWorkspace, variableTitle } from '../state/workspace';
 
@@ -132,6 +133,7 @@ export function StartPage() {
               </div>
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-b-[18px] border-t border-border bg-surface-2 py-3 pr-3 pl-2">
                 <RunSettingsPopover />
+                <SetsForRun />
                 <Button type="submit" size="lg" disabled={workspace.decomposing} className="ml-auto">
                   {workspace.decomposing ? 'Decomposing…' : 'Decompose'}
                   <Kbd aria-hidden="true" className="border-transparent bg-white/15 text-current">{submitShortcutLabel()}</Kbd>

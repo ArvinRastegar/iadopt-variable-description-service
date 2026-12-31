@@ -62,7 +62,7 @@ def signed_turtle(turtle: str, signer: Optional[Profile] = None) -> Nanopub:
         configured.profile = signer
     nanopub = Nanopub(assertion=Graph().parse(data=turtle, format="turtle"), conf=configured)
     with patch.object(nanopub_service, "resolve_creator_metadata", return_value=(f"https://orcid.org/{ORCID_ID}", "Test")):
-        nanopub_service.add_nanopub_metadata(nanopub, variable_uri=DRAFT_IRI, agent_uri=None, creator_orcid_id=ORCID_ID,
+        nanopub_service.add_nanopub_metadata(nanopub, introduces=DRAFT_IRI, agent_uri=None, creator_orcid_id=ORCID_ID,
                                              created_at=Literal("2026-11-27T21:00:00Z", datatype=XSD.dateTime))
     nanopub.sign()
     return nanopub
@@ -546,6 +546,21 @@ class RetractTests(PublishingTestCase):
         self.assertEqual(entry["network"]["status"], "retracted")
         [done] = [e for e in self.audit("nanopub.retract") if e["status_code"] == 200]
         self.assertEqual(json.loads(done["metadata"])["record_id"], record_id)
+
+    def test_a_variable_that_would_retract_or_replace_someone_elses_is_refused(self):
+        self.login()
+        record_id, first = self.publish_new()
+        self.as_user("alice")
+        for word in (NPX.retracts, NPX.invalidates, NPX.supersedes):
+            with self.subTest(word=word):
+                turtle = f"{PREPARED}\n<https://example.org/x> <{word}> <{first['nanopub_url']}> .\n"
+                mine = self.start(turtle)
+                self.mark(mine, 0)
+                self.assertIn("Take that line out", self.publish(mine, turtle, status=400)["detail"])
+
+        self.as_user("bob")
+        self.assertEqual(self.latest(record_id)["head"], first["nanopub_url"])
+        self.assertEqual(len(self.published), 1)
 
     def test_a_registry_that_does_not_take_the_retraction_is_the_networks_problem(self):
         self.login()

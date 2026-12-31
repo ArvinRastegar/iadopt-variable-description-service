@@ -28,7 +28,9 @@ import { KIND_CHIP, KIND_DOT, KIND_NAMES } from '@/lib/iadopt/kinds';
 import { describeLink, isLinkableRole, isResolvableLink, labelOf, linkSourceName, type ComponentInfo } from '@/lib/iadopt/model';
 import { cn } from '@/lib/utils';
 import { Entity, Variable } from '@/model/models.js';
+import { holdRoute } from '../../router';
 import { useWorkspace } from '../../state/workspace';
+import { SetPicker, setName, useSetList, type SetList } from '../VariableSets';
 
 const ADD_LABELS: Record<AddableToVariable | 'Constraint', string> = {
   ContextObject: 'Context object',
@@ -40,6 +42,7 @@ const ADD_LABELS: Record<AddableToVariable | 'Constraint', string> = {
 export function Inspector() {
   const workspace = useWorkspace();
   const item = workspace.components.find((entry) => entry.comp === workspace.selected) ?? null;
+  const setList = useSetList(item?.comp instanceof Variable);
 
   if (!item) {
     return (
@@ -55,7 +58,7 @@ export function Inspector() {
       </div>
     );
   }
-  return <InspectorFor key={componentKeyOf(item)} item={item} />;
+  return <InspectorFor key={componentKeyOf(item)} item={item} setList={setList} />;
 }
 
 /** Edits made in the Turtle tab are saved here too, where the diagram's own edits are saved. */
@@ -73,7 +76,7 @@ function TurtleChanges({ className }: { className?: string }) {
         <span className={cn(error && 'font-mono text-xs break-words')}>
           {error ? error.message : 'Update the diagram to save them. Editing here waits until then.'}
         </span>
-        <Button size="sm" variant="outline" className="self-start" disabled={workspace.rendering} onClick={() => void workspace.applyTurtle()}>
+        <Button size="sm" variant="outline" className="self-start" disabled={workspace.rendering} onClick={() => workspace.afterEdits(() => void workspace.applyTurtle())}>
           <RefreshCwIcon aria-hidden="true" /> Update diagram
         </Button>
       </div>
@@ -92,7 +95,9 @@ function componentKeyOf(item: ComponentInfo): number {
   return keys.get(item.comp) as number;
 }
 
-function InspectorFor({ item }: { item: ComponentInfo }) {
+const NO_SETS: string[] = [];
+
+function InspectorFor({ item, setList }: { item: ComponentInfo; setList: SetList | null }) {
   const workspace = useWorkspace();
   const comp = item.comp;
   const initialFields = React.useMemo(() => fieldsOf(comp), [comp, workspace.renderedTurtle]); // refresh after saves
@@ -107,10 +112,14 @@ function InspectorFor({ item }: { item: ComponentInfo }) {
   React.useEffect(() => setFields(initialFields), [initialFields]);
   React.useEffect(() => setShape(initialShape), [initialShape]);
 
+  const { sets = NO_SETS } = fields;
+  const { sets: savedSets = NO_SETS } = initialFields;
+  const setsChanged = sets.length !== savedSets.length || sets.some((uri) => !savedSets.includes(uri));
   const dirty =
     fields.label !== initialFields.label ||
     fields.iri !== initialFields.iri ||
     fields.comment !== initialFields.comment ||
+    setsChanged ||
     shape.shape !== initialShape.shape ||
     (shape.shape === 'asym' && shape.pairIndex !== initialShape.pairIndex);
   const locked = workspace.turtleDirty || workspace.decomposing;
@@ -119,26 +128,47 @@ function InspectorFor({ item }: { item: ComponentInfo }) {
   const linkable = isLinkableRole(item.role);
   const isVariable = comp instanceof Variable;
 
-  // While edits are unsaved, selecting another component asks first instead of dropping them.
-  const [pendingSelection, setPendingSelection] = React.useState<{ next: Parameters<typeof workspace.select>[0] } | null>(null);
-  const { setSelectionGuard, select } = workspace;
+  // While edits are unsaved, whatever would lose them or leave them out asks first and then goes on.
+  const [asking, setAsking] = React.useState<{ go: () => void } | null>(null);
+  const [goingOn, setGoingOn] = React.useState<{ go: () => void } | null>(null);
+  const { setEditsGuard } = workspace;
   React.useEffect(() => {
     if (!dirty) return;
-    setSelectionGuard((next) => {
-      if (next === comp) return true;
-      setPendingSelection({ next });
-      return false;
-    });
-    return () => setSelectionGuard(null);
-  }, [dirty, comp, setSelectionGuard]);
+    const ask = (go: () => void) => setAsking({ go });
+    setEditsGuard(ask);
+    const release = holdRoute('workspace', ask);
+    // Another page, such as the admin page, or closing the tab: here the browser asks.
+    const leaving = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', leaving);
+    return () => {
+      setEditsGuard(null);
+      release();
+      window.removeEventListener('beforeunload', leaving);
+    };
+  }, [dirty, setEditsGuard]);
+  // Only once the page shows the saved or discarded edits, so that nothing goes on with the earlier version.
+  React.useEffect(() => {
+    if (!goingOn) return;
+    setGoingOn(null);
+    goingOn.go();
+  }, [goingOn]);
 
   async function save(): Promise<boolean> {
     setSaving(true);
     try {
-      return await workspace.mutate(() => applyEdit(comp, fields, canChangeShape(comp) ? shape : undefined));
+      const saved = await workspace.mutate(() => applyEdit(comp, fields, canChangeShape(comp) ? shape : undefined));
+      // The next run keeps the variable where the person put it.
+      const known = [...(setList?.sets ?? []), ...workspace.runSets];
+      if (saved && setsChanged) workspace.setRunSets(sets.map((uri) => ({ uri, label: setName(uri, known) })));
+      return saved;
     } finally {
       setSaving(false);
     }
+  }
+
+  function discard() {
+    setFields(initialFields);
+    setShape(initialShape);
   }
 
   return (
@@ -206,11 +236,14 @@ function InspectorFor({ item }: { item: ComponentInfo }) {
               onChange={(event) => setFields({ ...fields, comment: event.target.value })}
             />
           </div>
+          {isVariable && setList && (
+            <SetPicker list={setList} saved={savedSets} value={sets} onChange={(next) => setFields({ ...fields, sets: next })} />
+          )}
           {canChangeShape(comp) && <ShapePicker value={shape} onChange={setShape} />}
           {dirty && (
             <div className="flex gap-2">
               <Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save changes'}</Button>
-              <Button type="button" variant="ghost" onClick={() => { setFields(initialFields); setShape(initialShape); }}>Discard</Button>
+              <Button type="button" variant="ghost" onClick={discard}>Discard</Button>
             </div>
           )}
         </fieldset>
@@ -240,7 +273,7 @@ function InspectorFor({ item }: { item: ComponentInfo }) {
             <p className="m-0 text-[13px] text-muted-foreground">No constraints narrow this component.</p>
           )}
           {canAddConstraint(comp) && (
-            <Button variant="ghost" size="sm" className="self-start text-link" disabled={locked} onClick={() => setAdding('Constraint')}>
+            <Button variant="ghost" size="sm" className="self-start text-link" disabled={locked} onClick={() => workspace.afterEdits(() => setAdding('Constraint'))}>
               <PlusIcon aria-hidden="true" /> Add constraint
             </Button>
           )}
@@ -252,7 +285,7 @@ function InspectorFor({ item }: { item: ComponentInfo }) {
           <span className="text-[13px] font-medium text-text-2">Add to the variable</span>
           <div className="flex flex-wrap gap-2">
             {addableToVariable(workspace.variable).map((type) => (
-              <Button key={type} variant="outline" size="sm" disabled={locked} onClick={() => setAdding(type)}>
+              <Button key={type} variant="outline" size="sm" disabled={locked} onClick={() => workspace.afterEdits(() => setAdding(type))}>
                 <PlusIcon aria-hidden="true" /> {ADD_LABELS[type]}
               </Button>
             ))}
@@ -333,22 +366,23 @@ function InspectorFor({ item }: { item: ComponentInfo }) {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={pendingSelection !== null} onOpenChange={(open) => !open && setPendingSelection(null)}>
+      <Dialog open={asking !== null} onOpenChange={(open) => !open && setAsking(null)}>
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Save changes to “{item.label || 'Unnamed'}”?</DialogTitle>
             <DialogDescription>
-              You changed this {KIND_NAMES[item.kind].toLowerCase()} but did not save it. Save or discard the changes before you select another component.
+              You changed this {KIND_NAMES[item.kind].toLowerCase()} but did not save it.{' '}
+              {locked ? 'The Turtle has unsaved edits too, so these cannot be saved now.' : 'Save or discard the changes before you go on.'}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="mt-5">
-            <Button variant="ghost" onClick={() => setPendingSelection(null)}>Keep editing</Button>
+            <Button variant="ghost" onClick={() => setAsking(null)}>Keep editing</Button>
             <Button
               variant="outline"
               onClick={() => {
-                const next = pendingSelection?.next ?? null;
-                setPendingSelection(null);
-                select(next, { force: true });
+                setAsking(null);
+                discard();
+                setGoingOn(asking);
               }}
             >
               Discard changes
@@ -356,10 +390,9 @@ function InspectorFor({ item }: { item: ComponentInfo }) {
             <Button
               disabled={saving || locked}
               onClick={async () => {
-                const next = pendingSelection?.next ?? null;
                 const saved = await save();
-                setPendingSelection(null);
-                if (saved) select(next, { force: true });
+                setAsking(null);
+                if (saved) setGoingOn(asking);
               }}
             >
               {saving ? 'Saving…' : 'Save changes'}

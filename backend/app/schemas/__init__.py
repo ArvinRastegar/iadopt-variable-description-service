@@ -4,14 +4,14 @@ This package is the single source of truth for the data shapes that cross the
 service's boundaries: HTTP request bodies and HTTP response bodies. It re-exports
 the models the routers import from it.
 
-Layering: ``schemas`` is a leaf — it depends only on ``app.core.config`` (also a
-leaf), never on routers/services. This keeps the dependency direction
+Layering: ``schemas`` is a leaf — it depends only on ``app.core.config`` and
+``app.core.text`` (also leaves), never on routers/services. This keeps the dependency direction
 (routers → services → clients → core/schemas) acyclic.
 """
 
 from __future__ import annotations
 
-from .requests import CatalogueLookupRequest, ResolvePublicationRequest, RetractOwnRequest
+from .requests import CatalogueLookupRequest, CreateVariableSetRequest, ResolvePublicationRequest, RetractOwnRequest
 from .responses import (
     AccountHistoryResponse,
     AdminStatsResponse,
@@ -19,6 +19,7 @@ from .responses import (
     AuditResponse,
     AuthUserResponse,
     CatalogueLookupResponse,
+    CommunitiesResponse,
     ContinuePublicationResponse,
     CurrentUserResponse,
     DecomposeResponse,
@@ -39,11 +40,14 @@ from .responses import (
     StatusOkResponse,
     UserResponse,
     UsersResponse,
+    VariableSet,
+    VariableSetsResponse,
 )
 
 __all__ = [
     # requests
     "CatalogueLookupRequest",
+    "CreateVariableSetRequest",
     "ResolvePublicationRequest",
     "RetractOwnRequest",
     # responses
@@ -53,6 +57,7 @@ __all__ = [
     "AuditResponse",
     "AuthUserResponse",
     "CatalogueLookupResponse",
+    "CommunitiesResponse",
     "ContinuePublicationResponse",
     "CurrentUserResponse",
     "DecomposeResponse",
@@ -73,4 +78,6 @@ __all__ = [
     "StatusOkResponse",
     "UserResponse",
     "UsersResponse",
+    "VariableSet",
+    "VariableSetsResponse",
 ]

@@ -61,6 +61,8 @@ EXPECTED_PATHS = {
     "/api/publications/resolve",
     "/api/publications/{record_id}/latest",
     "/api/publications/{record_id}/retract",
+    "/api/variable-sets",
+    "/api/variable-sets/communities",
 }
 
 # Every functional route now declares a response_model → these schemas must exist.
@@ -106,6 +108,11 @@ EXPECTED_SCHEMAS = {
     "ResolvedPublicationResponse",
     "ContinuePublicationResponse",
     "RetractOwnRequest",
+    "CreateVariableSetRequest",
+    "VariableSet",
+    "VariableSetsResponse",
+    "Community",
+    "CommunitiesResponse",
 }
 
 

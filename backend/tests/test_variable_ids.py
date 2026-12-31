@@ -93,7 +93,7 @@ def signed(supersedes: Optional[str] = None, variable: URIRef = NEW_VARIABLE_URI
     graph = with_variable_uri(Graph().parse(data=PREPARED, format="turtle"), DRAFT_IRI, variable)
     nanopub = Nanopub(assertion=graph, conf=conf())
     with patch.object(nanopub_service, "resolve_creator_metadata", return_value=(f"https://orcid.org/{ORCID_ID}", "Test")):
-        add_nanopub_metadata(nanopub, variable_uri=variable, created_at=Literal(created, datatype=XSD.dateTime),
+        add_nanopub_metadata(nanopub, introduces=variable, created_at=Literal(created, datatype=XSD.dateTime),
                              agent_uri=None, creator_orcid_id=ORCID_ID, supersedes=supersedes)
     nanopub.sign()
     return nanopub

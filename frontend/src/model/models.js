@@ -260,6 +260,11 @@ export class Variable extends Concept {
    * @type {Object.<string, string>}
    */
   prefixes = {};
+  /**
+   * the IRIs of the variable sets this Variable is a member of
+   * @type {Array.<string>}
+   */
+  sets = [];
 
 
 

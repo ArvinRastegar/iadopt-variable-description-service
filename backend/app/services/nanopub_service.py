@@ -34,6 +34,20 @@ NEW_VARIABLE_URI = URIRef(DRAFT_VARIABLE_URI)
 """The IRI a record's first publication gives its variable, ``https://w3id.org/iadopt/variable/<artifact code>``
 once signed: opaque and never the same twice, and it names the nanopublication that introduced it."""
 
+NEW_SET_URI = NEW_VARIABLE_URI
+"""The IRI a new variable set gets: made like a variable's, so that it opens the nanopublication in the same way."""
+
+FAIR_DIGITAL_OBJECT = URIRef("https://w3id.org/fdof/ontology#FAIRDigitalObject")
+DECLARED_BY = URIRef("https://w3id.org/fair/fip/terms/declared-by")
+"""From a variable set to the community that declares it."""
+
+SET_PREFIXES = {
+    "iop": "https://w3id.org/iadopt/ont/",
+    "fdof": "https://w3id.org/fdof/ontology#",
+    "fip": "https://w3id.org/fair/fip/terms/",
+}
+"""The short names people know these vocabularies by, for reading a set's nanopublication."""
+
 # Lazily-resolved, process-wide caches.
 _nanopub_profile: Optional[Profile] = None
 _nanopub_agent_uri_cache: Optional[str] = None
@@ -470,24 +484,90 @@ def build_retraction_nanopub(
     return nanopub
 
 
+def build_variable_set_nanopub(
+    label: str, description: str, declared_by: str, profile: Profile, creator_orcid_id: str
+) -> Nanopub:
+    """Build the nanopublication of a new variable set, an ``iop:VariableSet``.
+
+    It has a name, a description and the community that declares it, and as a FAIR Digital Object its own identifier,
+    date and creator.
+
+    It says nothing about its members: each variable names the sets it is a ``member of`` in its own description, so
+    a set stays as it is when a variable joins it.
+
+    Args:
+        label: The set's name.
+        description: What belongs in it.
+        declared_by: The IRI of the community that declares it.
+        profile: The signing profile.
+        creator_orcid_id: The publishing person's ORCID.
+
+    Returns:
+        The unsigned ``Nanopub`` ready to publish; the set is :data:`NEW_SET_URI` until it is signed.
+
+    Side effects:
+        Resolves creator metadata (possible ORCID lookup) and the agent URI.
+    """
+    created_at = nanopub_created_literal()
+    creator = URIRef(resolve_creator_metadata(creator_orcid_id)[0])
+    assertion_graph = Graph()
+    for predicate, value in (
+        (RDF.type, FAIR_DIGITAL_OBJECT),
+        (RDF.type, nanopub_network.IADOPT_VARIABLE_SET),
+        (RDFS.label, Literal(label)),
+        (RDFS.comment, Literal(description)),
+        (DECLARED_BY, URIRef(declared_by)),
+        (DCTERMS.identifier, NEW_SET_URI),
+        (DCTERMS.created, created_at),
+        (DCTERMS.creator, creator),
+        (PROV.wasAttributedTo, creator),
+    ):
+        assertion_graph.add((NEW_SET_URI, predicate, value))
+
+    nanopub = Nanopub(
+        assertion=assertion_graph,
+        conf=NanopubConf(
+            profile=profile,
+            use_server=settings.nanopub_publish_server,
+            add_prov_generated_time=False,
+            add_pubinfo_generated_time=False,
+            attribute_assertion_to_profile=False,
+            attribute_publication_to_profile=False,
+        ),
+    )
+    add_nanopub_metadata(
+        nanopub,
+        introduces=NEW_SET_URI,
+        created_at=created_at,
+        agent_uri=get_nanopub_agent_uri(),
+        creator_orcid_id=creator_orcid_id,
+    )
+    nanopub.pubinfo.add((nanopub.metadata.namespace[""], RDFS.label, Literal(label)))
+    for prefix, namespace in SET_PREFIXES.items():
+        nanopub.rdf.bind(prefix, namespace)
+    return nanopub
+
+
 def add_nanopub_metadata(
     nanopub: Nanopub,
     *,
-    variable_uri: URIRef,
+    introduces: URIRef,
     created_at: Literal,
     agent_uri: Optional[str],
     creator_orcid_id: str,
     supersedes: Optional[str] = None,
+    template_uri: Optional[str] = None,
 ) -> None:
     """Add provenance + pubinfo template metadata to a publish nanopub before signing.
 
     Args:
         nanopub: The nanopub being assembled (mutated in place).
-        variable_uri: The introduced variable URI.
+        introduces: The IRI it introduces: the variable's or the variable set's.
         created_at: The publication timestamp literal.
         agent_uri: The software-agent URI, or ``None``.
         creator_orcid_id: The publishing person's ORCID.
         supersedes: The nanopublication this one replaces (the record's latest), or ``None`` for a record's first.
+        template_uri: The Nanodash template its assertion follows, or ``None``: there is none for a variable set.
 
     Side effects:
         Resolves creator metadata (possible ORCID lookup).
@@ -507,14 +587,14 @@ def add_nanopub_metadata(
     nanopub.pubinfo.add((nanopub_uri, DCTERMS.created, created_at))
     nanopub.pubinfo.add((nanopub_uri, DCTERMS.creator, pubinfo_creator_uri))
     nanopub.pubinfo.add((nanopub_uri, DCTERMS.license, URIRef(settings.nanopub_license_uri)))
-    nanopub.pubinfo.add((nanopub_uri, NPX.introduces, variable_uri))
+    nanopub.pubinfo.add((nanopub_uri, NPX.introduces, introduces))
     if supersedes:
         # A new version of the record's variable: the network then lists this one and no longer the one before.
         nanopub.pubinfo.add((nanopub_uri, NPX.supersedes, URIRef(supersedes)))
     nanopub.pubinfo.add((nanopub_uri, NPX["wasCreatedAt"], URIRef(settings.nanopub_was_created_at)))
 
-    if settings.nanopub_template_uri:
-        nanopub.pubinfo.add((nanopub_uri, NTEMPLATE["wasCreatedFromTemplate"], URIRef(settings.nanopub_template_uri)))
+    if template_uri:
+        nanopub.pubinfo.add((nanopub_uri, NTEMPLATE["wasCreatedFromTemplate"], URIRef(template_uri)))
 
     if settings.nanopub_provenance_template_uri:
         nanopub.pubinfo.add(

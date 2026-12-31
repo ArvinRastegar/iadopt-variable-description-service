@@ -18,6 +18,7 @@ from typing import Any, Dict, Iterator, List, Optional
 
 import requests
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
+from rdflib.namespace import RDF
 
 from ..access.dependencies import require
 from ..access.policy import Capability
@@ -73,6 +74,7 @@ UNCONFIRMED = (
     "minutes before you try again."
 )
 NOT_A_LINK = "This doesn't look like a link to a nanopublication or a variable."
+NOT_A_VARIABLE = "This link names no variable. A variable set or a retraction, for example, can't be opened here."
 NOT_KNOWN = (
     "The nanopublication network doesn't know this nanopublication. Check the link; a new one can take a few minutes "
     "to appear."
@@ -200,7 +202,7 @@ def resolve_publication(
     """Say what a link names: its current version, whose it is here, and its description for a copy.
 
     Raises:
-        HTTPException: 400 for a reference that names no nanopublication or variable; 404, marked as the network's,
+        HTTPException: 400 for a reference that names no nanopublication or no variable; 404, marked as the network's,
             when the network does not know it.
         NetworkHTTPException: When the network cannot be asked.
     """
@@ -261,6 +263,8 @@ def resolve_publication(
         variable = nanopub_network.read_variable(source)
     except NetworkProblem as problem:
         raise NetworkHTTPException(problem) from problem
+    if (None, RDF.type, nanopub_network.IADOPT_VARIABLE) not in variable.assertion:
+        raise HTTPException(status_code=400, detail=NOT_A_VARIABLE)
     try:
         ours = variable.public_key == nanopub_network.service_public_key()
     except RuntimeError:  # signing is not configured here: only records can tell

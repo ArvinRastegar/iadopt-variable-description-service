@@ -45,7 +45,7 @@ export function DefinitionPanel() {
       window.requestAnimationFrame(() => textareaRef.current?.focus());
       return;
     }
-    void workspace.decompose();
+    workspace.afterEdits(() => void workspace.decompose());
   }
 
   return (
@@ -124,6 +124,11 @@ export function DefinitionPanel() {
         <div className="rounded-lg bg-surface-2 p-1">
           <RunSettingsPopover />
         </div>
+        {workspace.runSets.length > 0 && (
+          <p className="m-0 text-xs leading-[17px] break-words text-muted-foreground">
+            The result joins the variable {workspace.runSets.length === 1 ? 'set' : 'sets'} {workspace.runSets.map((set) => `“${set.label}”`).join(', ')}.
+          </p>
+        )}
       </div>
       {failure && (
         <Callout ref={failureRef} tone="danger" role="alert" title="Decomposition failed" className="scroll-my-4">{failure}</Callout>

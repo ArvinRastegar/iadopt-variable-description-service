@@ -20,6 +20,8 @@ export interface Fields {
   label: string;
   iri: string;
   comment: string;
+  /** For the variable: the IRIs of the variable sets it is a member of. */
+  sets?: string[];
 }
 
 export interface ShapeChoice {
@@ -35,6 +37,7 @@ export function fieldsOf(comp: Concept): Fields {
     label: comp.getLabel() ?? '',
     iri: comp.getIri() ?? '',
     comment: comp.getComment() ?? '',
+    ...(comp instanceof Variable ? { sets: comp.sets } : {}),
   };
 }
 
@@ -106,7 +109,7 @@ export interface EditedTexts {
   comment: string | null;
 }
 
-/** Save label, IRI, description and, for entities, the shape. Returns which of the two texts changed, and in which language. */
+/** Save label, IRI, description and, for entities, the shape, for the variable its sets. Returns which of the two texts changed, and in which language. */
 export function applyEdit(comp: Concept, fields: Fields, choice?: ShapeChoice): EditedTexts {
   const label = shownLanguage(comp._label) ?? '';
   const comment = shownLanguage(comp._comment) ?? '';
@@ -119,6 +122,7 @@ export function applyEdit(comp: Concept, fields: Fields, choice?: ShapeChoice): 
   comp.setLabel(label, fields.label);
   comp.setIri(fields.iri.trim() || null);
   comp.setComment(comment, fields.comment);
+  if (comp instanceof Variable && fields.sets) comp.sets = fields.sets;
 
   if (choice && comp instanceof Entity && canChangeShape(comp)) applyShape(comp, choice);
   return edited;

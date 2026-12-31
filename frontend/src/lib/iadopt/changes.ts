@@ -45,6 +45,8 @@ export interface ComponentState {
   comment: string;
   /** `single`, or a system's properties such as `hasSource+hasTarget`; empty for the variable and constraints. */
   shape: string;
+  /** For the variable: the IRIs of its variable sets, in one text. */
+  sets: string;
   /** For constraints: the positions, in the same snapshot, of the components they narrow. */
   narrows: number[];
 }
@@ -68,6 +70,7 @@ export function snapshotComponents(variable: Variable): ComponentState[] {
       label: comp.getLabel() ?? '',
       comment: comp.getComment() ?? '',
       shape: comp instanceof Entity ? shapeOf(comp) : '',
+      sets: comp instanceof Variable ? [...comp.sets].sort().join(', ') : '',
       narrows: [],
     });
   };
@@ -164,6 +167,7 @@ export function diffComponents(before: ComponentState[], after: ComponentState[]
     if (lastingIri(was) !== lastingIri(now)) changes.push({ operation: 'relink', role, component, before: was.iri, after: now.iri });
     if (was.shape !== now.shape) changes.push({ operation: 'change_shape', role, component, before: orNull(was.shape), after: orNull(now.shape) });
     if (was.comment !== now.comment) changes.push({ operation: 'other', role, component, before: orNull(was.comment), after: orNull(now.comment) });
+    if (was.sets !== now.sets) changes.push({ operation: 'other', role, component, before: orNull(was.sets), after: orNull(now.sets) });
     if (role === 'hasConstraint') {
       // Targets that have no counterpart after the change count as gone.
       const moved = was.narrows.map((target) => afterOf.get(target) ?? -1);

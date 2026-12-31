@@ -81,7 +81,7 @@ describe('safeRedirect', () => {
 
   // Which redirect targets a sign-in may return to, as login.html decides it.
   test.each([
-    '/', '/#/workspace', '/index.html?x=1#/workspace', '/admin.html', '/admin.html?x=y', '/remote.html',
+    '/', '/#/workspace', '/index.html?x=1#/workspace', '/admin.html', '/admin.html?x=y', '/admin.html#variable-sets', '/remote.html',
     // Every kind of name character; and `api` and `login.html` are refused as whole names only.
     '/a_b-C.9', '/api.html', '/login',
   ])('returns to %j as it is', (target) => {
