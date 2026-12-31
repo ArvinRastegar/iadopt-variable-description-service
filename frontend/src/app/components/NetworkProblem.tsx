@@ -67,19 +67,22 @@ export function networkTitle(reason: string | null | undefined): string {
 }
 
 /**
- * What the person may do after a failed publication or retraction. A problem asking which version is current comes
- * before anything is signed, so nothing was sent; a refusal means nothing was published; when the registry's answer
- * is lost and the nanopublication cannot be read back, nobody knows, so the person checks before trying again.
+ * What the person may do after a failed publication, retraction or new variable set. A problem asking which version is
+ * current, or which sets there are, comes before anything is signed, so nothing was sent; a refusal means nothing was
+ * published; when the registry's answer is lost and the nanopublication cannot be read back, nobody knows, so the
+ * person checks before trying again.
  */
-export function networkAdvice(problem: { service: string; reason: string | null }, what: 'publication' | 'retraction'): string {
-  const done = what === 'publication' ? 'published' : 'retracted';
+export function networkAdvice(problem: { service: string; reason: string | null }, what: 'publication' | 'retraction' | 'variable set'): string {
+  const done = what === 'retraction' ? 'retracted' : 'published';
   if (problem.reason === 'unconfirmed') {
+    if (what === 'variable set') return 'If the link opens, the set is published: don’t create it again. Press Refresh after a few minutes to see it in the list.';
     return what === 'publication'
       ? 'If the link opens, the variable is published: don’t publish it again. An admin can add it to your Publications.'
       : 'If the link opens, the retraction arrived: don’t retract it again.';
   }
   if (problem.service === 'query') {
-    return `Nothing was ${done}: this service asks the network which version is current first. Your work is still here; try again in a moment.`;
+    const asked = what === 'variable set' ? 'which sets there are' : 'which version is current';
+    return `Nothing was ${done}: this service asks the network ${asked} first. Your work is still here; try again in a moment.`;
   }
   if (problem.reason === 'rejected') return `Nothing was ${done}. Your work is still here; try again in a moment.`;
   return 'Your work is still here. Try again in a moment.';

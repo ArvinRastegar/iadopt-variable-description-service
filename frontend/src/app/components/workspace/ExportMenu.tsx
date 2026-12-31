@@ -1,3 +1,4 @@
+import * as React from 'react';
 import { ChevronDownIcon, DownloadIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { toastError } from '@/components/ui/feedback';
@@ -8,12 +9,14 @@ import { useAuth } from '@/shared/auth';
 import { diagramPngBlob, diagramSvgBlob, exportFileName } from '../diagram/exportDiagram';
 import { useWorkspace, variableTitle } from '../../state/workspace';
 
+type Format = 'svg' | 'png' | 'ttl';
+
 /** Local exports, open to everyone: SVG and PNG of the diagram, and the visible Turtle. */
 export function useExport() {
   const workspace = useWorkspace();
   const { logEvent } = useAuth();
 
-  return async function run(format: 'svg' | 'png' | 'ttl') {
+  async function run(format: Format) {
     try {
       const iri = workspace.variable?.getIri();
       const filename = exportFileName(iri, format);
@@ -38,7 +41,12 @@ export function useExport() {
         description: message || undefined,
       });
     }
-  };
+  }
+
+  // Unsaved edits may be saved first, and then belong into the file.
+  const latest = React.useRef(run);
+  latest.current = run;
+  return (format: Format) => workspace.afterEdits(() => void latest.current(format));
 }
 
 export function ExportMenu() {
@@ -54,13 +62,13 @@ export function ExportMenu() {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-60">
-        <DropdownMenuItem disabled={!workspace.layout} onSelect={() => void run('svg')}>
+        <DropdownMenuItem disabled={!workspace.layout} onSelect={() => run('svg')}>
           <span className="flex-1">Diagram as SVG</span><span className="font-mono text-xs text-muted-foreground">.svg</span>
         </DropdownMenuItem>
-        <DropdownMenuItem disabled={!workspace.layout} onSelect={() => void run('png')}>
+        <DropdownMenuItem disabled={!workspace.layout} onSelect={() => run('png')}>
           <span className="flex-1">Diagram as PNG</span><span className="font-mono text-xs text-muted-foreground">.png</span>
         </DropdownMenuItem>
-        <DropdownMenuItem disabled={!workspace.turtle.trim() && !workspace.variable} onSelect={() => void run('ttl')}>
+        <DropdownMenuItem disabled={!workspace.turtle.trim() && !workspace.variable} onSelect={() => run('ttl')}>
           <span className="flex-1">Turtle</span><span className="font-mono text-xs text-muted-foreground">.ttl</span>
         </DropdownMenuItem>
         <DropdownMenuSeparator />

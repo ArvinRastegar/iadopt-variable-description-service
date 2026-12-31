@@ -19,6 +19,7 @@ from __future__ import annotations
 import re
 import threading
 import time
+from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -33,6 +34,7 @@ from rdflib.term import Node
 
 from ..clients.http import get_http_session
 from ..core.config import settings
+from ..core.text import name_key, normalize_text
 from .rdf_ttl import shown_label
 
 NANOPUB_URI = re.compile(r"^https://w3id\.org/np/(RA[A-Za-z0-9_-]{43})$")
@@ -70,6 +72,7 @@ BATCH = 25
 """Most nanopublications asked about in one request, which keeps the request's URL short."""
 
 IADOPT_VARIABLE = URIRef("https://w3id.org/iadopt/ont/Variable")
+IADOPT_VARIABLE_SET = URIRef("https://w3id.org/iadopt/ont/VariableSet")
 NPX_INTRODUCES = URIRef("http://purl.org/nanopub/x/introduces")
 
 STATE_QUERY = """prefix npa: <http://purl.org/nanopub/admin/>
@@ -124,6 +127,47 @@ select ?np ?date where {
 } order by ?date"""
 """The current I-ADOPT variable nanopublications that one key signed. The type is the query service's own reading of
 the assertion; ``npx:introduces`` is no guide, as it sits in another graph depending on the IRI it names."""
+
+VARIABLE_SETS_QUERY = """prefix npa: <http://purl.org/nanopub/admin/>
+prefix npx: <http://purl.org/nanopub/x/>
+prefix np: <http://www.nanopub.org/nschema#>
+prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+prefix iop: <https://w3id.org/iadopt/ont/>
+prefix fip: <https://w3id.org/fair/fip/terms/>
+select ?np ?set ?label ?description ?declared_by where {
+  graph npa:graph {
+    ?np npa:hasValidSignatureForPublicKey %s ;
+        npx:hasNanopubType iop:VariableSet ;
+        np:hasAssertion ?assertion .
+    filter not exists { ?invalidator npx:invalidates ?np ; npa:hasValidSignatureForPublicKey %s . }
+  }
+  graph ?assertion {
+    ?set a iop:VariableSet ; rdfs:label ?label .
+    optional { ?set rdfs:comment ?description . }
+    optional { ?set fip:declared-by ?declared_by . }
+  }
+}"""
+"""The current variable sets that one key signed, each with its name and description. It needs the query service's
+``full`` repository, which also holds what the nanopublications say. Where the text of a set stands is the query
+service's own statement in ``npa:graph``: anywhere else, any nanopublication can claim it."""
+
+COMMUNITIES_QUERY = """prefix npa: <http://purl.org/nanopub/admin/>
+prefix npx: <http://purl.org/nanopub/x/>
+prefix np: <http://www.nanopub.org/nschema#>
+prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+prefix dct: <http://purl.org/dc/terms/>
+prefix fip: <https://w3id.org/fair/fip/terms/>
+select ?community ?label ?date where {
+  graph npa:graph {
+    ?np npa:hasValidSignatureForPublicKey ?pubkey ;
+        npx:hasNanopubType fip:FAIR-Implementation-Community ;
+        np:hasAssertion ?assertion .
+    optional { ?np dct:created ?date . }
+    filter not exists { ?invalidator npx:invalidates ?np ; npa:hasValidSignatureForPublicKey ?pubkey . }
+  }
+  graph ?assertion { ?community a fip:FAIR-Implementation-Community ; rdfs:label ?label . }
+} order by ?date"""
+"""The FAIR Implementation Communities anybody published, oldest first: a later nanopublication may rename one."""
 
 INTRODUCING_QUERY = """prefix npa: <http://purl.org/nanopub/admin/>
 prefix npx: <http://purl.org/nanopub/x/>
@@ -262,6 +306,10 @@ def classify(
 _cache: Dict[str, Tuple[float, ChainState]] = {}
 _cache_lock = threading.Lock()
 
+_new_sets: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+"""The variable sets this process published, by nanopublication, each with the time until which it is listed whatever
+the network says."""
+
 
 def forget(uris: Iterable[Optional[str]]) -> None:
     """Drop what is cached about these nanopublications, after this service published or retracted on them."""
@@ -269,12 +317,14 @@ def forget(uris: Iterable[Optional[str]]) -> None:
         for uri in uris:
             if uri:
                 _cache.pop(uri, None)
+                _new_sets.pop(uri, None)
 
 
 def clear_cache() -> None:
     """Drop everything cached (for tests)."""
     with _cache_lock:
         _cache.clear()
+        _new_sets.clear()
 
 
 def _meta_url() -> str:
@@ -286,6 +336,11 @@ def _iri_list(uris: Sequence[str]) -> str:
         if not NANOPUB_URI.match(uri):
             raise ValueError(f"Not a nanopublication URI: {uri!r}")
     return " ".join(f"<{uri}>" for uri in uris)
+
+
+def _full_url() -> str:
+    """The query service's ``full`` repository, which also holds what the nanopublications say."""
+    return settings.nanopub_query_url.rstrip("/") + "/repo/full"
 
 
 def _select(query: str, *, what: str) -> List[Dict[str, str]]:
@@ -444,6 +499,48 @@ def current_nanopubs_signed_with(public_key: str) -> List[Tuple[str, str]]:
     return [(row["np"], row.get("date", "")) for row in _select(KEY_VARIABLES_QUERY % (key, key), what="list this service's variables")]
 
 
+def variable_sets(public_key: str) -> List[Dict[str, Any]]:
+    """The current variable sets one key signed, by name, each as :class:`app.schemas.VariableSet` describes it.
+
+    The network takes a while to show a new nanopublication, so a set this service just published
+    (:func:`add_new_set`) is listed from memory meanwhile. A network that cannot be asked raises the
+    :class:`NetworkProblem` of the request.
+    """
+    key = Literal(public_key).n3()
+    rows = _rows(_full_url(), {"query": VARIABLE_SETS_QUERY % (key, key)}, what="list the variable sets")
+    now = time.monotonic()
+    sets: Dict[str, Dict[str, Any]] = {new["uri"]: new for until, new in list(_new_sets.values()) if until > now}
+    for row in rows:
+        sets[row["set"]] = {
+            "uri": row["set"],
+            "label": row["label"],
+            "description": row.get("description", ""),
+            "nanopub_url": row["np"],
+            "declared_by": row.get("declared_by"),
+        }
+    return sorted(sets.values(), key=lambda listed: listed["label"].casefold())
+
+
+def communities() -> List[Dict[str, str]]:
+    """The published FAIR Implementation Communities by name, each as :class:`app.schemas.Community` describes it.
+
+    A community described again keeps the newest name; communities that share a name are told apart by when they were
+    published. A network that cannot be asked raises the :class:`NetworkProblem` of the request.
+    """
+    newest = {row["community"]: row for row in _rows(_full_url(), {"query": COMMUNITIES_QUERY}, what="list the communities")}
+    names = {uri: normalize_text(row["label"]) for uri, row in newest.items()}
+    shared = Counter(name_key(name) for name in names.values())
+    for uri, name in names.items():
+        if shared[name_key(name)] > 1:
+            names[uri] = f"{name} (published {newest[uri].get('date', '')[:16].replace('T', ' ')})"
+    return [{"uri": uri, "label": name} for uri, name in sorted(names.items(), key=lambda item: name_key(item[1])) if name]
+
+
+def add_new_set(new: Dict[str, Any]) -> None:
+    """List a variable set this service just published until the network shows it, for :data:`WAITING_SECONDS`."""
+    _new_sets[new["nanopub_url"]] = (time.monotonic() + WAITING_SECONDS, new)
+
+
 GRLC_QUERY = URIRef("https://w3id.org/kpxl/grlc/grlc-query")
 """The type of a query that a query nanopublication defines, which the query service's API runs by name."""
 
@@ -580,11 +677,15 @@ _sending_lock = threading.Lock()
 
 
 @contextmanager
-def only_one_send(key: Optional[str]) -> Iterator[None]:
+def only_one_send(key: Optional[str], message: str = STILL_SENDING) -> Iterator[None]:
     """Refuse with 409 a second publication or retraction of one thing while the first still runs.
 
     A second press, as after a proxy gave up on the first, would otherwise send twice. The keys are held in memory:
     the service runs as one process.
+
+    Args:
+        key: What is published or retracted; ``None`` guards nothing.
+        message: What the person reads about a refusal.
 
     Raises:
         HTTPException: With status 409 and reason ``in_progress`` while the first still runs.
@@ -594,7 +695,7 @@ def only_one_send(key: Optional[str]) -> Iterator[None]:
         return
     with _sending_lock:
         if key in _sending:
-            raise HTTPException(status_code=409, detail={"message": STILL_SENDING, "reason": "in_progress"})
+            raise HTTPException(status_code=409, detail={"message": message, "reason": "in_progress"})
         _sending.add(key)
     try:
         yield

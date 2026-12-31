@@ -9,7 +9,7 @@ import { applyPreNanopubSettingsToTurtle, applyPublishedNames, publishedName } f
 import { Entity, type Concept, type Variable } from '@/model/models.js';
 import { clientInfo } from '@/lib/clientInfo';
 import { clip, componentName, recordRole, snapshotComponents, type ComponentState } from '@/lib/iadopt/changes';
-import type { EditedTexts } from '@/lib/iadopt/editing';
+import { applyEdit, fieldsOf, type EditedTexts } from '@/lib/iadopt/editing';
 import { DEFAULT_ORDER, layoutVariable, type Layout } from '@/lib/iadopt/layout';
 import { labelOf, listComponents, stableKey, type ComponentInfo } from '@/lib/iadopt/model';
 import { dropTabCopy, readTabCopy, registerWork, saveTabCopy } from '@/lib/leaving';
@@ -25,6 +25,7 @@ import {
   type ModelOptions,
   type PreparationOptions,
   type PublishResult,
+  type VariableSet,
 } from '@/shared/api';
 import { useAuth } from '@/shared/auth';
 import { markStatusOf, restoredRecord, sameTurtle, useRecorder, type MarkResult, type MarkStatus, type RecordState } from './recording';
@@ -38,6 +39,13 @@ import { markStatusOf, restoredRecord, sameTurtle, useRecorder, type MarkResult,
 export interface RunSettings {
   provider: string;
   model: string;
+}
+
+/** A variable set chosen for the next decomposition, with the name people read. */
+export type ChosenSet = Pick<VariableSet, 'uri' | 'label'>;
+
+function readChosenSets(value: unknown): ChosenSet[] {
+  return Array.isArray(value) ? value.filter((set) => typeof set?.uri === 'string' && typeof set.label === 'string') : [];
 }
 
 export interface RunInfo extends RunSettings {
@@ -97,6 +105,8 @@ interface Draft {
   record?: RecordState | null;
   /** The published variable this work is a new version of. */
   update?: UpdateTarget | null;
+  /** The variable sets its next decomposition joins. */
+  runSets?: ChosenSet[];
   /** The tab that saved it. */
   tab?: string;
 }
@@ -162,10 +172,12 @@ interface WorkspaceValue {
   setOrder: (order: string) => void;
 
   selected: Concept | null;
-  /** Select a component. A registered guard (unsaved inspector edits) may hold it back unless `force` is set. */
+  /** Select a component. Unsaved edits of another one are asked about first, unless `force` is set. */
   select: (comp: Concept | null, options?: { force?: boolean }) => void;
-  /** The inspector registers a guard while it has unsaved edits; it returns false to hold a selection back. */
-  setSelectionGuard: (guard: ((next: Concept | null) => boolean) | null) => void;
+  /** The inspector sets this while it has unsaved edits: it asks the person, then goes on. */
+  setEditsGuard: (ask: ((go: () => void) => void) | null) => void;
+  /** Do what would lose or leave out unsaved edits: at once when there are none, else once the person has answered. */
+  afterEdits: (go: () => void) => void;
   isChecked: (comp: Concept) => boolean;
   toggleChecked: (comp: Concept) => void;
   checkedCount: number;
@@ -174,6 +186,9 @@ interface WorkspaceValue {
   /** The page was opened with a shared ?ttl= link. */
   openedFromUrl: boolean;
   decompose: (options?: { confirmed?: boolean }) => Promise<void>;
+  /** The variable sets the next decomposition's result joins. */
+  runSets: ChosenSet[];
+  setRunSets: (sets: ChosenSet[]) => void;
   /** Decompose waits on the person: it would make a new variable of the new version shown. */
   confirmingNewVariable: boolean;
   keepNewVersion: () => void;
@@ -270,7 +285,7 @@ function otherWork(draft: Draft, other: Draft): boolean {
 function contentOf(draft: Draft | null): string {
   return JSON.stringify([
     draft?.definition ?? '', draft?.rawOutput ?? '', draft?.validationErrors ?? null, draft?.schemaValid ?? null,
-    draft?.turtle ?? '', draft?.checks ?? {}, draft?.run ?? null, draft?.record ?? null, draft?.update ?? null,
+    draft?.turtle ?? '', draft?.checks ?? {}, draft?.run ?? null, draft?.record ?? null, draft?.update ?? null, draft?.runSets ?? [],
   ]);
 }
 
@@ -323,6 +338,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [stoppable, setStoppable] = React.useState(false);
   const [decomposeStartedAt, setDecomposeStartedAt] = React.useState<number | null>(null);
   const [run, setRun] = React.useState<RunInfo | null>(draft?.run ?? null);
+  const [runSets, setRunSets] = React.useState<ChosenSet[]>(() => readChosenSets(draft?.runSets));
+  // Read when a run begins, which may be right after a save changed them.
+  const runSetsRef = React.useRef(runSets);
+  runSetsRef.current = runSets;
   const [modelOptions, setModelOptions] = React.useState<ModelOptions | null>(null);
   const [runSettings, setRunSettings] = React.useState<RunSettings>({ provider: 'psnc', model: '' });
   const [preparationOptions, setPreparationOptions] = React.useState<PreparationOptions | null>(null);
@@ -365,15 +384,21 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [order, setOrderState] = React.useState(DEFAULT_ORDER);
   const [version, setVersion] = React.useState(0);
   const [selected, setSelected] = React.useState<Concept | null>(null);
-  // Unsaved inspector edits hold a selection back until the person saves or discards them.
-  const selectionGuard = React.useRef<((next: Concept | null) => boolean) | null>(null);
-  const setSelectionGuard = React.useCallback((guard: ((next: Concept | null) => boolean) | null) => {
-    selectionGuard.current = guard;
+  // Unsaved inspector edits hold back what would lose them until the person saves or discards them.
+  const editsGuard = React.useRef<((go: () => void) => void) | null>(null);
+  const setEditsGuard = React.useCallback((ask: ((go: () => void) => void) | null) => {
+    editsGuard.current = ask;
   }, []);
+  const afterEdits = React.useCallback((go: () => void) => {
+    if (editsGuard.current) editsGuard.current(go);
+    else go();
+  }, []);
+  const selectedRef = React.useRef(selected);
+  selectedRef.current = selected;
   const select = React.useCallback((comp: Concept | null, options?: { force?: boolean }) => {
-    if (!options?.force && selectionGuard.current && !selectionGuard.current(comp)) return;
-    setSelected(comp);
-  }, []);
+    if (options?.force) setSelected(comp);
+    else if (comp !== selectedRef.current) afterEdits(() => setSelected(comp));
+  }, [afterEdits]);
   const [checks, setChecks] = React.useState<Record<string, true>>(draft?.checks ?? {});
 
   const variableRef = React.useRef<Variable | null>(null);
@@ -392,7 +417,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   // A drawn diagram counts too: clearing the editor to paste new text keeps the workspace open.
   const hasContent = Boolean(definition.trim() || turtle.trim() || rawOutput.trim() || layout);
   // The work shown now, as last rendered, for the openings and the kept drafts, which run outside rendering.
-  const shown = { draft: { definition, rawOutput, validationErrors, schemaValid, turtle, checks, run, record, update }, hasContent };
+  const shown = { draft: { definition, rawOutput, validationErrors, schemaValid, turtle, checks, run, record, update, runSets }, hasContent };
   const shownRef = React.useRef(shown);
   shownRef.current = shown;
   /** The components of the drawn variable now, for the record. */
@@ -508,6 +533,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     setValidationErrors(next.validationErrors ?? null);
     setSchemaValid(next.schemaValid ?? null);
     setRun(next.run ?? null);
+    setRunSets(readChosenSets(next.runSets));
     setChecks(next.checks ?? {});
     setDecomposeError(null);
     setTurtle(next.turtle ?? '');
@@ -521,7 +547,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   /** Offer a draft back that other work replaced; not once the browser was cleared. */
   const offerDraft = React.useCallback((message: string, restore: () => void, id?: string, description?: string) => {
     const seen = clearings.current;
-    toast(message, {
+    const notice = toast(message, {
       id,
       description,
       // The only way back to the earlier draft, so it stays until the person closes it.
@@ -529,17 +555,21 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       action: {
         label: 'Restore draft',
         onClick: (event) => {
-          // A running decomposition's result would take the draft's place; the notice stays for later.
+          // It also stays while something else comes first.
+          event.preventDefault();
+          // A running decomposition's result would take the draft's place.
           if (decomposingRef.current) {
-            event.preventDefault();
             toast('Restoring waits until the decomposition ends', { description: 'Its result would take the draft’s place. Restore the draft once it has ended.' });
             return;
           }
-          if (seen === clearings.current) restore();
+          afterEdits(() => {
+            toast.dismiss(notice);
+            if (seen === clearings.current) restore();
+          });
         },
       },
     });
-  }, []);
+  }, [afterEdits]);
 
   // A shared link: drop ?ttl= from the address, so a reload keeps later edits (they are in the
   // draft), and offer the draft it replaced.
@@ -627,8 +657,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('storage', follow);
   }, []);
 
+  // Unsaved inspector edits count: what began before them must not take their place.
   const contentMark = React.useCallback(
-    () => markOf(generationRef.current, decompositionsRef.current, definitionRef.current, turtleRef.current),
+    () => markOf(generationRef.current, decompositionsRef.current, definitionRef.current, turtleRef.current) + (editsGuard.current ? '\u0000unsaved' : ''),
     [],
   );
   // The person's own work: anything but a variable opened from Similar variables and left as it opened, without a
@@ -714,6 +745,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     setChecks({});
     setDecomposeError(null);
     setTurtle(text);
+    setRunSets([]);
     setUpdate(null);
     clearDiagram();
     const drawn = await visualize(text);
@@ -739,6 +771,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     setChecks({});
     setDecomposeError(null);
     setTurtle(latest.turtle);
+    setRunSets([]);
     clearDiagram();
     // The record carries on from its latest version as this service stored it, with its best mark.
     recordRestored({
@@ -777,7 +810,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     const published = await applyPublishedNames(draft, variableUri);
     const variable = variableRef.current;
     // An edit that is not saved yet stays as it is: the next publication names the work.
-    if (!variable || published === draft || turtleRef.current !== draft || selectionGuard.current) return;
+    if (!variable || published === draft || turtleRef.current !== draft || editsGuard.current) return;
     // Renamed in place, so that what is selected and checked stays.
     const draftUri = variable.getIri();
     const before = listComponents(variable);
@@ -937,6 +970,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const decompose = React.useCallback(async ({ confirmed = false }: { confirmed?: boolean } = {}) => {
     if (decomposingRef.current) return;
     if (!(await requireUser('decompose a variable'))) return;
+    // What was typed in the inspector meanwhile is asked about too: a run takes the inspector away.
+    await new Promise<void>((go) => afterEdits(go));
     if (decomposingRef.current) return;
     const text = definition.trim();
     if (!text) {
@@ -954,6 +989,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     const provider = modelOptions?.providers[runSettings.provider] ? runSettings.provider : modelOptions?.defaultProvider ?? runSettings.provider;
     const model = runSettings.model || modelOptions?.providers[provider]?.default_model_name || '';
     const settings: RunSettings = { provider, model };
+    const joined = runSetsRef.current.map((set) => set.uri);
 
     decomposingRef.current = true;
     decompositionsRef.current += 1;
@@ -1005,12 +1041,17 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       const ttl = result.ttl || '';
       generationRef.current += 1;
       setTurtle(ttl);
+      // For the change below, which may come before the next rendering.
+      turtleRef.current = ttl;
       setUpdate(null);
       // The backend started the run's record, with this draft as version 0. The previous diagram
       // goes, so that nothing of the earlier work is shown, checked or recorded under this record.
       recordAdopted(result.record_id ?? null, ttl);
       clearDiagram();
-      if (ttl.trim()) await visualize(ttl);
+      if (!ttl.trim() || !(await visualize(ttl)) || !joined.length) return;
+      // The model knows nothing of variable sets: the result joins them as the person's first change to its draft.
+      const drawn = variableRef.current;
+      if (drawn) await mutate(() => applyEdit(drawn, { ...fieldsOf(drawn), sets: joined }));
     } catch (error) {
       // Stopped: nothing failed, and the previous result is shown again, as after a failure.
       if (stop.signal.aborted) {
@@ -1029,7 +1070,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setStoppable(false);
       setDecomposeStartedAt(null);
     }
-  }, [auth.user, clearDiagram, definition, lookUp, modelOptions, record, recordAdopted, requireUser, runProtected, runSettings, update, visualize]);
+  }, [afterEdits, auth.user, clearDiagram, definition, lookUp, modelOptions, mutate, record, recordAdopted, requireUser, runProtected, runSettings, update, visualize]);
 
   const stopDecomposition = React.useCallback(() => stopRef.current?.abort(), []);
 
@@ -1091,7 +1132,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
     const seen = clearings.current;
     const currentDraft = (): Draft => ({
-      definition, rawOutput, validationErrors, schemaValid, turtle, checks, run, savedAt: new Date().toISOString(), record, update, tab: tabId,
+      definition, rawOutput, validationErrors, schemaValid, turtle, checks, run, savedAt: new Date().toISOString(), record, update, runSets, tab: tabId,
     });
     const sayNotSaved = () => {
       toastError('Your draft could not be saved in this browser', { id: 'draft-not-saved', description: 'Export the Turtle to keep your work.' });
@@ -1131,7 +1172,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener('pagehide', save);
       withdraw();
     };
-  }, [checks, definition, hasContent, rawOutput, record, run, schemaValid, turtle, update, validationErrors]);
+  }, [checks, definition, hasContent, rawOutput, record, run, runSets, schemaValid, turtle, update, validationErrors]);
 
   const reset = React.useCallback(() => {
     generationRef.current += 1;
@@ -1144,6 +1185,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     setRun(null);
     setTurtle('');
     setChecks({});
+    setRunSets([]);
     setUpdate(null);
     catalogueChecks.current += 1;
     setCatalogue({ status: 'idle' });
@@ -1190,13 +1232,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     setOrder,
     selected,
     select,
-    setSelectionGuard,
+    setEditsGuard,
+    afterEdits,
     isChecked,
     toggleChecked,
     checkedCount,
     hasContent,
     openedFromUrl: urlTurtle !== null,
     decompose,
+    runSets,
+    setRunSets,
     confirmingNewVariable,
     keepNewVersion,
     stopDecomposition,

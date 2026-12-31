@@ -30,6 +30,7 @@ import { NetworkProblem, networkAdvice, networkTitle, shortNanopub } from './Net
 import { OrcidMark, OrcidPicker, useOrcidChoice } from './OrcidPicker';
 import { useOpenPublished } from './OpenPublished';
 import { publishedVariable } from './OpenTurtle';
+import { NOT_LISTED, setName, useSetList } from './VariableSets';
 import { needsLink } from './workspace/panels';
 
 type Step = 'check' | 'creator' | 'confirm' | 'publishing' | 'done';
@@ -92,12 +93,14 @@ function explainRefusal(error: ApiError): { refusal: Refusal; record: 'outdated'
 
 export function usePublishDialog() {
   const auth = useAuth();
+  const { afterEdits } = useWorkspace();
   const [open, setOpen] = React.useState(false);
   return {
     open,
     setOpen,
     request: async () => {
-      if (await auth.requireUser('publish a nanopublication')) setOpen(true);
+      // Asked again after the answer: something may have been typed meanwhile.
+      if (await auth.requireUser('publish a nanopublication')) afterEdits(() => setOpen(true));
     },
   };
 }
@@ -219,6 +222,10 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   // Only for the version shown: the service compares what it has stored.
   const unchanged = Boolean(replaced?.unchanged) && !workspace.turtleDirty && sameTurtle(replaced?.stored_turtle ?? '', workspace.turtle);
   const definition = workspace.variable?.getComment()?.trim();
+  const sets: string[] = workspace.variable?.sets ?? [];
+  const setList = useSetList(open && step === 'check' && sets.length > 0);
+  const setNames = setList && !setList.sets && !setList.error ? 'Loading…' : sets.map((uri) => setName(uri, setList?.sets)).join(', ');
+  const unlisted = setList?.sets ? sets.filter((uri) => !setList.sets?.some((set) => set.uri === uri)) : [];
 
   const total = workspace.components.length;
   const unchecked = total - workspace.checkedCount;
@@ -348,7 +355,11 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
               <div className="flex flex-col gap-1">
                 <div className="text-xs font-semibold text-muted-foreground">Definition to be published</div>
                 <p className="m-0 text-sm break-words">{definition || 'This variable has no definition.'}</p>
-                <p className="m-0 text-xs text-muted-foreground">To change it, select the variable in the diagram.</p>
+              </div>
+              <div className="flex flex-col gap-1">
+                <div className="text-xs font-semibold text-muted-foreground">Variable sets</div>
+                <p className="m-0 text-sm break-words">{sets.length ? setNames : 'None. Once published, a variable joins a set only with a new version.'}</p>
+                <p className="m-0 text-xs text-muted-foreground">To change the definition or the sets, select the variable in the diagram.</p>
               </div>
               <ul className="m-0 flex list-none flex-col gap-1 p-0">
                 {unchanged && (
@@ -435,6 +446,9 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
                   }
                   action={workspace.turtleDirty ? <Button size="sm" variant="outline" disabled={workspace.rendering} onClick={() => void workspace.applyTurtle()}>Update diagram</Button> : undefined}
                 />
+                {unlisted.length > 0 && (
+                  <CheckItem warn title={unlisted.length === 1 ? 'One variable set is not in the list' : `${unlisted.length} variable sets are not in the list`} text={`${unlisted.join(', ')}. ${NOT_LISTED}`} />
+                )}
                 {unlinked.length > 0 && (
                   <CheckItem
                     warn

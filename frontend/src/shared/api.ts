@@ -77,6 +77,7 @@ export type CapabilityName =
   | 'view_activity'
   | 'retract_any'
   | 'export_research'
+  | 'create_sets'
   | 'manage_admins';
 
 export interface CapabilityDecision {
@@ -726,6 +727,55 @@ export function retractNanopub(nanopubUri: string, creatorOrcidUri: string): Pro
     { method: 'POST', body: JSON.stringify({ nanopub_uri: nanopubUri, creator_orcid_id: creatorOrcidUri }) },
     'Nanopub retract failed.',
   );
+}
+
+/* ------------------------------ Variable sets ----------------------------- */
+
+/** A group that variables can belong to, such as the variables of one community; it is a nanopublication of its own. */
+export interface VariableSet {
+  /** What a variable names as the set it is a member of. */
+  uri: string;
+  label: string;
+  description: string;
+  nanopub_url: string;
+  /** The community that declares it. */
+  declared_by?: string | null;
+}
+
+/** A published FAIR Implementation Community, which can declare a variable set. */
+export interface Community {
+  uri: string;
+  label: string;
+}
+
+/** The communities that can declare a new set, by name: an admin's list. */
+export async function fetchCommunities(): Promise<Community[]> {
+  const { communities } = await requestJson<{ communities?: Community[] }>('/variable-sets/communities', {}, 'Could not load the communities.');
+  if (!communities) throw new Error('The answer was incomplete. Please try again.');
+  return communities;
+}
+
+/** The variable sets people can choose from, by name. */
+export async function fetchVariableSets(): Promise<VariableSet[]> {
+  const { sets } = await requestJson<{ sets?: VariableSet[] }>('/variable-sets', {}, 'Could not load the variable sets.');
+  // An answer that broke off on the way reads as an empty one.
+  if (!sets) throw new Error('The answer was incomplete. Please try again.');
+  return sets;
+}
+
+/** What an admin reads when no answer of this service came: the set may be published all the same. */
+export const NO_ANSWER_ABOUT_SET =
+  'The set may be published all the same. Press Refresh in a minute and look for it in the list before you try again.';
+
+/** Publish a new variable set: an admin's tool. */
+export async function createVariableSet(label: string, description: string, declaredBy: string, creatorOrcidUri: string): Promise<VariableSet> {
+  const created = await requestJson<VariableSet>(
+    '/variable-sets',
+    { method: 'POST', body: JSON.stringify({ label, description, declared_by: declaredBy, creator_orcid_id: creatorOrcidUri }) },
+    NO_ANSWER_ABOUT_SET,
+  );
+  if (!created.uri) throw new Error(NO_ANSWER_ABOUT_SET);
+  return created;
 }
 
 /* ------------------------------ Publications ------------------------------ */

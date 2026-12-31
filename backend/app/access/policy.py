@@ -28,6 +28,7 @@ class Capability(str, Enum):
     VIEW_ACTIVITY = "view_activity"
     RETRACT_ANY = "retract_any"
     EXPORT_RESEARCH = "export_research"
+    CREATE_SETS = "create_sets"
     MANAGE_ADMINS = "manage_admins"
 
 
@@ -40,6 +41,7 @@ ADMINISTRATION = (
     Capability.VIEW_ACTIVITY,
     Capability.RETRACT_ANY,
     Capability.EXPORT_RESEARCH,
+    Capability.CREATE_SETS,
 )
 """What the admin role grants; ``MANAGE_ADMINS`` is the owner's alone."""
 
@@ -68,6 +70,7 @@ _ACCOUNTS_DISABLED: Dict[Capability, str] = {
     Capability.ACCOUNT_DATA: "Saved ORCID iDs need accounts, and authentication is disabled.",
     Capability.SAVE_AND_REVIEW: _RECORDS_DISABLED,
     Capability.EXPORT_RESEARCH: _RECORDS_DISABLED,
+    Capability.CREATE_SETS: "Variable sets need accounts, and authentication is disabled.",
     Capability.MANAGE_ADMINS: "The owner needs accounts, and authentication is disabled.",
 }
 

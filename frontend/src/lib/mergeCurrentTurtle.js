@@ -1,7 +1,7 @@
 import N3 from 'n3';
 import toTurtle from '../model/toTurtle';
 import { parseRDF } from './parse';
-import { NS } from './extract';
+import { MEMBER_OF, NS } from './extract';
 
 const { DataFactory, Writer, Store } = N3;
 const { literal, namedNode, quad } = DataFactory;
@@ -92,6 +92,14 @@ function isManagedQuad( quad, managedSubjects ) {
   return MANAGED_PREDICATE_IRIS.has( quad.predicate.value );
 }
 
+/** The links of the Variable to the variable sets it is a member of. */
+function getSetLinks( store ) {
+  const variableTerm = getFirstVariableTerm( store );
+  return variableTerm
+    ? store.getQuads( variableTerm, MEMBER_OF, null, null ).filter( ({ object }) => object.termType === 'NamedNode' )
+    : [];
+}
+
 function serializeStore( store, prefixes ) {
   return new Promise( (resolve, reject) => {
     const writer = new Writer({ prefixes });
@@ -170,6 +178,10 @@ export default async function mergeCurrentTurtle( currentTurtle, variable, edite
       [ ... updatedManagedSubjects ].filter( (subject) => currentManagedSubjects.has( subject ) ),
       edited
     );
+
+    // The model has the Variable's sets too. A set is no component: what the file says about one stays.
+    currentStore.removeQuads( getSetLinks( currentStore ) );
+    currentStore.addQuads( getSetLinks( updatedStore ) );
 
     // Remove only the triples the visualizer is authoritative for, so backend-added metadata stays untouched.
     for( const quad of currentStore.getQuads( null, null, null, null ) ) {

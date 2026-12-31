@@ -15,12 +15,15 @@ data that does not fit its bounds is dropped instead of failing the request.
 
 from __future__ import annotations
 
+import unicodedata
 from datetime import datetime
 from typing import Annotated, Any, List, Literal, Optional
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     Field,
+    StringConstraints,
     ValidationError,
     ValidatorFunctionWrapHandler,
     WrapValidator,
@@ -29,6 +32,7 @@ from pydantic import (
 
 from .common import ActionName, NonEmptyStr, OrcidId, Password, Username
 from ..core.config import settings
+from ..core.text import name_key, without_unseen
 
 MAX_RECORD_TURTLE_CHARS = 500_000
 """Longest Turtle a record step may carry."""
@@ -230,6 +234,40 @@ class RetractNanopubRequest(BaseModel):
     )
     creator_orcid_id: OrcidId = Field(
         ..., description="ORCID of the person retracting (bare id or https://orcid.org/ URI); required."
+    )
+
+
+def _set_name(label: str) -> str:
+    """The name as it is published, spaces and umlauts spelt one way; empty when there is nothing to see in it.
+
+    Characters nobody sees go, save the joiners that some scripts are written with.
+    """
+    return unicodedata.normalize("NFC", without_unseen(label, keep="\u200c\u200d")) if name_key(label) else ""
+
+
+class CreateVariableSetRequest(BaseModel):
+    """Input for ``POST /api/variable-sets``: a new variable set, published for good.
+
+    Attributes:
+        label: The set's name, which people choose it by.
+        description: What belongs in it.
+        declared_by: The FAIR Implementation Community that declares it, one of the published ones.
+        creator_orcid_id: The creating person's ORCID (required; no server default).
+    """
+
+    label: Annotated[str, AfterValidator(_set_name), StringConstraints(min_length=1, max_length=120)] = Field(
+        ..., description="The set's name (rdfs:label)"
+    )
+    description: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)] = Field(
+        ..., description="What belongs in the set (rdfs:comment)"
+    )
+    declared_by: NonEmptyStr = Field(
+        ...,
+        description="IRI of the community that declares the set (fip:declared-by), "
+        "one of those that GET /api/variable-sets/communities lists",
+    )
+    creator_orcid_id: OrcidId = Field(
+        ..., description="ORCID of the person creating the set (bare id or https://orcid.org/ URI); required."
     )
 
 

@@ -74,9 +74,9 @@ export function WorkspacePage() {
         <div className="flex flex-wrap items-center gap-2">
           <span className="hidden text-xs text-muted-foreground md:inline">Draft saved on this device</span>
           <ExportMenu />
-          <MarkBestButton onRequest={() => void markBest.request()} />
+          <MarkBestButton onRequest={() => workspace.afterEdits(() => void markBest.request())} />
           {/* While the Turtle has unsaved edits, "Update diagram" is the one filled action. */}
-          <Button variant={workspace.turtleDirty ? 'outline' : 'default'} onClick={() => void publish.request()} disabled={!workspace.layout || workspace.decomposing}>
+          <Button variant={workspace.turtleDirty ? 'outline' : 'default'} onClick={() => workspace.afterEdits(() => void publish.request())} disabled={!workspace.layout || workspace.decomposing}>
             <CloudUploadIcon aria-hidden="true" /> Publish
           </Button>
         </div>
@@ -94,7 +94,7 @@ export function WorkspacePage() {
           {!workspace.decomposing && (
             <>
               <RunPanel />
-              <ReviewPanel onMarkBest={() => void markBest.request()} />
+              <ReviewPanel onMarkBest={() => workspace.afterEdits(() => void markBest.request())} />
             </>
           )}
         </aside>
@@ -167,6 +167,13 @@ function TurtlePanel() {
   const exportFile = useExport();
   const [applying, setApplying] = React.useState(false);
 
+  async function addMetadata() {
+    setApplying(true);
+    const ok = await workspace.applyNanopubMetadata();
+    setApplying(false);
+    if (ok) toast('Nanopublication metadata added. Review the updated Turtle.');
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 px-6 pt-5 pb-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -183,7 +190,7 @@ function TurtlePanel() {
         </div>
         <div className="flex flex-wrap gap-2">
           {workspace.turtleDirty && (
-            <Button size="sm" disabled={workspace.rendering} onClick={() => void workspace.applyTurtle()}>
+            <Button size="sm" disabled={workspace.rendering} onClick={() => workspace.afterEdits(() => void workspace.applyTurtle())}>
               <RefreshCwIcon aria-hidden="true" /> Update diagram
             </Button>
           )}
@@ -192,12 +199,7 @@ function TurtlePanel() {
             variant="outline"
             disabled={!workspace.turtle.trim() || applying || !workspace.preparationOptions}
             title="Add dct:conformsTo, dct:identifier, dct:created and pav:createdWith"
-            onClick={async () => {
-              setApplying(true);
-              const ok = await workspace.applyNanopubMetadata();
-              setApplying(false);
-              if (ok) toast('Nanopublication metadata added. Review the updated Turtle.');
-            }}
+            onClick={() => workspace.afterEdits(() => void addMetadata())}
           >
             <SparklesIcon aria-hidden="true" /> Add nanopub metadata
           </Button>
@@ -212,7 +214,7 @@ function TurtlePanel() {
           >
             <CopyIcon aria-hidden="true" /> Copy
           </Button>
-          <Button size="sm" variant="outline" disabled={!workspace.turtle.trim()} onClick={() => void exportFile('ttl')}>
+          <Button size="sm" variant="outline" disabled={!workspace.turtle.trim()} onClick={() => exportFile('ttl')}>
             <DownloadIcon aria-hidden="true" /> Download .ttl
           </Button>
         </div>

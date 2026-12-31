@@ -332,7 +332,7 @@ function AccountDialog({ dialog, onClose, onChanged, onSignInNeeded }: {
             {...shared}
             change="grant-admin"
             title={`Make ${account.username} an admin?`}
-            description="Admins manage accounts, see activity and download every record. It takes effect at once."
+            description="Admins manage accounts, publish variable sets, see activity and download every record. It takes effect at once."
             button={ACTION_LABELS['make-admin']}
           />
         )}

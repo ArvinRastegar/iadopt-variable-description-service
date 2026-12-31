@@ -56,7 +56,7 @@ interface Call {
 
 function fakeBackend(answers: {
   publications: () => Response;
-  latest?: () => Response;
+  latest?: () => Response | Promise<Response>;
   resolve?: (body: Record<string, unknown>) => Response | Promise<Response>;
   publish?: () => Response;
   decompose?: (signal?: AbortSignal | null) => Response;
@@ -573,6 +573,29 @@ test('a link still being read in "Open a published variable" when a decompositio
   await expect.element(page.getByRole('complementary', { name: 'Definition and review' }).getByText('Dissolved oxygen in sea water', { exact: true })).toBeVisible();
   expect(page.getByText('Opened as a copy').query()).toBeNull();
   expect(api.calls.some((call) => call.path === '/api/records')).toBe(false);
+});
+
+test('a published variable still being read when something is typed in the inspector is not opened', async () => {
+  let answer: (response: Response) => void = () => {};
+  const api = fakeBackend({ publications: listed, latest: () => new Promise<Response>((resolve) => { answer = resolve; }) });
+  await mount('#/');
+  await paste(DESCRIPTION('https://example.org/variable/1'));
+  const review = page.getByRole('complementary', { name: 'Definition and review' });
+  await expect.element(review.getByRole('button', { name: /^water/ })).toBeVisible();
+  await openPublications();
+  await page.getByRole('button', { name: 'New version' }).click();
+  await expect.poll(() => api.calls.some((call) => call.path === `/api/publications/${RECORD}/latest`)).toBe(true);
+  window.location.hash = '#/workspace';
+  await review.getByRole('button', { name: /^water/ }).click();
+  const label = page.getByRole('complementary', { name: 'Inspector' }).getByLabelText('Label', { exact: true });
+  await userEvent.fill(label, 'lake water');
+
+  answer(json({
+    record_id: RECORD, version: 2, stored_turtle: DESCRIPTION(IRI), turtle: DESCRIPTION(IRI), head: HEAD, status: 'current', unchanged: true,
+    variable_uri: IRI, label: 'dissolved oxygen in water', marked_version: 2, mark_holds: true,
+  }));
+  await expect.element(page.getByText('The published variable wasn’t opened')).toBeVisible();
+  await expect.element(label).toHaveValue('lake water');
 });
 
 test('the start page offers Stop beside "Decomposing…", which ends the run', async () => {

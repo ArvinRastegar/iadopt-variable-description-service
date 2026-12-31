@@ -105,6 +105,18 @@ test('the admin link follows capabilities, not roles', async () => {
   expect(await adminLinkShown()).toBe(true);
 });
 
+test('where there is no variable set yet, an admin gets a link to where one is created', async () => {
+  await mount(session(['admin', 'user'], 'admin', true), {
+    'GET /api/variable-sets': () => json({ sets: [] }),
+    'POST /api/records': () => json({ record_id: 'aaaaaaaaaaaaaaaa', version: 0 }, 201),
+  });
+  window.location.hash = '#/workspace';
+  await page.getByRole('button', { name: 'Open the example' }).click();
+  await page.getByRole('complementary', { name: 'Definition and review' }).getByRole('listitem').first().getByRole('button').click();
+  const sets = page.getByRole('group', { name: 'Variable sets (optional)' });
+  await expect.element(sets.getByRole('link', { name: 'Create one on the admin page' })).toHaveAttribute('href', './admin.html#variable-sets');
+});
+
 test('a refusal shows its detail as the error', async () => {
   let refusal = json({ detail: 'Accept the current terms to continue.', reason: 'terms_not_accepted' }, 403);
   await mount(session(['user'], 'user', false), { 'POST /api/decompose/stream': () => refusal });

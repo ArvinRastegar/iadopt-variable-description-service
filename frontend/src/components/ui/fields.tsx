@@ -56,6 +56,19 @@ function Label({ className, ...props }: React.ComponentProps<typeof LabelPrimiti
   );
 }
 
+/** Choices in a frame of its own, with a bar that shows when there are more than fit. */
+function ChoiceList({ className, ...props }: React.ComponentProps<'div'>) {
+  return (
+    <div
+      className={cn(
+        'flex flex-col gap-2 overflow-y-auto rounded-md border border-border px-3 py-2.5 [&::-webkit-scrollbar]:w-2.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:border-2 [&::-webkit-scrollbar-thumb]:border-solid [&::-webkit-scrollbar-thumb]:border-surface [&::-webkit-scrollbar-thumb]:bg-muted-foreground/60',
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
 /** Small uppercase heading used for panel sections. */
 function SectionLabel({ className, ...props }: React.ComponentProps<'h2'>) {
   return (
@@ -78,4 +91,4 @@ function Kbd({ className, ...props }: React.ComponentProps<'kbd'>) {
   );
 }
 
-export { Input, Kbd, Label, PasswordInput, SectionLabel, Textarea };
+export { ChoiceList, Input, Kbd, Label, PasswordInput, SectionLabel, Textarea };

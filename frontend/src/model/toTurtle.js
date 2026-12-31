@@ -1,4 +1,4 @@
-import { NS } from '../lib/extract';
+import { NS, OBO } from '../lib/extract';
 import { Concept, Constraint } from './models';
 
 // paddings for turtle output
@@ -52,6 +52,9 @@ export default function toTurtle( variable ) {
 
   // the prefixes of its own file, but the names written below keep our meaning
   namespaces = { ... variable.prefixes, ... NS };
+  if( variable.sets.length > 0 ) {
+    namespaces.obo = OBO;
+  }
 
   // collect result; start with namespaces
   const result = Object.entries( namespaces )
@@ -92,6 +95,9 @@ export default function toTurtle( variable ) {
   if( variable.getConstraints().length > 0 ) {
     triples[ varIri ][ 'iop:hasConstraint' ] = variable.getConstraints()
       .map( serializeConstraint );
+  }
+  if( variable.sets.length > 0 ) {
+    triples[ varIri ][ 'obo:RO_0002350' ] = variable.sets.map( (set) => `<${set}>` );
   }
 
 

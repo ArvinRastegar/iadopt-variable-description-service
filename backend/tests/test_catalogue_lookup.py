@@ -56,7 +56,7 @@ def variable_nanopub(name: str, *, definition: Optional[str] = None, comment: Op
     nanopub = Nanopub(assertion=graph, conf=conf())
     with patch.object(nanopub_service, "resolve_creator_metadata", return_value=(f"https://orcid.org/{ORCID_ID}", "Test")):
         nanopub_service.add_nanopub_metadata(
-            nanopub, variable_uri=variable, agent_uri=None, creator_orcid_id=ORCID_ID,
+            nanopub, introduces=variable, agent_uri=None, creator_orcid_id=ORCID_ID,
             created_at=Literal("2026-11-28T16:00:00Z", datatype=XSD.dateTime),
         )
     nanopub.sign()

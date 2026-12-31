@@ -26,7 +26,7 @@ opened Turtle, each applied change, each "Looks right", and the version the pers
 **best**, with the account and the IP address, browser, device and screen of each step.
 Publishing needs that mark: only the version marked as best can be published. Anonymous
 visitors are never recorded, and a deployment with authentication disabled records nothing
-and cannot publish.
+and cannot publish, neither variables nor variable sets.
 
 The user can:
 
@@ -247,7 +247,8 @@ The pages keep their previous URLs, so nginx needs no change:
 
 * `index.html`: the start page, the workspace (`#/workspace`) and the publications (`#/publications`)
 * `login.html`: the sign-in page nginx sends visitors to for protected pages
-* `admin.html`: the admin dashboard (statistics, readiness, accounts with their roles and blocks, audit log)
+* `admin.html`: the admin dashboard (statistics, readiness, accounts with their roles and blocks,
+  variable sets, audit log)
 * `remote.html`: the embeddable viewer, unchanged
 
 The I-ADOPT model, Turtle parsing, the diagram layout engine (from the
@@ -346,9 +347,10 @@ USE_MEASURED_CONFIGURATION=1
 
 `NANOPUB_QUERY_URL` is where the backend asks the nanopublication network which version of a
 published variable is current and whether it was retracted: the Knowledge Pixels query
-service, whose router sends each request to an instance that is up. Nanopublications themselves are
-read from `NANOPUB_PUBLISH_SERVER`. The backend needs to reach both; when it cannot, the
-Publications page says the network does not answer.
+service, whose router sends each request to an instance that is up. It also lists the variable sets
+and the communities that can declare a new one. Nanopublications themselves are read from
+`NANOPUB_PUBLISH_SERVER`. The backend needs to reach both; when it cannot, the Publications page says
+the network does not answer.
 
 The two settings belong together: the query service must index the registry the backend publishes
 to. The defaults do (the public registry and the Knowledge Pixels query service). Pointing
@@ -405,7 +407,8 @@ http://localhost:5173/api/docs
 1. **Sign in** (top right). Decomposing and publishing need an account; visualizing, editing
    and exporting Turtle do not.
 
-2. Describe the variable on the start page and click **Decompose** (or press ⌘↵ / Ctrl+↵).
+2. Describe the variable on the start page and click **Decompose** (or press ⌘↵ / Ctrl+↵). The
+   [variable sets](#variable-sets) it belongs to can be chosen there first.
 
 Example:
 
@@ -445,12 +448,14 @@ My system is measuring air temperature at a height of 1.7m
    browser** deletes the kept drafts too, from every tab's list.
 
 4. Select each component in the diagram or the review list and check its label and vocabulary
-   link in the inspector; fix it there or in the **Turtle** tab, then mark it as checked.
+   link in the inspector; fix it there or in the **Turtle** tab, then mark it as checked. While a
+   change in the inspector is not saved, the page asks before you publish, export or go elsewhere.
    Constraints have no vocabulary link, so the inspector shows no **IRI** field for them.
    The link symbol on a box means its IRI opens, whether the model linked it to Wikidata, QUDT or
    OM or you pasted another web address into the **IRI** field; the warning sign means no link
    yet: a local IRI, a blank node, or text that is not a web address (one starts with `https://`
    or `http://`).
+   The variable itself can be put into [variable sets](#variable-sets) there.
    The **Model output** tab shows the raw response and the JSON schema validation.
 
 5. When the decomposition is right, click **Mark as best** next to **Publish**. A note on what you
@@ -458,10 +463,10 @@ My system is measuring air temperature at a height of 1.7m
 
 6. Click **Export** for SVG, PNG or Turtle, or **Publish** to sign and publish a nanopublication:
    the dialog checks the draft, including that this version is the one marked as best, shows the
-   definition that will be published, asks for your ORCID iD and asks you to confirm, because
-   publishing is permanent and public. A creator iD already written in the Turtle is filled in only
-   when it is one of your saved iDs or you publish a new version of your own variable; otherwise the
-   dialog fills in your usual one. Make new versions of it, or retract it, later under
+   definition that will be published and the variable's sets, asks for your ORCID iD and asks you to
+   confirm, because publishing is permanent and public. A creator iD already written in the Turtle is
+   filled in only when it is one of your saved iDs or you publish a new version of your own variable;
+   otherwise the dialog fills in your usual one. Make new versions of it, or retract it, later under
    **Publications**, on any device you sign in on.
 
    The variable gets its permanent IRI when it is first published, not before: until then the Turtle
@@ -534,7 +539,9 @@ link or another tab replaced your draft, waits too: its notice stays until the d
 
 **Retract** publishes a retraction of the current version, signed with the service's key. Only the
 account that published a variable can retract it here; an admin can retract any nanopublication this
-service signed by pasting its link on the admin page. Retracting needs an approved account.
+service signed by pasting its link on the admin page. Retracting needs an approved account. Publishing
+refuses a variable whose Turtle itself retracts or replaces a nanopublication (`npx:retracts`,
+`npx:invalidates` or `npx:supersedes`): signed with the service's key, that line would count.
 
 Publishing and retracting wait up to 30 seconds for the registry. When no answer comes, the service
 looks the nanopublication up; when it is not there either, it says that it is not known whether it
@@ -545,6 +552,36 @@ Variables this service published before accounts and records existed belong to n
 operator attaches them to one with `python -m app.cli publications adopt --username NAME`, which lists
 them and changes nothing, and then with `--apply`, which gives the account a record for each. It
 reads the network and publishes nothing.
+
+## Variable sets
+
+A **variable set** groups variables that belong together, such as those of one community. It is a
+nanopublication of its own: an `iop:VariableSet` with a name (`rdfs:label`), a description
+(`rdfs:comment`), the FAIR Implementation Community that declares it (`fip:declared-by`), its date and
+creator, and an IRI made like a variable's,
+`https://w3id.org/iadopt/variable/<the nanopublication's code>`.
+
+**Choosing sets.** On the start page, choose them beside **Decompose**, under **Add to a variable set
+(optional)**: the result belongs to them, and so do the results of later runs. For a variable in the
+workspace, select it, tick its sets under **Variable sets** in the inspector and save; later runs then
+join the sets you saved. A file, pasted Turtle or a published variable that you open begins without a
+choice. The first step of **Publish** names the variable's sets.
+
+A variable can be in several sets, and the Turtle names each as `obo:RO_0002350` ("member of"). The
+sets are part of the description: changing them takes a new **Mark as best**, and a variable that is
+already published joins or leaves a set with a new version. Accounts that may save work choose among the
+sets this service published, as the nanopublication network has them (`GET /api/variable-sets`). A set of
+the variable that is not in that list, because it was retracted, made elsewhere or is not listed yet,
+shows its IRI, so that it can be taken out.
+
+**Creating a set.** Admins publish a new set on the admin page, under **Variable sets**, with their own
+ORCID iD (`POST /api/variable-sets`) and one of the FAIR Implementation Communities published on the
+network (`GET /api/variable-sets/communities`). A set is public, and nothing in it can be changed later.
+No two sets share a name; capitals, spaces, the kind of hyphen and characters nobody sees make no
+difference. An admin takes a set out of the list by retracting its nanopublication there, under
+**Retract by link**. A variable that names a retracted set keeps doing so until a new version of it
+leaves the set out. There is no other way to add a set: publishing refuses a variable whose Turtle also
+describes an `iop:VariableSet`.
 
 ---
 
@@ -671,10 +708,11 @@ undoes a block or revocation of it. Every other block and revocation holds.
 
 ## Accounts, admins and the owner
 
-Accounts are ordinary users, admins, or the one owner. Admins manage ordinary accounts, see
-activity and download the records; only the owner grants and revokes admin, and blocks admins.
-Nobody can block the owner or take its admin rights on the admin page. Each grant, revocation,
-block, unblock, approval and withdrawal is kept in the account's history with who did it and why.
+Accounts are ordinary users, admins, or the one owner. Admins manage ordinary accounts, publish
+variable sets, see activity and download the records; only the owner grants and revokes admin, and
+blocks admins. Nobody can block the owner or take its admin rights on the admin page. Each grant,
+revocation, block, unblock, approval and withdrawal is kept in the account's history with who did it
+and why.
 
 **Once, after the first release with these roles, bind the owner** to an existing account. Until
 then nobody can grant or revoke admin or block an admin:

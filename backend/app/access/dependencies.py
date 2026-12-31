@@ -66,6 +66,10 @@ ROUTE_CAPABILITIES: Dict[Tuple[str, str], Optional[Capability]] = {
     ("POST", f"{API_PREFIX}/publications/{{record_id}}/retract"): Capability.RETRACT_OWN,
     # Issue 7: whether a variable is already in the I-ADOPT catalogue; it asks PSNC, as a decomposition does.
     ("POST", f"{API_PREFIX}/catalogue/lookup"): Capability.DECOMPOSE,
+    # Everyone chooses from one list of variable sets, so only an admin adds to it.
+    ("GET", f"{API_PREFIX}/variable-sets"): Capability.SAVE_AND_REVIEW,
+    ("GET", f"{API_PREFIX}/variable-sets/communities"): Capability.CREATE_SETS,
+    ("POST", f"{API_PREFIX}/variable-sets"): Capability.CREATE_SETS,
     ("GET", f"{API_PREFIX}/admin/records/export"): Capability.EXPORT_RESEARCH,
     ("GET", f"{API_PREFIX}/admin/users"): Capability.MANAGE_USERS,
     ("POST", f"{API_PREFIX}/admin/users"): Capability.MANAGE_USERS,

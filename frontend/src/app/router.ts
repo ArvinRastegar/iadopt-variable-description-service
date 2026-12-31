@@ -23,11 +23,31 @@ function subscribe(callback: () => void) {
 // The view that stays whatever the address says.
 let held: Route | null = null;
 
-/** Keep a view although the browser's Back changes the address, until the returned function is called. */
-export function holdRoute(route: Route): () => void {
+/**
+ * Keep a view although a link or the browser's Back changes the address, until the returned function is called.
+ * With `ask`, the address goes back at once, and `ask` gets the way to go on.
+ */
+export function holdRoute(route: Route, ask?: (go: () => void) => void): () => void {
   held = route;
-  return () => {
+  let holding = true;
+  const stop = () => {
+    holding = false;
     held = null;
+    window.removeEventListener('hashchange', back);
+  };
+  function back() {
+    const wanted = parse(window.location.hash);
+    if (!ask || wanted === route) return;
+    navigate(route);
+    ask(() => {
+      if (holding) stop();
+      navigate(wanted);
+    });
+  }
+  window.addEventListener('hashchange', back);
+  return () => {
+    if (!holding) return;
+    stop();
     if (parse(window.location.hash) !== route) navigate(route);
   };
 }

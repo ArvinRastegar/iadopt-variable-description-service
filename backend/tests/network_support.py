@@ -11,6 +11,8 @@ registry then serves and the query service knows), :meth:`FakeNetwork.retract`, 
 version counts as replaced or retracted only when the network knows the one that replaces or retracts it, and the
 nanopublications that introduce a variable are those it knows whose pubinfo says ``npx:introduces``. A query
 run at the query service's API (``/api/RA…/<name>``, as for the I-ADOPT catalogue) lists :attr:`FakeNetwork.catalogue`.
+The variable sets are those that nanopublications it knows describe, each signed with the key the query names; the
+communities that can declare one are :attr:`FakeNetwork.communities`.
 """
 
 from __future__ import annotations
@@ -22,9 +24,13 @@ from typing import Dict, List, Optional, Set, Tuple
 import requests
 from nanopub import Nanopub
 from nanopub.namespaces import NPX
+from rdflib import URIRef
+from rdflib.namespace import RDF, RDFS
 
 IRI = re.compile(r"<(https://w3id\.org/np/RA[A-Za-z0-9_-]{43})>")
 DEFAULT_DATE = "2026-11-29T00:00:00.000Z"
+VARIABLE_SET = URIRef("https://w3id.org/iadopt/ont/VariableSet")
+DECLARED_BY = URIRef("https://w3id.org/fair/fip/terms/declared-by")
 
 _current: Optional["FakeNetwork"] = None
 
@@ -69,6 +75,10 @@ class FakeNetwork:
         """What the query for the service's current variables lists, in order."""
         self.catalogue: List[str] = []
         """What a query run at the query service's API lists (the I-ADOPT catalogue's), in order."""
+        self.sets: Dict[str, Dict[str, str]] = {}
+        """The variable set a nanopublication describes, as the query for them lists it, by nanopublication."""
+        self.communities: List[Dict[str, str]] = []
+        """What the query for the published FAIR Implementation Communities lists, in order."""
         self.down: Optional[str] = None
         """``query``, ``registry`` or ``both``: that part answers nothing (a connection error)."""
         self.timeout: Optional[str] = None
@@ -98,6 +108,10 @@ class FakeNetwork:
             self.supersede(str(replaced), uri)
         for introduced in nanopub.pubinfo.objects(None, NPX.introduces):
             self.introduced.setdefault(str(introduced), []).append(uri)
+        for described in nanopub.assertion.subjects(RDF.type, VARIABLE_SET):
+            label, comment = (str(nanopub.assertion.value(described, text)) for text in (RDFS.label, RDFS.comment))
+            self.sets[uri] = {"np": uri, "set": str(described), "label": label, "description": comment,
+                              "declared_by": str(nanopub.assertion.value(described, DECLARED_BY))}
         return uri
 
     def supersede(self, old: str, new: str) -> None:
@@ -172,6 +186,11 @@ class FakeNetwork:
             if later:
                 newest = max(later, key=lambda n: (self.dates.get(n, DEFAULT_DATE), later.index(n)))
                 rows.append({"later": newest, "date": self.dates.get(newest, DEFAULT_DATE)})
+        elif "fip:FAIR-Implementation-Community" in query:
+            rows.extend(self.communities)
+        elif "iop:VariableSet" in query:
+            rows.extend(row for uri, row in self.sets.items()
+                        if uri in self.indexed and not self._invalidated(uri) and f'"{self.keys[uri]}"' in query)
         elif "hasNanopubType" in query:
             rows.extend({"np": uri, "date": self.dates.get(uri, DEFAULT_DATE)} for uri in self.variables)
         return rows
@@ -181,7 +200,7 @@ class FakeNetwork:
         """What ``requests.Session.get`` would answer."""
         self.requests.append(url)
         api = "/api/RA" in url
-        part = "query" if url.endswith("/repo/meta") or api else "registry"
+        part = "query" if url.endswith(("/repo/meta", "/repo/full")) or api else "registry"
         if self.down in (part, "both"):
             raise requests.ConnectionError(f"fake network: the {part} is down")
         if self.timeout == part:

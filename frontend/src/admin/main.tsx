@@ -8,14 +8,14 @@ import '@/styles/globals.css';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Callout, Pill, Toaster } from '@/components/ui/feedback';
-import { Input, Label } from '@/components/ui/fields';
+import { ChoiceList, Input, Label, SectionLabel, Textarea } from '@/components/ui/fields';
 import { downloadBlob } from '@/lib/download';
 import { navigation } from '@/lib/leaving';
 import { cn } from '@/lib/utils';
 import {
-  ADMIN_PAGE_CAPABILITIES, adminApi, allows, ApiError, AuthRequiredError, fetchSession, NetworkError, retractNanopub, signOut,
-  type Account, type AdminStats, type AuditEvent, type Capabilities, type ModelCheckResult, type ModelCheckStatus, type MonitorCheck,
-  type MonitoringState, type SignInMethod, type User,
+  ADMIN_PAGE_CAPABILITIES, adminApi, allows, ApiError, AuthRequiredError, createVariableSet, fetchCommunities, fetchSession, fetchVariableSets, NetworkError,
+  NO_ANSWER_ABOUT_SET, retractNanopub, signOut, type Account, type AdminStats, type AuditEvent, type Capabilities, type Community, type ModelCheckResult, type ModelCheckStatus,
+  type MonitorCheck, type MonitoringState, type SignInMethod, type User, type VariableSet,
 } from '@/shared/api';
 import { NetworkProblem, networkAdvice, networkTitle } from '@/app/components/NetworkProblem';
 import { normalizeOrcid } from '@/lib/applyPreNanopubSettingsToTurtle.js';
@@ -27,7 +27,8 @@ import { NewPasswordFields } from './NewPasswordFields';
 
 /*
  * Admin dashboard over the admin API: statistics, readiness, monitoring with the owner's model check and test alert,
- * accounts, the records export and the audit log. Each part shows when the capabilities of the session allow it.
+ * accounts, the records export, variable sets, retraction by link and the audit log. Each part shows when the
+ * capabilities of the session allow it.
  */
 
 const CHECK_LABELS: Record<string, string> = {
@@ -39,7 +40,7 @@ const CHECK_LABELS: Record<string, string> = {
 };
 
 function toLogin() {
-  window.location.href = `./login.html?redirect=${encodeURIComponent(window.location.pathname)}`;
+  navigation.leave(`./login.html?redirect=${encodeURIComponent(window.location.pathname + window.location.hash)}`);
 }
 
 function formatNumber(value: number): string {
@@ -60,6 +61,9 @@ function AdminPage() {
   const [events, setEvents] = React.useState<AuditEvent[]>([]);
   const [monitoring, setMonitoring] = React.useState<MonitoringState | null>(null);
   const [monitoringError, setMonitoringError] = React.useState<string | null>(null);
+  const [sets, setSets] = React.useState<VariableSet[] | null>(null);
+  const [setsError, setSetsError] = React.useState<Error | null>(null);
+  const [communities, setCommunities] = React.useState<Community[]>([]);
   const [status, setStatus] = React.useState<{ text: string; error?: boolean } | null>({ text: 'Loading…' });
   const [creating, setCreating] = React.useState(false);
   const [exporting, setExporting] = React.useState(false);
@@ -100,6 +104,21 @@ function AdminPage() {
         setMonitoring(null);
         setMonitoringError(null);
       }
+      // The sets come from the nanopublication network, so they hold up nothing else either.
+      if (allows(session.capabilities, 'create_sets')) {
+        setSetsError(null);
+        const failed = (error: unknown) => {
+          if (outdated()) return;
+          if (error instanceof AuthRequiredError) return toLogin();
+          setSetsError(error instanceof Error ? error : new Error('Could not load the variable sets.'));
+        };
+        fetchVariableSets().then((listed) => { if (!outdated()) setSets(listed); }, (error: unknown) => {
+          if (!outdated()) setSets(null);
+          failed(error);
+        });
+        // Only a new set needs the communities: the list stands without them.
+        fetchCommunities().then((declaring) => { if (!outdated()) setCommunities(declaring); }, failed);
+      }
       const [nextStats, nextAccounts, nextAudit] = await Promise.all([
         seesActivity ? adminApi.stats() : null,
         seesAccounts ? adminApi.users() : null,
@@ -123,6 +142,14 @@ function AdminPage() {
   React.useEffect(() => {
     void load();
   }, [load]);
+
+  // A link to one section, such as #variable-sets, is followed once what stands above the section has arrived.
+  const followed = React.useRef(false);
+  React.useEffect(() => {
+    if (status || followed.current) return;
+    followed.current = true;
+    if (window.location.hash) window.location.replace(window.location.hash);
+  }, [status]);
 
   const seesActivity = allows(capabilities, 'view_activity');
   const managesAccounts = allows(capabilities, 'manage_users');
@@ -280,9 +307,15 @@ function AdminPage() {
           </Card>
         )}
 
+        {allows(capabilities, 'create_sets') && (
+          <Card id="variable-sets" title="Variable sets" subtitle="Groups that people can choose for their variables in the workspace" className="scroll-mt-20">
+            <VariableSets sets={sets} communities={communities} readError={setsError} onCreated={load} />
+          </Card>
+        )}
+
         {allows(capabilities, 'retract_any') && (
           <Card title="Retract by link" subtitle="For a nanopublication no account holds; owners retract their own from Publications">
-            <RetractByLink />
+            <RetractByLink onRetracted={load} />
           </Card>
         )}
 
@@ -306,12 +339,169 @@ function AdminPage() {
   );
 }
 
+/** The variable sets there are, and a form for a new one. A set is a nanopublication: public, and as it is for good. */
+function VariableSets({ sets, communities, readError, onCreated }: {
+  sets: VariableSet[] | null;
+  communities: Community[];
+  readError: Error | null;
+  onCreated: () => Promise<void>;
+}) {
+  const [label, setLabel] = React.useState('');
+  const [description, setDescription] = React.useState('');
+  const [search, setSearch] = React.useState('');
+  const [community, setCommunity] = React.useState('');
+  const [creator, setCreator] = React.useState('');
+  const [sure, setSure] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const [created, setCreated] = React.useState<VariableSet | null>(null);
+  const [error, setError] = React.useState<Error | null>(null);
+  const [networkError, setNetworkError] = React.useState<NetworkError | null>(null);
+  // Without an answer, or while a set is still being sent, nobody knows yet whether it will be there. A name that is
+  // taken can be this very set's: a browser sends a request again by itself when its connection broke.
+  const errorTitle = error?.message === NO_ANSWER_ABOUT_SET ? 'No answer came back'
+    : !(error instanceof ApiError && error.status === 409) ? 'The set was not created'
+      : error.reason === 'in_progress' ? 'Still being sent' : 'Already there';
+
+  const words = search.toLowerCase().split(/\s+/);
+  // The chosen one stays in sight, whatever is searched for.
+  const matching = communities.filter((known) => known.uri === community || words.every((word) => known.label.toLowerCase().includes(word)));
+
+  async function create() {
+    setCreated(null);
+    setError(null);
+    setNetworkError(null);
+    // The set names its creator for good: only a valid ORCID iD will do.
+    let orcid: string;
+    try {
+      orcid = normalizeOrcid(creator);
+    } catch (invalid) {
+      setError(invalid instanceof Error ? invalid : new Error('Enter a valid ORCID iD.'));
+      return;
+    }
+    setBusy(true);
+    try {
+      setCreated(await createVariableSet(label, description, community, orcid));
+      setLabel('');
+      setDescription('');
+      setSearch('');
+      setCommunity('');
+      setSure(false);
+      void onCreated();
+    } catch (caught) {
+      if (caught instanceof NetworkError) setNetworkError(caught);
+      else setError(caught instanceof ApiError || caught instanceof AuthRequiredError ? caught : new Error(NO_ANSWER_ABOUT_SET));
+      if (caught instanceof ApiError && caught.status === 409) void onCreated();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex max-w-[80ch] flex-col gap-5">
+      {readError instanceof NetworkError && <NetworkProblem title={networkTitle(readError.reason)} message={readError.message} />}
+      {readError && !(readError instanceof NetworkError) && <Callout tone="danger" title="Could not load the variable sets">{readError.message}</Callout>}
+      {!readError && !sets && <p className="m-0 text-[13px] text-muted-foreground">Reading the variable sets…</p>}
+      {sets?.length === 0 && <p className="m-0 text-[13px] text-muted-foreground">There are no variable sets yet.</p>}
+      {sets && sets.length > 0 && (
+        <ul className="m-0 flex list-none flex-col gap-3 p-0">
+          {sets.map((set) => (
+            <li key={set.uri} className="flex flex-col gap-0.5 text-[13px]">
+              <a href={set.nanopub_url} target="_blank" rel="noopener noreferrer" className="self-start font-medium">{set.label}</a>
+              <span className="text-muted-foreground">{set.description}</span>
+              {set.declared_by && (
+                <span className="text-muted-foreground">
+                  Declared by <a href={set.declared_by} target="_blank" rel="noopener noreferrer">{communities.find((known) => known.uri === set.declared_by)?.label ?? set.declared_by}</a>
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (sure) void create();
+        }}
+      >
+        <SectionLabel>New variable set</SectionLabel>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="admin-set-label">Name</Label>
+            <Input id="admin-set-label" maxLength={120} disabled={busy} value={label} onChange={(event) => setLabel(event.target.value)} />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="admin-set-orcid">Your ORCID iD, as the person who creates it</Label>
+            <Input id="admin-set-orcid" className="font-mono text-[13px]" placeholder="0000-0000-0000-0000" value={creator} onChange={(event) => setCreator(event.target.value)} />
+          </div>
+        </div>
+        <fieldset disabled={busy} className="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0">
+          <legend className="mb-1.5 p-0 text-[13px] leading-5 font-medium text-text-2">FAIR Implementation Community that declares it</legend>
+          <Input
+            type="search"
+            aria-label="Search the communities"
+            placeholder={communities.length ? `Search ${communities.length} published communities` : ''}
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            // Return would send the form.
+            onKeyDown={(event) => { if (event.key === 'Enter') event.preventDefault(); }}
+          />
+          <ChoiceList className="max-h-48">
+            {matching.map((known) => (
+              <label key={known.uri} className="flex items-start gap-2.5 text-sm leading-5">
+                <input type="radio" name="admin-set-community" className="mt-1" checked={community === known.uri} onChange={() => setCommunity(known.uri)} />
+                <span className="min-w-0 [overflow-wrap:anywhere]">{known.label}</span>
+              </label>
+            ))}
+            {!matching.length && (
+              <span className="text-[13px] text-muted-foreground">{communities.length ? 'No published community has this in its name.' : 'They appear here once they are loaded.'}</span>
+            )}
+          </ChoiceList>
+        </fieldset>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="admin-set-description">Description: which variables belong in it</Label>
+          <Textarea id="admin-set-description" rows={3} maxLength={1000} disabled={busy} value={description} onChange={(event) => setDescription(event.target.value)} />
+        </div>
+        <label className="flex items-start gap-2.5 text-sm leading-5">
+          <input type="checkbox" className="mt-1" checked={sure} onChange={(event) => setSure(event.target.checked)} />
+          A variable set is public, and nothing in it can be changed later. I want to publish this set.
+        </label>
+        <div role="status" aria-live="polite">
+          {networkError && (
+            <NetworkProblem title={networkTitle(networkError.reason)} message={networkError.message}>
+              {networkAdvice(networkError, 'variable set')}
+            </NetworkProblem>
+          )}
+          {error && (
+            <Callout tone="danger" title={errorTitle}>
+              {error.message}{' '}
+              {error instanceof AuthRequiredError && <a href="./login.html" target="_blank" rel="noopener noreferrer">Sign in in a new tab</a>}
+            </Callout>
+          )}
+          {created && (
+            <Callout tone="success" title="Created">
+              “{created.label}” is published:{' '}
+              <a href={created.nanopub_url} target="_blank" rel="noopener noreferrer" className="font-mono break-all">{created.nanopub_url}</a>
+            </Callout>
+          )}
+        </div>
+        <div>
+          <Button type="submit" size="sm" disabled={busy || !sure || !label.trim() || !community || !description.trim() || !creator.trim()}>
+            {busy ? 'Publishing…' : 'Publish variable set'}
+          </Button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 /**
  * An admin's retraction by a pasted reference. Only a nanopublication signed with this service's key can be
  * retracted at all: a retraction counts only when the key that signed the original signs it too, so variables made
  * in Nanodash, with their creator's own key, are retracted there.
  */
-function RetractByLink() {
+function RetractByLink({ onRetracted }: { onRetracted: () => Promise<void> }) {
   const [reference, setReference] = React.useState('');
   const [creator, setCreator] = React.useState('');
   const [sure, setSure] = React.useState(false);
@@ -338,6 +528,7 @@ function RetractByLink() {
       setResult({ retraction: answer.retraction_url, retracted: answer.retracted_nanopub_url });
       setReference('');
       setSure(false);
+      void onRetracted();
     } catch (caught) {
       if (caught instanceof AuthRequiredError) return toLogin();
       if (caught instanceof NetworkError) setNetworkError(caught);
@@ -621,9 +812,9 @@ function Sub({ children }: { children: React.ReactNode }) {
   return <span className="text-xs leading-4 font-normal text-muted-foreground">{children}</span>;
 }
 
-function Card({ title, subtitle, action, className, children }: { title: string; subtitle?: string; action?: React.ReactNode; className?: string; children: React.ReactNode }) {
+function Card({ id, title, subtitle, action, className, children }: { id?: string; title: string; subtitle?: string; action?: React.ReactNode; className?: string; children: React.ReactNode }) {
   return (
-    <section className={cn('min-w-0 overflow-hidden rounded-[14px] border border-border bg-surface', className)}>
+    <section id={id} className={cn('min-w-0 overflow-hidden rounded-[14px] border border-border bg-surface', className)}>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-[18px] py-3.5">
         <div>
           <h2 className="m-0 text-[15px] leading-[22px] font-semibold">{title}</h2>

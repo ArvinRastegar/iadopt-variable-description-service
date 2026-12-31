@@ -131,6 +131,8 @@ function fakeBackend({ signedIn = true, user = { id: 7, username: 'reader', disp
     nextEditOnlyMetadata: false,
     /** The Turtle the fake pipeline returns as the decomposition's draft. */
     draft: DRAFT,
+    /** Answers the question which variable sets there are. */
+    sets: (() => json({ sets: [] })) as () => Response | Promise<Response>,
   };
   let next = 1;
 
@@ -227,6 +229,7 @@ function fakeBackend({ signedIn = true, user = { id: 7, username: 'reader', disp
       await state.sending;
       return json({ nanopub_url: PUBLISHED, published_to: 'test', variable_identifier: 'variable', variable_uri: PUBLISHED_VARIABLE });
     }
+    if (path === '/api/variable-sets' && method === 'GET') return state.sets();
     // The account's list, which the publish dialog asks for again after publishing.
     if (path === '/api/publications' && method === 'GET') return json({ publications: [], network_problem: null, checked_at: '2026-11-29T00:00:00Z' });
     throw new Error(`Unexpected API request: ${method} ${path}`);
@@ -542,24 +545,120 @@ test('published work gets the published names in every part, and keeps its check
   expect(api.refused).toEqual([]);
 }, 60_000);
 
-test('a label typed and not saved yet stays when its variable is published', async () => {
+const question = () => page.getByRole('dialog', { name: /^Save changes to “/ });
+
+test('a label typed and not saved yet is asked about first, and saved it is published', async () => {
   const api = fakeBackend();
   await mount();
   const publishDialog = await pasteForPublishing(PASTED);
-  // A refused try has written the creator, so the next one changes nothing in the Turtle before it is sent.
-  api.state.refuseNextPublish = true;
-  await publishWithOrcid(publishDialog);
-  await markInDialog(publishDialog);
   await closeDialog();
   await review().getByRole('button', { name: /^water/ }).click();
-  const label = inspector().getByLabelText('Label', { exact: true });
-  await userEvent.fill(label, 'sea water');
+  await userEvent.fill(inspector().getByLabelText('Label', { exact: true }), 'sea water');
   await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect.element(question()).toBeVisible();
+  expect(publishDialog.query()).toBeNull();
+  await question().getByRole('button', { name: 'Save changes' }).click();
+  // The saved label is a new version, so the best mark is asked for again.
+  await markInDialog(publishDialog);
   await publishWithOrcid(publishDialog);
   await expect.element(page.getByRole('dialog', { name: 'Published' })).toBeVisible();
-  await closeDialog();
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  await expect.element(label).toHaveValue('sea water');
+  const [published] = api.calls.filter((call) => call.path === '/api/nanopub/publish');
+  expect(published.body.ttl).toContain('"sea water"');
+}, 60_000);
+
+test('whatever would lose unsaved edits, or leave them out, asks first', async () => {
+  const exported = vi.spyOn(URL, 'createObjectURL');
+  const api = fakeBackend();
+  await mount();
+  await expect.element(page.getByRole('button', { name: /Account menu for Local reader/ })).toBeVisible();
+  await paste(PASTED);
+  await userEvent.fill(review().getByRole('textbox', { name: 'Text for the next decomposition' }), 'Dissolved oxygen in lakes');
+  // Another tab saved its work meanwhile: this tab's next save keeps that apart and offers it back.
+  localStorage.setItem('iadopt-workspace-draft', JSON.stringify({ definition: 'Work of another tab', savedAt: '2026-12-31T10:00:00Z', tab: 'another' }));
+  await relabelMatrix('sea water');
+  const restore = page.getByRole('button', { name: 'Restore draft' });
+  await expect.element(restore).toBeVisible();
+
+  const label = inspector().getByLabelText('Label', { exact: true });
+  await userEvent.fill(label, 'lake water');
+  const asks = async (act: () => Promise<void>) => {
+    await act();
+    await expect.element(question()).toBeVisible();
+    await question().getByRole('button', { name: 'Keep editing' }).click();
+    await expect.element(question()).not.toBeInTheDocument();
+    await expect.element(label).toHaveValue('lake water');
+  };
+  const signInChecks = () => api.calls.filter((call) => call.path === '/api/auth/me').length;
+  const checked = signInChecks();
+  const exportTurtle = async () => {
+    await page.getByRole('button', { name: 'Export' }).click();
+    await page.getByRole('menuitem', { name: /Turtle/ }).click();
+  };
+  await asks(() => restore.click());
+  await expect.element(restore).toBeVisible();
+  toast.dismiss(); // it may lie over a button of this narrow page
+  await asks(() => review().getByRole('button', { name: /^oxygen/ }).click());
+  await asks(() => inspector().getByRole('button', { name: 'Add constraint' }).click());
+  await asks(() => review().getByRole('button', { name: /^Decompose/ }).click());
+  await asks(() => page.getByRole('button', { name: 'Mark as best', exact: true }).click());
+  await asks(() => page.getByRole('button', { name: 'Publish', exact: true }).click());
+  await asks(exportTurtle);
+  // Asked before the sign-in is: one at another page then takes along what was saved.
+  expect(signInChecks()).toBe(checked);
+  // As a link or the browser's Back does; for another page or a closed tab the browser itself asks.
+  await asks(async () => { window.location.hash = '#/publications'; });
+  expect(window.location.hash).toBe('#/workspace');
+  const mayLeave = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  expect(mayLeave()).toBe(false);
+  expect(api.steps()).toEqual(['start', 'edit']);
+  expect(exported).not.toHaveBeenCalled();
+
+  // What was held back goes on with what was saved, or without what was discarded.
+  await exportTurtle();
+  await question().getByRole('button', { name: 'Save changes' }).click();
+  await expect.poll(() => exported.mock.calls.length).toBe(1);
+  expect(await (exported.mock.calls[0][0] as Blob).text()).toContain('"lake water"');
+  expect(mayLeave()).toBe(true);
+  await userEvent.fill(label, 'river water');
+  await exportTurtle();
+  await question().getByRole('button', { name: 'Discard changes' }).click();
+  await expect.poll(() => exported.mock.calls.length).toBe(2);
+  await expect.element(label).toHaveValue('lake water');
+  await userEvent.fill(label, 'river water');
+  window.location.hash = '#/publications';
+  await question().getByRole('button', { name: 'Discard changes' }).click();
+  await expect.element(page.getByRole('heading', { name: 'Publications', level: 1 })).toBeVisible();
+  await expect.poll(savedTurtle).toContain('"lake water"');
+  expect(api.refused).toEqual([]);
+}, 60_000);
+
+test('what is typed while the service is asked who is signed in is asked about as well', async () => {
+  const api = fakeBackend();
+  await mount();
+  await expect.element(page.getByRole('button', { name: /Account menu for Local reader/ })).toBeVisible();
+  await paste(PASTED);
+  await userEvent.fill(review().getByRole('textbox', { name: 'Text for the next decomposition' }), 'Dissolved oxygen in lakes');
+  await review().getByRole('button', { name: /^water/ }).click();
+  const label = inspector().getByLabelText('Label', { exact: true });
+  const asked = () => api.calls.filter((call) => call.path === '/api/auth/me').length;
+  for (const button of [
+    page.getByRole('button', { name: 'Publish', exact: true }),
+    page.getByRole('button', { name: 'Mark as best', exact: true }),
+    review().getByRole('button', { name: /^Decompose/ }),
+  ]) {
+    let answer = () => {};
+    api.state.signingIn = new Promise<void>((resolve) => { answer = resolve; });
+    const before = asked();
+    await button.click();
+    await expect.poll(asked).toBe(before + 1);
+    await userEvent.fill(label, 'lake water');
+    answer();
+    await question().getByRole('button', { name: 'Keep editing' }).click();
+    await expect.element(label).toHaveValue('lake water');
+    await userEvent.fill(label, 'water');
+  }
+  expect(page.getByRole('dialog').query()).toBeNull();
+  expect(api.steps()).toEqual(['start']);
 }, 60_000);
 
 test('a decomposition that takes the place of a variable being published keeps its own names', async () => {
@@ -626,10 +725,180 @@ test('an edit that the backend finds changes only publication metadata keeps the
   await expect.element(publishDialog.getByText('You marked this version as best (v0)')).toBeVisible();
 });
 
+test('a set chosen for the variable is saved with its description, so the best mark is asked for again', async () => {
+  const MEMBER_OF = 'http://purl.obolibrary.org/obo/RO_0002350';
+  const VARIABLE = 'https://example.org/variable/1';
+  const [WATER, ELSEWHERE] = ['https://w3id.org/iadopt/variable/RAwater', 'https://example.org/set/elsewhere'];
+  const api = fakeBackend();
+  const problem = 'The nanopublication network took too long to list the variable sets.';
+  api.state.sets = () => json({ detail: { message: problem, source: 'nanopub_network', service: 'query', reason: 'timeout' } }, 504);
+  await mount();
+  await expect.element(page.getByRole('button', { name: /Account menu for Local reader/ })).toBeVisible();
+  await paste(PASTED.replace('a iop:Variable ;', `a iop:Variable ; <${MEMBER_OF}> <${ELSEWHERE}> ;`));
+  await page.getByRole('button', { name: 'Mark as best', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Mark this as the best decomposition?' }).getByRole('button', { name: 'Mark as best' }).click();
+  await expect.element(page.getByRole('button', { name: 'Marked as best · v0' })).toBeVisible();
+
+  // The network cannot list the sets: the panel says so, and still shows the one the variable names.
+  await review().getByRole('listitem').first().getByRole('button').click();
+  const sets = inspector().getByRole('group', { name: 'Variable sets (optional)' });
+  const elsewhere = sets.getByRole('checkbox', { name: ELSEWHERE });
+  await expect.element(sets.getByText(problem)).toBeVisible();
+  await expect.element(elsewhere).toBeChecked();
+  api.state.sets = () => json({ sets: [{ uri: WATER, label: 'Water quality', description: 'Variables measured in rivers and lakes.', nanopub_url: 'https://w3id.org/np/RAwater' }] });
+  await sets.getByRole('button', { name: 'Try again' }).click();
+  await expect.element(sets.getByText('Variables measured in rivers and lakes.')).toBeVisible();
+  expect(sets.getByText(problem).query()).toBeNull();
+  await expect.element(sets.getByText('Not in the list: retracted, made elsewhere, or not listed yet.')).toBeVisible();
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  const publishDialog = page.getByRole('dialog', { name: 'Publish as a nanopublication' });
+  await expect.element(publishDialog.getByText('One variable set is not in the list')).toBeVisible();
+  await closeDialog();
+
+  // The variable joins one set and leaves the other: one recorded edit, which the best mark does not cover.
+  await sets.getByRole('checkbox', { name: /^Water quality/ }).click();
+  await elsewhere.click();
+  await inspector().getByRole('button', { name: 'Save changes' }).click();
+  await expect.poll(api.steps).toEqual(['start', 'mark_best', 'edit']);
+  const [edit] = api.bodies('edit');
+  expect(edit.changes).toEqual([{ operation: 'other', role: 'variable', component: VARIABLE, before: ELSEWHERE, after: WATER }]);
+  const links = new Parser().parse(String(edit.turtle)).filter((quad: Quad) => quad.predicate.value === MEMBER_OF);
+  expect(links.map((quad: Quad) => quad.object.value)).toEqual([WATER]);
+  await expect.element(page.getByText('You marked an earlier version')).toBeVisible();
+  await expect.element(sets.getByRole('checkbox', { name: /^Water quality/ })).toBeChecked();
+  expect(elsewhere.query()).toBeNull();
+
+  // It can leave its last set too.
+  await sets.getByRole('checkbox', { name: /^Water quality/ }).click();
+  await inspector().getByRole('button', { name: 'Save changes' }).click();
+  await expect.poll(api.steps).toEqual(['start', 'mark_best', 'edit', 'edit']);
+  const [, left] = api.bodies('edit');
+  expect(left.changes).toEqual([{ operation: 'other', role: 'variable', component: VARIABLE, before: WATER, after: null }]);
+  expect(left.turtle).not.toContain(WATER);
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect.element(publishDialog.getByText('None. Once published, a variable joins a set only with a new version.')).toBeVisible();
+  expect(api.refused).toEqual([]);
+}, 60_000);
+
+test('the sets chosen before decomposing are the result’s, and those saved for it the next result’s', async () => {
+  const setNamed = (code: string, label: string) => ({ uri: `https://w3id.org/iadopt/variable/${code}`, label, description: '', nanopub_url: `https://w3id.org/np/${code}` });
+  const [WATER, LAKES] = [setNamed('RAwater', 'Water quality'), setNamed('RAlakes', 'Lakes')];
+  const memberships = () => new Parser().parse(savedTurtle())
+    .filter((quad: Quad) => quad.predicate.value === 'http://purl.obolibrary.org/obo/RO_0002350')
+    .map((quad: Quad & { subject: { value: string } }) => [quad.subject.value, quad.object.value]);
+  const api = fakeBackend();
+  api.state.sets = () => json({ sets: [WATER] });
+  api.state.draft = `${DRAFT}<https://example.org/variable/2> <http://purl.org/dc/terms/created> "2026-12-31" .\n`;
+  await mount();
+  await page.getByRole('button', { name: 'Add to a variable set (optional)' }).click();
+  await page.getByRole('checkbox', { name: WATER.label }).click();
+  // A set that was made meanwhile, in the tab of the admin page, is there once the person is back.
+  api.state.sets = () => json({ sets: [LAKES, WATER] });
+  window.dispatchEvent(new Event('focus'));
+  await expect.element(page.getByRole('checkbox', { name: LAKES.label })).toBeVisible();
+  await userEvent.keyboard('{Escape}');
+  await expect.element(page.getByRole('button', { name: 'Variable set: Water quality' })).toBeVisible();
+  await userEvent.fill(page.getByLabelText('Variable definition'), 'Dissolved oxygen in water');
+  await page.getByRole('button', { name: /^Decompose/ }).click();
+  await expect.poll(memberships).toEqual([['https://example.org/variable/2', WATER.uri]]);
+  expect(savedTurtle()).toContain('"2026-12-31"');
+  expect(api.records.get(DECOMPOSED_RECORD)?.events).toEqual(['draft', 'edit']);
+
+  // Another one is saved for the variable, and the next result joins both.
+  await review().getByRole('listitem').first().getByRole('button').click();
+  await inspector().getByRole('checkbox', { name: LAKES.label }).click();
+  await inspector().getByRole('button', { name: 'Save changes' }).click();
+  await expect.element(review().getByText('The result joins the variable sets “Water quality”, “Lakes”.')).toBeVisible();
+  api.state.draft = DRAFT.replace('<https://example.org/variable/2>', '<https://example.org/variable/3>');
+  await review().getByRole('button', { name: /^Run again/ }).click();
+  await expect.poll(memberships).toEqual([['https://example.org/variable/3', WATER.uri], ['https://example.org/variable/3', LAKES.uri]]);
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect.element(page.getByRole('dialog', { name: 'Publish as a nanopublication' }).getByText('Water quality, Lakes')).toBeVisible();
+  await closeDialog();
+
+  // The choice comes back with the draft. Other work begins without one, and correcting its label chooses nothing.
+  const draft = String(localStorage.getItem('iadopt-workspace-draft'));
+  unmount?.();
+  await mount({ seed: () => localStorage.setItem('iadopt-workspace-draft', draft) });
+  await expect.element(page.getByRole('button', { name: '2 variable sets' })).toBeVisible();
+  await paste(PASTED.replace('a iop:Variable ;', `a iop:Variable ; <http://purl.obolibrary.org/obo/RO_0002350> <${WATER.uri}> ;`));
+  await review().getByRole('listitem').first().getByRole('button').click();
+  await userEvent.fill(inspector().getByLabelText('Label', { exact: true }), 'oxygen in lakes');
+  await inspector().getByRole('button', { name: 'Save changes' }).click();
+  await expect.poll(savedTurtle).toContain('"oxygen in lakes"');
+  window.location.hash = '#/';
+  await expect.element(page.getByRole('button', { name: 'Add to a variable set (optional)' })).toBeVisible();
+  expect(api.refused).toEqual([]);
+}, 60_000);
+
+test('the list of variable sets keeps its newest answer, and no error of a session that ended', async () => {
+  const api = fakeBackend();
+  const asked = () => api.calls.filter((call) => call.path === '/api/variable-sets').length;
+  const answers: Array<(answer: Response) => void> = [];
+  api.state.sets = () => new Promise<Response>((resolve) => { answers.push(resolve); });
+  const WATER = { uri: 'https://w3id.org/iadopt/variable/RAwater', label: 'Water quality', description: 'About water.', nanopub_url: 'https://w3id.org/np/RAwater' };
+  await mount();
+  await expect.element(page.getByRole('button', { name: /Account menu for Local reader/ })).toBeVisible();
+  await paste(PASTED);
+  /** Look at another component and come back to the variable, which asks for the list again. */
+  const askAgain = async () => {
+    const before = asked();
+    await review().getByRole('button', { name: /^water/ }).click();
+    await review().getByRole('listitem').first().getByRole('button').click();
+    await expect.poll(asked).toBe(before + 1);
+  };
+  const sets = inspector().getByRole('group', { name: 'Variable sets (optional)' });
+  const tooSlow = () => json({ detail: { message: 'Too slow.', source: 'nanopub_network', service: 'query', reason: 'timeout' } }, 504);
+
+  // The third question is answered first; then the first brings an older list, and the second fails.
+  await askAgain();
+  await askAgain();
+  await askAgain();
+  answers[2](json({ sets: [WATER] }));
+  await expect.element(sets.getByRole('checkbox', { name: /^Water quality/ })).toBeVisible();
+  answers[0](json({ sets: [] }));
+  answers[1](tooSlow());
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(sets.getByRole('checkbox', { name: /^Water quality/ }).query()).not.toBeNull();
+  expect(sets.getByText('Too slow.').query()).toBeNull();
+
+  // An answer whose connection breaks is an error, not a list; the one there was stays.
+  await askAgain();
+  answers[3](new Response(new ReadableStream({ start: (stream) => stream.error(new TypeError('network error')) })));
+  await expect.element(sets.getByText('The answer was incomplete. Please try again.')).toBeVisible();
+
+  // A set that is ticked but not saved yet stays in sight when the next list is without it, and can be taken out.
+  await sets.getByRole('checkbox', { name: /^Water quality/ }).click();
+  await sets.getByRole('button', { name: 'Try again' }).click();
+  answers[4](json({ sets: [] }));
+  const gone = sets.getByRole('checkbox', { name: WATER.uri });
+  await expect.element(gone).toBeChecked();
+  await gone.click();
+  await expect.element(sets.getByText('There are none yet. An admin creates them.')).toBeVisible();
+
+  // The session ends with an error on the page. Signed in again, the list is asked for anew, and the error is gone.
+  await askAgain();
+  answers[5](tooSlow());
+  await sets.getByRole('button', { name: 'Try again' }).click();
+  api.state.signedIn = false;
+  answers[6](json({ detail: 'Authentication required.' }, 401));
+  await page.getByRole('banner').getByRole('button', { name: 'Sign in', exact: true }).click();
+  const signIn = page.getByRole('dialog', { name: 'Sign in' });
+  await userEvent.fill(signIn.getByLabelText('Username'), 'reader');
+  await userEvent.fill(signIn.getByLabelText('Password'), 'local-test-password');
+  await signIn.getByRole('button', { name: 'Sign in' }).click();
+  await expect.poll(asked).toBe(8);
+  await expect.element(sets).toBeVisible();
+  await expect.poll(() => sets.getByText('Could not load the variable sets').query()).toBeNull();
+  answers[7](json({ sets: [WATER] }));
+  await expect.element(sets.getByRole('checkbox', { name: /^Water quality/ })).toBeVisible();
+}, 60_000);
+
 test('anonymous visitors are never recorded, and marking as best asks them to sign in', async () => {
   const api = fakeBackend({ signedIn: false });
   await mount();
   await expect.element(page.getByRole('banner').getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+  expect(page.getByRole('button', { name: /variable set/ }).query()).toBeNull();
 
   await page.getByRole('button', { name: 'Paste Turtle' }).click();
   await expect.element(page.getByRole('dialog', { name: 'Paste Turtle' }).getByText(/nothing is sent/)).toBeVisible();
@@ -637,6 +906,11 @@ test('anonymous visitors are never recorded, and marking as best asks them to si
   await paste(PASTED);
   await relabelMatrix('sea water');
   await inspector().getByRole('button', { name: 'Looks right' }).click();
+  // Variable sets are for who can publish: nothing to choose, and nothing asked.
+  await review().getByRole('listitem').first().getByRole('button').click();
+  await expect.element(inspector().getByLabelText('Definition or comment (optional)')).toBeVisible();
+  expect(inspector().getByText('Variable sets (optional)').query()).toBeNull();
+  expect(api.calls.some((call) => call.path === '/api/variable-sets')).toBe(false);
   await page.getByRole('tab', { name: /Turtle/ }).click();
   await page.getByRole('button', { name: 'Add nanopub metadata' }).click();
   await expect.element(review().getByText('Checks are kept on this device.')).toBeVisible();

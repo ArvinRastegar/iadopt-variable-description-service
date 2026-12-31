@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { clampChanges, clip, componentName, diffComponents, MAX_CHANGES, MAX_COMPONENT_CHARS, MAX_VALUE_CHARS, snapshotComponents } from '../src/lib/iadopt/changes';
-import { addConstraint, addToVariable, applyEdit, deleteComponent } from '../src/lib/iadopt/editing';
+import { addConstraint, addToVariable, applyEdit, deleteComponent, fieldsOf } from '../src/lib/iadopt/editing';
 import { clientInfo } from '../src/lib/clientInfo';
 import { markStatusOf, readRecordState, restoredRecord, sameTurtle } from '../src/app/state/recording';
 import extract from '../src/lib/extract.js';
@@ -79,6 +79,15 @@ describe('the changes of one applied step', () => {
     expect(changes[0]).toMatchObject({ role: 'hasObjectOfInterest', component: 'dioxygen', before: 'oxygen', after: 'dioxygen' });
     expect(changes[1]).toMatchObject({ before: OXYGEN, after: null });
     expect(changes[2]).toMatchObject({ before: null, after: 'O2' });
+  });
+
+  test('choosing variable sets is a change of the variable', async () => {
+    const [first, second] = ['RAa', 'RAb'].map((code) => `https://w3id.org/iadopt/variable/${code}`);
+    expect(await changesOf((variable) => {
+      applyEdit(variable, { ...fieldsOf(variable), sets: [second, first] });
+    })).toEqual([
+      { operation: 'other', role: 'variable', component: 'https://w3id.org/iadopt/variable/20261023T104215-42', before: null, after: `${first}, ${second}` },
+    ]);
   });
 
   test('a new shape lists the change of shape and the parts it adds', async () => {
